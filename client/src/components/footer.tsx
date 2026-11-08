@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { COMPANY, YARD } from "@shared/constants";
+import { LANDING_LIST, MARKET } from "@shared/seo";
 
 export default function Footer() {
   return (
@@ -31,6 +32,14 @@ export default function Footer() {
                 <Link href="/#trailers">
                   <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">Available Trailers</div>
                 </Link>
+                {LANDING_LIST.map((l) => (
+                  <Link key={l.path} href={l.path}>
+                    <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">{l.cta}</div>
+                  </Link>
+                ))}
+                <Link href="/services">
+                  <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">Equipment & Services</div>
+                </Link>
                 <Link href="/login">
                   <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">Renter Login</div>
                 </Link>
@@ -52,6 +61,9 @@ export default function Footer() {
                 <a href={`mailto:${COMPANY.email}`} className="block hover:text-foreground">
                   {COMPANY.email}
                 </a>
+                <div className="pt-2 text-xs max-w-xs leading-relaxed">
+                  Reefer and dry van rentals for {MARKET.cityState}, Winchester, VA, Hagerstown, MD, Chambersburg, PA and the I-81 corridor.
+                </div>
               </div>
             </div>
           </div>

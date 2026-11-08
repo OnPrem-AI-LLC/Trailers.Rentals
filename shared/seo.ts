@@ -1,0 +1,180 @@
+// Search copy shared by the server pre-render (server/seo.ts) and the React
+// pages, so the title a crawler indexes and the page a person lands on say the
+// same thing.
+//
+// What people type: "rent a reefer", "reefer trailer rental", "rent a dry
+// van", "dry van rental near me", usually with a town. The yard is in Inwood,
+// WV; Martinsburg is the city it sits beside and the one that gets searched,
+// so copy names both, and the I-81 corridor towns renters drive in from.
+
+import { YARD } from "./constants";
+import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents } from "./pricing";
+import type { ListedRate, RentableType } from "./pricing";
+import { formatPrice } from "./trailer-format";
+
+export const BRAND = "Deluxe Logistics";
+
+// The city searchers use for this yard.
+export const MARKET = { city: "Martinsburg", state: "WV", cityState: "Martinsburg, WV" } as const;
+
+// "Inwood, WV, just off I-81 at exit 5 south of Martinsburg"
+export const WHERE = `${YARD.cityState}, ${YARD.landmark} south of ${MARKET.city}`;
+
+// Where renters come from. Named on the site and in the LocalBusiness
+// areaServed, so a search from any of these towns finds a yard that is a
+// short drive away. Order: nearest first, then along I-81 in each direction.
+export const SERVICE_AREA = {
+  states: [
+    { name: "West Virginia", abbr: "WV" },
+    { name: "Virginia", abbr: "VA" },
+    { name: "Maryland", abbr: "MD" },
+    { name: "Pennsylvania", abbr: "PA" },
+  ],
+  towns: [
+    { name: "Martinsburg", state: "WV" },
+    { name: "Inwood", state: "WV" },
+    { name: "Charles Town", state: "WV" },
+    { name: "Hedgesville", state: "WV" },
+    { name: "Winchester", state: "VA" },
+    { name: "Front Royal", state: "VA" },
+    { name: "Leesburg", state: "VA" },
+    { name: "Harrisonburg", state: "VA" },
+    { name: "Hagerstown", state: "MD" },
+    { name: "Frederick", state: "MD" },
+    { name: "Chambersburg", state: "PA" },
+    { name: "Carlisle", state: "PA" },
+  ],
+  summary:
+    "Our yard is in Inwood, WV, just off I-81 at exit 5, about 8 miles south of Martinsburg: under an hour from Winchester, Hagerstown and Frederick, and an easy drive from Chambersburg, Harrisonburg and Northern Virginia. The trailer then goes wherever your loads go, with unlimited miles across the lower 48.",
+} as const;
+
+export function townList(): string {
+  return SERVICE_AREA.towns.map((t) => `${t.name}, ${t.state}`).join(" · ");
+}
+
+// ── Page titles ────────────────────────────────────────────────────────
+
+const SUFFIX = `| ${BRAND}`;
+
+function titleCase(s: string): string {
+  return s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+// "Reefer & Dry Van Trailer Rentals in Martinsburg, WV | Reefers $1,790/mo, Dry Vans $1,390/mo, Hours Included | Deluxe Logistics"
+export function homeTitle(rates: ListedRate[]): string {
+  const offer = rates.length
+    ? `${rates.map((r) => `${titleCase(r.plural)} ${formatPrice(r.cents)}/mo`).join(", ")}, Hours Included`
+    : "Flat Monthly Rate, Reefer Hours Included";
+  return `Reefer & Dry Van Trailer Rentals in ${MARKET.cityState} | ${offer} ${SUFFIX}`;
+}
+
+// "2020 Utility 3000R Reefer Trailer for Rent in Martinsburg, WV | $1,790/mo | Deluxe Logistics"
+export function trailerTitle(name: string, priceMonthly: number): string {
+  const noun = /trailer$/i.test(name) ? name : `${name} Trailer`;
+  return `${noun} for Rent in ${MARKET.cityState} | ${formatPrice(priceMonthly)}/mo ${SUFFIX}`;
+}
+
+export const SERVICES_TITLE = `Reefer & Dry Van Rental Equipment and Services in ${MARKET.cityState} ${SUFFIX}`;
+
+// ── Landing pages: one per trailer type ─────────────────────────────────
+
+export interface Landing {
+  type: RentableType;
+  path: string;
+  /** Header and footer link text. */
+  nav: string;
+  /** Short verb phrase for buttons and cross-links: "Rent a reefer". */
+  cta: string;
+  title: string;
+  description: string;
+  h1: string;
+  lead: string;
+  /** Paragraphs under the units list. */
+  body: string[];
+  /** "Who rents <type>s from us" bullets. */
+  renters: string[];
+  /** Spec bullets, all verifiable from the fleet. */
+  specs: string[];
+  /** How to describe the Service Plan for this type. */
+  plan: string;
+  /** Lower-case nouns for sentences: "reefer" / "dry van", "reefers" / "dry vans". */
+  noun: string;
+  nouns: string;
+  /** FAQ ids shown on the page, in order (see shared/faq.ts). */
+  faq: string[];
+}
+
+const REEFER_RATE = formatCents(LIST_PRICE_CENTS.reefer);
+const DRY_VAN_RATE = formatCents(LIST_PRICE_CENTS.dry_van);
+const PLAN_RATE = formatCents(SERVICE_PLAN.monthlyCents);
+
+export const LANDINGS: Record<RentableType, Landing> = {
+  reefer: {
+    type: "reefer",
+    path: "/reefer-rental",
+    nav: "Reefers",
+    cta: "Rent a reefer",
+    noun: "reefer",
+    nouns: "reefers",
+    title: `Rent a Reefer Trailer in ${MARKET.cityState} | ${REEFER_RATE}/mo, Engine Hours Included ${SUFFIX}`,
+    description: `Reefer trailer rental in ${MARKET.cityState}, off I-81: rent a refrigerated trailer month to month for ${REEFER_RATE} flat, reefer engine hours and unlimited miles included. ${REEFER_UNIT} units on every reefer. Apply online, pick up in ${YARD.cityState}.`,
+    h1: `Rent a reefer trailer in ${MARKET.cityState}`,
+    lead: `${BRAND} rents refrigerated trailers to carriers and owner-operators from our yard in ${WHERE}. Rent a reefer by the month for ${REEFER_RATE}, with the reefer engine hours and unlimited miles included, and give it back with 30 days' notice.`,
+    body: [
+      `Every reefer on the lot runs a ${REEFER_UNIT} unit, ${REEFER_UNIT_NOTE.replace(/\.$/, "")}. Run it continuous or cycle, as the load needs: there is no hour allowance and no meter charge, so a long haul of frozen costs the same as a short run of produce.`,
+      `Most reefer leases bill the rent and then meter the rest: engine hours, miles, fees. Ours doesn't. The price on the listing is the price on the invoice, and the deposit is two months' rent.`,
+    ],
+    renters: [
+      "Carriers hauling produce, meat, dairy and frozen out of the Shenandoah Valley and the Eastern Panhandle",
+      "Power-only operators who want off the broker's trailer and onto their own reefer loads",
+      "New authorities that aren't ready to buy a reefer yet",
+      "Fleets that need one more reefer for a busy stretch, or while a unit is down for repair",
+    ],
+    specs: [
+      `${REEFER_UNIT} reefer unit on every trailer`,
+      "Reefer engine hours included in the monthly rate",
+      "Utility 3000R, Hyundai and Wabash reefer trailers",
+      "Roll-up or swing rear doors",
+      "Unlimited miles, no mileage fees",
+    ],
+    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: tires, brakes and reefer engine oil changes, on us. Add it when you apply; it's billed with the rent.`,
+    faq: ["rates", "reefer-cost", "month-to-month", "engine-hours", "reefer-units", "service-plan", "upfront", "where"],
+  },
+  dry_van: {
+    type: "dry_van",
+    path: "/dry-van-rental",
+    nav: "Dry Vans",
+    cta: "Rent a dry van",
+    noun: "dry van",
+    nouns: "dry vans",
+    title: `Rent a Dry Van Trailer in ${MARKET.cityState} | ${DRY_VAN_RATE}/mo Flat, Unlimited Miles ${SUFFIX}`,
+    description: `Dry van trailer rental in ${MARKET.cityState}, off I-81: rent a 53-foot dry van month to month for ${DRY_VAN_RATE} flat with unlimited miles and no hidden fees. Apply online, pick up in ${YARD.cityState}.`,
+    h1: `Rent a dry van trailer in ${MARKET.cityState}`,
+    lead: `${BRAND} rents 53-foot dry vans to carriers and owner-operators from our yard in ${WHERE}. Rent a dry van by the month for ${DRY_VAN_RATE}, flat, with unlimited miles, and give it back with 30 days' notice.`,
+    body: [
+      "General freight, palletized loads, box goods, LTL and FTL: a standard 53-foot van with swing rear doors, from a yard a few minutes off the interstate.",
+      "No mileage fees, no setup or admin fees, no fuel surcharge, no multi-year commitment. The price on the listing is the price on the invoice, and the deposit is two months' rent.",
+    ],
+    renters: [
+      "Power-only operators who want to stop paying for the broker's trailer",
+      "New authorities taking their first direct loads without buying a trailer",
+      "Carriers adding a van for a contract, a season or a busy stretch",
+      "Fleets covering a trailer that is down for repair",
+    ],
+    specs: [
+      "53-foot standard length",
+      "Wabash dry vans, DuraPlate composite sidewalls on select units",
+      "Swing rear doors",
+      "Unlimited miles, no mileage fees",
+    ],
+    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: tires and brakes, on us (a dry van has no reefer, so the oil-change part doesn't apply). Add it when you apply; it's billed with the rent.`,
+    faq: ["rates", "dry-vans", "month-to-month", "mileage", "service-plan", "upfront", "where"],
+  },
+};
+
+export const LANDING_LIST: Landing[] = [LANDINGS.reefer, LANDINGS.dry_van];
+
+export function landingForPath(pathname: string): Landing | undefined {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  return LANDING_LIST.find((l) => l.path === clean);
+}

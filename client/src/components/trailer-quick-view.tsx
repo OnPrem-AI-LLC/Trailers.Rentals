@@ -5,6 +5,7 @@ import TrailerGallery from "@/components/trailer-gallery";
 import { ArrowRight, Clock, ExternalLink, CheckCircle } from "lucide-react";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
+import { formatTrailerAlt } from "@shared/trailer-format";
 import { REEFER_UNIT, SERVICE_PLAN, formatCents } from "@shared/pricing";
 
 interface TrailerQuickViewProps {
@@ -56,7 +57,7 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
     <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto p-0 gap-0">
       <div className="grid md:grid-cols-[1.1fr_1fr]">
         <div className="p-4 md:p-5 bg-muted/20 border-b md:border-b-0 md:border-r border-border">
-          <TrailerGallery key={trailer.id} photos={trailer.photos} name={name} type={trailer.type} />
+          <TrailerGallery key={trailer.id} photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
         </div>
 
         <div className="p-5 md:p-6 space-y-5">

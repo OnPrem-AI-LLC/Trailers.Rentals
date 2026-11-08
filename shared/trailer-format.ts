@@ -41,6 +41,15 @@ export function formatTrailerName(t: TrailerNameParts): string {
   return parts.length ? `${parts.join(" ")} ${typeName}` : `${typeName} Trailer`;
 }
 
+// Image alt text that says what the picture is for a reader who can't see it
+// and for an image index: "2020 Utility 3000R Reefer trailer for rent in Inwood, WV".
+export function formatTrailerAlt(t: TrailerNameParts & { location?: string | null }, suffix?: string): string {
+  const name = formatTrailerName(t);
+  const noun = /trailer$/i.test(name) ? name : `${name} trailer`;
+  const where = t.location ? ` in ${t.location}` : "";
+  return `${noun} for rent${where}${suffix ? `, ${suffix}` : ""}`;
+}
+
 export function formatPrice(cents: number): string {
   return `$${(cents / 100).toLocaleString("en-US")}`;
 }

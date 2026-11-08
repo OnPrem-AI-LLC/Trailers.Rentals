@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Thermometer, Package, ArrowRight, Clock, MapPin, Info } from "lucide-react";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
-import { isRepresentativePhoto } from "@shared/trailer-format";
+import { formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
 
 function TrailerTypeBadge({ type }: { type: string }) {
   if (type === "reefer") {
@@ -88,7 +88,7 @@ export default function TrailerCard({ trailer, onQuickView }: TrailerCardProps) 
           {primaryPhoto ? (
             <img
               src={primaryPhoto.url}
-              alt={representative ? `${name}, representative fleet photo` : name}
+              alt={formatTrailerAlt(trailer, representative ? "representative fleet photo" : undefined)}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             />
           ) : (

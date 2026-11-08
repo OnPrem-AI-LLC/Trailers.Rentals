@@ -9,6 +9,9 @@ import { ArrowLeft, Clock, CheckCircle, AlertCircle } from "lucide-react";
 import TrailerGallery from "@/components/trailer-gallery";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
+import { formatTrailerAlt } from "@shared/trailer-format";
+import { trailerTitle } from "@shared/seo";
+import { usePageTitle } from "@/hooks/use-page-title";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 
 export default function TrailerDetail() {
@@ -25,6 +28,7 @@ export default function TrailerDetail() {
     },
     enabled: !!id,
   });
+  usePageTitle(trailer ? trailerTitle(formatTrailerName(trailer), trailer.priceMonthly) : null);
 
   if (isLoading) {
     return (
@@ -79,7 +83,7 @@ export default function TrailerDetail() {
 
         <div className="grid lg:grid-cols-2 gap-10">
           {/* Photos */}
-          <TrailerGallery photos={trailer.photos} name={name} type={trailer.type} />
+          <TrailerGallery photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
 
           {/* Details */}
           <div className="space-y-6">

@@ -52,7 +52,7 @@ import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { getPublicTrailers, getPublicTrailer, invalidatePublicTrailers } from "./public-trailers";
-import { buildSitemap, buildLlmsTxt } from "./seo";
+import { buildSitemap, buildLlmsTxt, INDEXNOW_KEY } from "./seo";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -251,6 +251,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error(err);
       return res.status(500).type("text/plain").send("sitemap unavailable");
     }
+  });
+
+  // IndexNow key file: proves to Bing and Yandex that crawl pings for this host come from us.
+  app.get(`/${INDEXNOW_KEY}.txt`, (_req: Request, res: Response) => {
+    res.set({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" }).send(INDEXNOW_KEY);
   });
 
   app.get("/llms.txt", async (_req: Request, res: Response) => {

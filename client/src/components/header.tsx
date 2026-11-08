@@ -2,6 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { LogOut, LayoutDashboard, Settings, Truck, Menu, X } from "lucide-react";
+import { LANDING_LIST } from "@shared/seo";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { useState } from "react";
 
@@ -44,6 +45,13 @@ export default function Header() {
                 Trailers
               </Button>
             </Link>
+            {LANDING_LIST.map((l) => (
+              <Link key={l.path} href={l.path}>
+                <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+                  {l.nav}
+                </Button>
+              </Link>
+            ))}
             <Link href="/services">
               <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
                 Services
@@ -124,6 +132,11 @@ export default function Header() {
                 <Truck className="w-4 h-4" /> Trailers
               </div>
             </Link>
+            {LANDING_LIST.map((l) => (
+              <Link key={l.path} href={l.path} onClick={() => setMobileOpen(false)}>
+                <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">{l.nav}</div>
+              </Link>
+            ))}
             <Link href="/services" onClick={() => setMobileOpen(false)}>
               <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">Services</div>
             </Link>

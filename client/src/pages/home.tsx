@@ -13,7 +13,7 @@ import Header from "@/components/header";
 import Footer from "@/components/footer";
 import TrailerCard from "@/components/trailer-card";
 import TrailerQuickView from "@/components/trailer-quick-view";
-import { ArrowDown, Zap, DollarSign, Truck, Star, Send, CheckCircle2, Clock, Mail, MapPin, Filter, Check, X, Wrench, Snowflake, CalendarDays } from "lucide-react";
+import { ArrowDown, ArrowRight, Zap, DollarSign, Truck, Star, Send, CheckCircle2, Clock, Mail, MapPin, Filter, Check, X, Wrench, Snowflake, CalendarDays } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -23,6 +23,8 @@ import { COMPANY, YARD } from "@shared/constants";
 import { FAQ } from "@shared/faq";
 import { SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, NEVER_BILLED, RENTER_PAYS, formatCents, listedRates } from "@shared/pricing";
 import type { ListedRate } from "@shared/pricing";
+import { LANDING_LIST, MARKET, SERVICE_AREA, homeTitle } from "@shared/seo";
+import { usePageTitle } from "@/hooks/use-page-title";
 
 // The hero pills. The rates come from live inventory, so the numbers can never go stale.
 const PRICE_PILL = {
@@ -96,6 +98,7 @@ export default function Home() {
   // The rate per trailer type, when every listed unit of that type shares one;
   // empty while nothing is listed, and the headline copy goes generic.
   const rates = useMemo(() => listedRates(allAvailable), [allAvailable]);
+  usePageTitle(homeTitle(rates));
 
   // Filter options come from what is actually listed, so a type with no units
   // (or a single location) never shows up as a dead choice.
@@ -152,18 +155,18 @@ export default function Home() {
           <div className="flex items-center gap-2 mb-6">
             <div className="w-8 h-px bg-primary" />
             <span className="text-xs font-bold uppercase tracking-[0.25em] text-primary">
-              Deluxe Logistics Equipment Rental
+              Reefer &amp; dry van trailer rentals · {MARKET.cityState}
             </span>
           </div>
 
           <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black leading-none tracking-tight mb-6 max-w-3xl">
-            Trailer rentals.{" "}
+            Rent a reefer or dry van.{" "}
             <span className="text-primary">No BS.</span>
           </h1>
 
           <p className="text-lg text-muted-foreground max-w-xl mb-10 leading-relaxed">
-            Reefers and dry vans at a flat monthly rate. Reefer engine hours included.
-            Unlimited miles. The price on the listing is the price on the invoice.
+            Reefer trailer and dry van rentals from our yard in Inwood, WV, just off I-81 south of Martinsburg.
+            Flat monthly rate, reefer engine hours included, unlimited miles. The price on the listing is the price on the invoice.
           </p>
 
           <div className="flex flex-wrap gap-3 mb-10">
@@ -311,6 +314,13 @@ export default function Home() {
               Trailer leases have a habit of billing the rent, then metering the rest: miles, reefer hours, fees.
               Ours doesn't. The price on the listing is the price on the invoice.
             </p>
+            <div className="flex flex-wrap gap-5 mt-4">
+              {LANDING_LIST.map((l) => (
+                <Link key={l.path} href={l.path} className="inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline">
+                  {l.cta} <ArrowRight className="w-4 h-4" />
+                </Link>
+              ))}
+            </div>
           </div>
 
           <div className="grid lg:grid-cols-3 gap-6">
@@ -420,13 +430,47 @@ export default function Home() {
         </div>
       </section>
 
+      {/* ── Areas served ─────────────────────────────────────────── */}
+      <section id="areas" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-10 items-start">
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-6 h-px bg-primary" />
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Areas served</span>
+            </div>
+            <h2 className="text-2xl font-black tracking-tight mb-3">Trailer rentals for the I-81 corridor</h2>
+            <p className="text-muted-foreground leading-relaxed mb-6">{SERVICE_AREA.summary}</p>
+            <div className="flex flex-wrap gap-5">
+              {LANDING_LIST.map((l) => (
+                <Link key={l.path} href={l.path} className="inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline">
+                  {l.cta} <ArrowRight className="w-4 h-4" />
+                </Link>
+              ))}
+            </div>
+          </div>
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Carriers drive in from</h3>
+            <ul className="flex flex-wrap gap-2">
+              {SERVICE_AREA.towns.map((t) => (
+                <li key={`${t.name}-${t.state}`} className="inline-flex items-center gap-1.5 text-sm bg-card border border-border rounded-full px-3 py-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-primary" /> {t.name}, {t.state}
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground mt-4">
+              Serving carriers across {SERVICE_AREA.states.map((s) => s.name).join(", ")}. Unlimited miles once you're on the road.
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* ── FAQ (the server emits this same list as FAQPage JSON-LD) ── */}
       <section id="faq" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto">
           <h2 className="text-2xl font-black tracking-tight mb-10">Frequently asked questions</h2>
           <dl className="grid md:grid-cols-2 gap-x-12 gap-y-8">
-            {FAQ.map(({ q, a }) => (
-              <div key={q}>
+            {FAQ.map(({ id, q, a }) => (
+              <div key={id}>
                 <dt className="font-bold text-foreground mb-1.5">{q}</dt>
                 <dd className="text-sm text-muted-foreground leading-relaxed">{a}</dd>
               </div>

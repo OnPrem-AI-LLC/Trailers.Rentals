@@ -4,6 +4,8 @@ import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Truck, Thermometer, ArrowRight, CheckCircle2 } from "lucide-react";
 import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { LANDINGS, SERVICES_TITLE } from "@shared/seo";
+import { usePageTitle } from "@/hooks/use-page-title";
 
 const REEFER_RATE = formatCents(LIST_PRICE_CENTS.reefer);
 const DRY_VAN_RATE = formatCents(LIST_PRICE_CENTS.dry_van);
@@ -11,6 +13,7 @@ const DRY_VAN_RATE = formatCents(LIST_PRICE_CENTS.dry_van);
 const TRAILER_TYPES = [
   {
     id: "reefers",
+    landing: LANDINGS.reefer,
     icon: Thermometer,
     name: "Refrigerated (Reefer) Trailers",
     tagline: "Temperature-controlled freight, all year long.",
@@ -29,6 +32,7 @@ const TRAILER_TYPES = [
   },
   {
     id: "dry-vans",
+    landing: LANDINGS.dry_van,
     icon: Truck,
     name: "Dry Van Trailers",
     tagline: "The workhorse of freight — ready when you are.",
@@ -57,6 +61,7 @@ const WHY_LIST = [
 ];
 
 export default function ServicesPage() {
+  usePageTitle(SERVICES_TITLE);
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <Header />
@@ -104,7 +109,7 @@ export default function ServicesPage() {
       {/* Trailer Types */}
       <section className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto space-y-20">
-          {TRAILER_TYPES.map(({ id, icon: Icon, name, tagline, rate, rateNote, description, specs, useCases }, idx) => (
+          {TRAILER_TYPES.map(({ id, landing, icon: Icon, name, tagline, rate, rateNote, description, specs, useCases }, idx) => (
             <div
               key={id}
               id={id}
@@ -155,12 +160,17 @@ export default function ServicesPage() {
                   </div>
                 </div>
 
-                <Link href="/#trailers">
-                  <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
-                    <Truck className="w-4 h-4" />
-                    Browse Available Units
-                  </Button>
-                </Link>
+                <div className="flex flex-wrap items-center gap-4">
+                  <Link href={landing.path}>
+                    <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
+                      <Icon className="w-4 h-4" />
+                      {landing.cta}
+                    </Button>
+                  </Link>
+                  <Link href="/#trailers" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+                    Browse all available units <ArrowRight className="w-4 h-4" />
+                  </Link>
+                </div>
               </div>
             </div>
           ))}

@@ -9,9 +9,13 @@
 
 import type { PublicTrailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
-import { FAQ } from "@shared/faq";
-import { SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
+import { FAQ, faqById } from "@shared/faq";
+import type { FaqEntry } from "@shared/faq";
+import { LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, townList, trailerTitle } from "@shared/seo";
+import type { Landing } from "@shared/seo";
+import { LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
 import {
+  formatTrailerAlt,
   formatTrailerName,
   formatTypeLabel,
   formatPrice,
@@ -25,7 +29,6 @@ const BRAND = COMPANY.name;
 const DEPOSIT = "Security deposit equals two months' rent, billed with the first month.";
 const REVIEW = "Applications are typically reviewed within 24 hours.";
 const PLAN = `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers tires, brakes and reefer engine oil changes.`;
-const WHERE = `${YARD.cityState}, ${YARD.landmark} south of Martinsburg`;
 
 // "reefers $1,790/month and dry vans $1,390/month", read from listed inventory;
 // null when nothing is listed or prices are mixed, and the copy goes generic.
@@ -37,13 +40,17 @@ function titleCase(s: string): string {
   return s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }
 
-// "Reefer Rentals $1,790/mo, Dry Van Rentals $1,390/mo, Flat Rate, Reefer Hours Included | Deluxe Logistics, Inwood WV off I-81"
-function homeTitle(trailers: PublicTrailer[]): string {
-  const rates = listedRates(trailers);
-  const lead = rates.length
-    ? `${rates.map((r) => `${titleCase(r.singular)} Rentals ${formatPrice(r.cents)}/mo`).join(", ")}, Flat Rate`
-    : "Reefer & Dry Van Rentals, One Flat Monthly Rate";
-  return `${lead}, Reefer Hours Included | Deluxe Logistics, Inwood WV off I-81`;
+// IndexNow key (https://www.indexnow.org): the file /<key>.txt is served by
+// routes.ts, which lets us tell Bing, Yandex and the engines that share their
+// index to crawl a URL the moment it changes. Google does not take part.
+export const INDEXNOW_KEY = "2cd63b5de2865555dac07bab4b1ca630";
+
+// LocalBusiness/Service areaServed: the towns and states renters drive in from.
+function areaServedLd() {
+  return [
+    ...SERVICE_AREA.towns.map((t) => ({ "@type": "City", name: `${t.name}, ${t.state}` })),
+    ...SERVICE_AREA.states.map((s) => ({ "@type": "State", name: s.name })),
+  ];
 }
 
 export function escapeHtml(s: string): string {
@@ -147,7 +154,7 @@ function businessLd(trailers: PublicTrailer[]) {
       addressCountry: "US",
     },
     openingHours: COMPANY.hoursSchema,
-    areaServed: "United States",
+    areaServed: areaServedLd(),
     priceRange: "$$",
     makesOffer: [
       ...(n > 0
@@ -180,11 +187,11 @@ function businessLd(trailers: PublicTrailer[]) {
   };
 }
 
-function faqLd() {
+function faqLd(entries: FaqEntry[] = FAQ) {
   return {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    mainEntity: FAQ.map(({ q, a }) => ({
+    mainEntity: entries.map(({ q, a }) => ({
       "@type": "Question",
       name: q,
       acceptedAnswer: { "@type": "Answer", text: a },
@@ -192,11 +199,11 @@ function faqLd() {
   };
 }
 
-function itemListLd(trailers: PublicTrailer[]) {
+function itemListLd(trailers: PublicTrailer[], name = "Trailers available to rent") {
   return {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: "Trailers available to rent",
+    name,
     numberOfItems: trailers.length,
     itemListElement: trailers.map((t, i) => ({
       "@type": "ListItem",
@@ -265,7 +272,7 @@ export function homeHead(trailers: PublicTrailer[]): string {
     : `Reefer and dry van rentals in ${WHERE}, at a flat monthly rate with unlimited miles and reefer engine hours included. ${PLAN} Apply online in minutes.`;
   const image = trailers.map((t) => photoUrls(t)[0]).find(Boolean) ?? null;
   return [
-    metaTags({ title: homeTitle(trailers), description, canonical: `${SITE}/`, image }),
+    metaTags({ title: homeTitle(listedRates(trailers)), description, canonical: `${SITE}/`, image }),
     jsonLd(businessLd(trailers)),
     jsonLd(faqLd()),
     ...(n ? [jsonLd(itemListLd(trailers))] : []),
@@ -274,7 +281,7 @@ export function homeHead(trailers: PublicTrailer[]): string {
 
 export function trailerHead(t: PublicTrailer): string {
   const name = formatTrailerName(t);
-  const title = `${name} for Rent | ${formatPrice(t.priceMonthly)}/mo | Deluxe Logistics, Inwood WV`;
+  const title = trailerTitle(name, t.priceMonthly);
   const description = truncate(
     `${name} available now from ${BRAND} in ${WHERE}. ${priceSentence(t)}. ${DEPOSIT} ${PLAN}${t.description ? ` ${t.description}` : ""}`,
     300,
@@ -295,7 +302,7 @@ function unitLine(t: PublicTrailer): string {
   const desc = t.description ? ` ${escapeHtml(t.description)}` : "";
   const photo = photoUrls(t)[0];
   const img = photo
-    ? `<a href="${trailerPath(t)}"><img src="${escapeHtml(photo)}" alt="${name}" width="150" height="112" loading="lazy" /></a>`
+    ? `<a href="${trailerPath(t)}"><img src="${escapeHtml(photo)}" alt="${escapeHtml(formatTrailerAlt(t))}" width="150" height="112" loading="lazy" /></a>`
     : "";
   return `<li class="unit">${img}<div><a href="${trailerPath(t)}"><strong>${name}</strong></a>${unit} — ${escapeHtml(priceSentence(t))}.${desc} <a href="/apply/${t.id}">Apply</a></div></li>`;
 }
@@ -313,8 +320,9 @@ export function homeBody(trailers: PublicTrailer[]): string {
     : `<p>No units are listed right now. Email <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> to ask about upcoming availability.</p>`;
   return `<div id="ssr">
 ${PRERENDER_CSS}
-<h1>Trailer rentals in Inwood, WV, off I-81. ${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</h1>
-<p>${escapeHtml(BRAND)} rents reefers and dry vans to carriers and owner-operators at a flat monthly rate per unit. No mileage fees. Reefer engine hours included. ${escapeHtml(DEPOSIT)} ${escapeHtml(REVIEW)}</p>
+<h1>Rent a reefer or dry van in ${escapeHtml(MARKET.cityState)}. ${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</h1>
+<p>${escapeHtml(BRAND)} rents reefer trailers and dry vans to carriers and owner-operators from our yard in ${escapeHtml(WHERE)}, at a flat monthly rate per unit. No mileage fees. Reefer engine hours included. ${escapeHtml(DEPOSIT)} ${escapeHtml(REVIEW)}</p>
+<p>${LANDING_LIST.map((l) => `<a href="${l.path}">${escapeHtml(l.cta)}</a>`).join(" · ")}</p>
 <h2>Available now: ${n} unit${n === 1 ? "" : "s"}</h2>
 ${units}
 <h2>What the rate includes</h2>
@@ -326,6 +334,9 @@ ${RATE_INCLUDES.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 <p>${escapeHtml(SERVICE_PLAN.summary)} ${escapeHtml(SERVICE_PLAN.scope)} Add it on the application; it is billed with the rent.</p>
 <h2>Reefer units</h2>
 <p>Every refrigerated trailer runs a ${escapeHtml(REEFER_UNIT)} unit. ${escapeHtml(REEFER_UNIT_NOTE)} Engine hours are included in the rate.</p>
+<h2>Trailer rentals for the I-81 corridor</h2>
+<p>${escapeHtml(SERVICE_AREA.summary)}</p>
+<p>Carriers drive in from ${escapeHtml(townList())}.</p>
 <h2>How it works</h2>
 <ol>
 <li>Pick a unit above and open its page.</li>
@@ -346,7 +357,7 @@ export function trailerBody(t: PublicTrailer): string {
     ? `<h2>Features</h2><ul>${t.features.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`
     : "";
   const urls = photoUrls(t);
-  const hero = urls[0] ? `<img class="hero" src="${escapeHtml(urls[0])}" alt="${name}" width="640" height="480" />` : "";
+  const hero = urls[0] ? `<img class="hero" src="${escapeHtml(urls[0])}" alt="${escapeHtml(formatTrailerAlt(t))}" width="640" height="480" />` : "";
   const photos = urls.length
     ? `<p class="muted">${urls.length} photo${urls.length === 1 ? "" : "s"} on the listing.${isRepresentativePhoto(urls[0]) ? ` ${escapeHtml(REPRESENTATIVE_PHOTO_NOTE)}` : ""}</p>`
     : "";
@@ -368,6 +379,113 @@ ${contactLines()}
 </div>`;
 }
 
+// ── Landing pages: /reefer-rental, /dry-van-rental ─────────────────────────
+
+function serviceLd(page: Landing, units: PublicTrailer[]) {
+  const cents = listedRates(units).find((r) => r.type === page.type)?.cents ?? LIST_PRICE_CENTS[page.type];
+  const price = (cents / 100).toFixed(2);
+  return {
+    "@context": "https://schema.org",
+    "@type": "Service",
+    "@id": `${absUrl(page.path)}#service`,
+    name: page.h1,
+    serviceType: page.type === "reefer" ? "Reefer trailer rental" : "Dry van trailer rental",
+    description: page.description,
+    url: absUrl(page.path),
+    provider: { "@type": "LocalBusiness", "@id": `${SITE}/#business`, name: BRAND, url: SITE },
+    areaServed: areaServedLd(),
+    offers: {
+      "@type": "Offer",
+      priceCurrency: "USD",
+      price,
+      priceSpecification: { "@type": "UnitPriceSpecification", price, priceCurrency: "USD", unitCode: "MON", unitText: "month" },
+      availability: units.length ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      businessFunction: "http://purl.org/goodrelations/v1#LeaseOut",
+    },
+  };
+}
+
+function breadcrumbLd(page: Landing) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: `${SITE}/` },
+      { "@type": "ListItem", position: 2, name: page.h1, item: absUrl(page.path) },
+    ],
+  };
+}
+
+export function landingHead(page: Landing, trailers: PublicTrailer[]): string {
+  const units = trailers.filter((t) => t.type === page.type);
+  const image = units.map((t) => photoUrls(t)[0]).find(Boolean) ?? null;
+  return [
+    metaTags({ title: page.title, description: page.description, canonical: absUrl(page.path), image }),
+    jsonLd(serviceLd(page, units)),
+    jsonLd(breadcrumbLd(page)),
+    jsonLd(faqLd(faqById(page.faq))),
+    ...(units.length ? [jsonLd(itemListLd(units, `${titleCase(page.nouns)} available to rent`))] : []),
+  ].join("\n    ");
+}
+
+export function landingBody(page: Landing, trailers: PublicTrailer[]): string {
+  const units = trailers.filter((t) => t.type === page.type);
+  const n = units.length;
+  const cents = listedRates(units).find((r) => r.type === page.type)?.cents ?? LIST_PRICE_CENTS[page.type];
+  const other = LANDING_LIST.find((l) => l.type !== page.type)!;
+  const includes = RATE_INCLUDES.filter((line) => page.type === "reefer" || !/reefer/i.test(line));
+  const li = (s: string) => `<li>${escapeHtml(s)}</li>`;
+  const unitsHtml = n
+    ? `<ul class="units">\n${units.map(unitLine).join("\n")}\n</ul>`
+    : `<p>No ${escapeHtml(page.nouns)} are listed right now. Email <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> to ask about upcoming availability, or <a href="${other.path}">${escapeHtml(other.cta.toLowerCase())}</a>.</p>`;
+  return `<div id="ssr">
+${PRERENDER_CSS}
+<p class="muted"><a href="/">${escapeHtml(BRAND)}</a> › ${escapeHtml(page.cta)}</p>
+<h1>${escapeHtml(page.h1)}</h1>
+<p>${escapeHtml(page.lead)}</p>
+<h2>${escapeHtml(titleCase(page.nouns))} available now: ${n}</h2>
+${unitsHtml}
+<h2>What ${escapeHtml(formatPrice(cents))} a month includes</h2>
+<ul>
+${includes.map(li).join("\n")}
+</ul>
+<p>What you still pay: ${escapeHtml(RENTER_PAYS)}</p>
+<p>${escapeHtml(page.plan)}</p>
+${page.body.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n")}
+<h2>On the lot</h2>
+<ul>
+${page.specs.map(li).join("\n")}
+</ul>
+<h2>Who rents ${escapeHtml(page.nouns)} from us</h2>
+<ul>
+${page.renters.map(li).join("\n")}
+</ul>
+<h2>Pick up in ${escapeHtml(YARD.cityState)}, off I-81</h2>
+<p>${escapeHtml(SERVICE_AREA.summary)}</p>
+<p>Carriers drive in from ${escapeHtml(townList())}.</p>
+<h2>Frequently asked questions</h2>
+<dl>
+${faqById(page.faq).map(({ q, a }) => `<dt>${escapeHtml(q)}</dt><dd>${escapeHtml(a)}</dd>`).join("\n")}
+</dl>
+<h2>How to rent a ${escapeHtml(page.noun)}</h2>
+<ol>
+<li>Pick a unit above and open its page.</li>
+<li>Submit the online application: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older.</li>
+<li>Sign the rental agreement online, pay the deposit and first month, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
+</ol>
+<p>Also from this yard: <a href="${other.path}">${escapeHtml(other.cta)}</a>. <a href="/">All available trailers</a>.</p>
+${contactLines()}
+</div>`;
+}
+
+export function servicesHead(): string {
+  return metaTags({
+    title: SERVICES_TITLE,
+    description: `The reefer trailers and dry vans ${BRAND} rents in ${WHERE}: ${REEFER_UNIT} reefer units, 53-foot dry vans, flat monthly rates with reefer engine hours and unlimited miles included, and the optional ${SERVICE_PLAN.name}.`,
+    canonical: `${SITE}/services`,
+  });
+}
+
 // ── sitemap.xml and llms.txt ─────────────────────────────────────────────
 
 export function buildSitemap(trailers: PublicTrailer[]): string {
@@ -381,6 +499,7 @@ export function buildSitemap(trailers: PublicTrailer[]): string {
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`,
     url(`${SITE}/`, fmtDate(newest), "daily", "1.0"),
+    ...LANDING_LIST.map((l) => url(absUrl(l.path), fmtDate(newest), "daily", "0.9")),
     url(`${SITE}/services`, fmtDate(newest), "monthly", "0.6"),
     url(`${SITE}/jobs`, fmtDate(newest), "monthly", "0.4"),
     url(`${SITE}/legal`, fmtDate(newest), "yearly", "0.2"),
@@ -429,6 +548,11 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 - Application fee: none
 - Reefer units: every refrigerated trailer runs a ${REEFER_UNIT} unit (${REEFER_UNIT_NOTE.replace(/\.$/, "")})
 
+## Pages
+
+${LANDING_LIST.map((l) => `- ${l.cta}: ${absUrl(l.path)}`).join("\n")}
+- Equipment and services: ${SITE}/services
+
 ## Available units (${n})
 
 ${unitBlock}
@@ -442,6 +566,7 @@ ${unitBlock}
 ## Location and contact
 
 - Pickup yard: ${YARD.fullAddress}, ${YARD.landmark}
+- Serving: ${townList()}
 - Mailing address: ${BRAND}, ${COMPANY.fullAddress}
 - Hours: ${COMPANY.hours}
 - Email: ${COMPANY.email}
@@ -480,6 +605,14 @@ export async function renderIndexHtml(pathname: string, template: string): Promi
     if (pathname === "/" || pathname === "/index.html") {
       const trailers = await getPublicTrailers();
       return { html: injectBody(injectHead(template, homeHead(trailers)), homeBody(trailers)), status: 200 };
+    }
+    const landing = landingForPath(pathname);
+    if (landing) {
+      const trailers = await getPublicTrailers();
+      return { html: injectBody(injectHead(template, landingHead(landing, trailers)), landingBody(landing, trailers)), status: 200 };
+    }
+    if (pathname === "/services" || pathname === "/services/") {
+      return { html: injectHead(template, servicesHead()), status: 200 };
     }
     const m = pathname.match(/^\/trailers\/([0-9a-f-]{8,})\/?$/i);
     if (m) {

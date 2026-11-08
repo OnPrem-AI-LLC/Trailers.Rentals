@@ -39,6 +39,15 @@ Public endpoints never include the full VIN or the registration document
 | `/api/trailers` | Available units as JSON. |
 | `/sitemap.xml`, `/llms.txt` | Generated from live inventory. |
 
+## Search
+
+Search copy (page titles, the two landing pages, the service area) lives in `shared/seo.ts`; the FAQ in
+`shared/faq.ts` is worded the way people search and is served as FAQPage JSON-LD. `/reefer-rental` and
+`/dry-van-rental` are pre-rendered by `server/seo.ts` with a Service, BreadcrumbList, FAQPage and
+ItemList, listed in the sitemap, and rendered client-side by `client/src/pages/landing.tsx`. The IndexNow
+key file (`/<key>.txt`, key in `server/seo.ts`) lets a deploy ping Bing and Yandex with changed URLs.
+Google is told about the site only through Search Console, which is a manual, account-level step.
+
 ## Pricing and inventory data
 
 Prices are per unit (`trailers.price_monthly`, in cents) and edited in the admin inventory form; the

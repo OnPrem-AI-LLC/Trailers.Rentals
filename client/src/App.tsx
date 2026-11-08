@@ -12,6 +12,7 @@ import TrailerDetail from "@/pages/trailer-detail";
 import Jobs from "@/pages/jobs";
 import Apply from "@/pages/apply";
 import ServicesPage from "@/pages/services";
+import LandingPage from "@/pages/landing";
 import LegalPage from "@/pages/legal";
 
 // Loaded on demand: only renters, admins or people following a token link reach these,
@@ -54,6 +55,8 @@ function Router() {
     <Suspense fallback={<RouteFallback />}>
     <Switch>
       <Route path="/" component={Home} />
+      <Route path="/reefer-rental">{() => <LandingPage type="reefer" />}</Route>
+      <Route path="/dry-van-rental">{() => <LandingPage type="dry_van" />}</Route>
       <Route path="/login" component={Login} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/admin" component={AdminPortal} />
