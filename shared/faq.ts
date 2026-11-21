@@ -11,13 +11,15 @@ export interface FaqEntry {
   id: string;
   q: string;
   a: string;
+  /** Shown only on the pages that ask for it by id, not in the home page list. */
+  extra?: boolean;
 }
 
 const PLAN_PRICE = formatCents(SERVICE_PLAN.monthlyCents);
 const REEFER_RATE = formatCents(LIST_PRICE_CENTS.reefer);
 const DRY_VAN_RATE = formatCents(LIST_PRICE_CENTS.dry_van);
 
-export const FAQ: FaqEntry[] = [
+const ALL_FAQ: FaqEntry[] = [
   {
     id: "rates",
     q: "What are the monthly rates?",
@@ -83,9 +85,24 @@ export const FAQ: FaqEntry[] = [
     q: `Where can I rent a reefer or dry van near ${MARKET.cityState}?`,
     a: `At our yard in ${YARD.cityState}, ${YARD.landmark}, about 8 miles south of ${MARKET.city} and under an hour from Winchester, VA, Hagerstown, MD and Frederick, MD. Pickup is Monday through Friday, 8am to 5pm, coordinated online once your rental agreement is signed.`,
   },
+  {
+    id: "virginia",
+    extra: true,
+    q: "Do you rent reefer trailers to carriers in Virginia?",
+    a: `Yes. Our yard is in ${YARD.cityState}, at I-81 exit 5, five miles north of the Virginia line and about 20 minutes from Winchester. Virginia carriers apply online, pick up there once, and run the trailer wherever the freight goes with unlimited miles.`,
+  },
+  {
+    id: "truck-or-trailer",
+    extra: true,
+    q: "Is this a refrigerated truck or a refrigerated trailer?",
+    a: "A trailer. We rent full-size refrigerated semi-trailers that hook to a tractor. We don't rent refrigerated box trucks or small tow-behind cooler trailers.",
+  },
 ];
+
+/** The home page list (also its FAQPage JSON-LD). */
+export const FAQ: FaqEntry[] = ALL_FAQ.filter((f) => !f.extra);
 
 /** The entries for a list of ids, in that order; unknown ids are skipped. */
 export function faqById(ids: readonly string[]): FaqEntry[] {
-  return ids.map((id) => FAQ.find((f) => f.id === id)).filter((f): f is FaqEntry => !!f);
+  return ids.map((id) => ALL_FAQ.find((f) => f.id === id)).filter((f): f is FaqEntry => !!f);
 }

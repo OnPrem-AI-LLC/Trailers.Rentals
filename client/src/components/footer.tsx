@@ -2,6 +2,7 @@ import { Link } from "wouter";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { COMPANY, YARD } from "@shared/constants";
 import { LANDING_LIST, MARKET } from "@shared/seo";
+import { GUIDE_LIST } from "@shared/guides";
 
 export default function Footer() {
   return (
@@ -35,6 +36,11 @@ export default function Footer() {
                 {LANDING_LIST.map((l) => (
                   <Link key={l.path} href={l.path}>
                     <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">{l.cta}</div>
+                  </Link>
+                ))}
+                {GUIDE_LIST.map((g) => (
+                  <Link key={g.path} href={g.path}>
+                    <div className="text-sm text-muted-foreground hover:text-foreground cursor-pointer">{g.nav}</div>
                   </Link>
                 ))}
                 <Link href="/services">

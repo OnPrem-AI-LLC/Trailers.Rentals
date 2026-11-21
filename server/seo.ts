@@ -13,6 +13,8 @@ import { FAQ, faqById } from "@shared/faq";
 import type { FaqEntry } from "@shared/faq";
 import { HEAD_ONLY_PAGES, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
 import type { Landing, PageHead } from "@shared/seo";
+import { GUIDE_LIST, guideForPath } from "@shared/guides";
+import type { Guide } from "@shared/guides";
 import { LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
 import {
   formatTrailerAlt,
@@ -322,7 +324,7 @@ export function homeBody(trailers: PublicTrailer[]): string {
 ${PRERENDER_CSS}
 <h1>Rent a reefer or dry van in ${escapeHtml(MARKET.cityState)}. ${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</h1>
 <p>${escapeHtml(BRAND)} rents reefer trailers and dry vans to carriers and owner-operators from our yard in ${escapeHtml(WHERE)}, at a flat monthly rate per unit. No mileage fees. Reefer engine hours included. ${escapeHtml(DEPOSIT)} ${escapeHtml(REVIEW)}</p>
-<p>${LANDING_LIST.map((l) => `<a href="${l.path}">${escapeHtml(l.cta)}</a>`).join(" · ")}</p>
+<p>${[...LANDING_LIST.map((l) => ({ path: l.path, text: l.cta })), ...GUIDE_LIST.map((g) => ({ path: g.path, text: g.nav }))].map((o) => `<a href="${o.path}">${escapeHtml(o.text)}</a>`).join(" · ")}</p>
 <h2>Available now: ${n} unit${n === 1 ? "" : "s"}</h2>
 ${units}
 <h2>What the rate includes</h2>
@@ -405,7 +407,7 @@ function serviceLd(page: Landing, units: PublicTrailer[]) {
   };
 }
 
-function breadcrumbLd(page: Landing) {
+function breadcrumbLd(page: { h1: string; path: string }) {
   return {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -473,7 +475,7 @@ ${faqById(page.faq).map(({ q, a }) => `<dt>${escapeHtml(q)}</dt><dd>${escapeHtml
 <li>Submit the online application: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older.</li>
 <li>Sign the rental agreement online, pay the deposit and first month, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
 </ol>
-<p>Also from this yard: <a href="${other.path}">${escapeHtml(other.cta)}</a>. <a href="/">All available trailers</a>.</p>
+<p>Also from this yard: <a href="${other.path}">${escapeHtml(other.cta)}</a>. ${GUIDE_LIST.map((g) => `<a href="${g.path}">${escapeHtml(g.nav)}</a>`).join(". ")}. <a href="/">All available trailers</a>.</p>
 ${contactLines()}
 </div>`;
 }
@@ -484,6 +486,62 @@ export function servicesHead(): string {
     description: `The reefer trailers and dry vans ${BRAND} rents in ${WHERE}: ${REEFER_UNIT} reefer units, 53-foot dry vans, flat monthly rates with reefer engine hours and unlimited miles included, and the optional ${SERVICE_PLAN.name}.`,
     canonical: `${SITE}/services`,
   });
+}
+
+// ── Guide pages: /reefer-trailer-rental-virginia, /reefer-trailer-rental-cost ──
+
+export function guideHead(guide: Guide, trailers: PublicTrailer[]): string {
+  const reefers = trailers.filter((t) => t.type === "reefer");
+  const image = reefers.map((t) => photoUrls(t)[0]).find(Boolean) ?? null;
+  return [
+    metaTags({ title: guide.title, description: guide.description, canonical: absUrl(guide.path), image }),
+    jsonLd({
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "@id": `${absUrl(guide.path)}#page`,
+      name: guide.h1,
+      description: guide.description,
+      url: absUrl(guide.path),
+      about: { "@type": "Service", serviceType: "Reefer trailer rental", provider: { "@type": "LocalBusiness", "@id": `${SITE}/#business`, name: BRAND, url: SITE }, areaServed: areaServedLd() },
+    }),
+    jsonLd(breadcrumbLd(guide)),
+    jsonLd(faqLd(faqById(guide.faq))),
+    ...(reefers.length ? [jsonLd(itemListLd(reefers, "Reefers available to rent"))] : []),
+  ].join("\n    ");
+}
+
+export function guideBody(guide: Guide, trailers: PublicTrailer[]): string {
+  const reefers = trailers.filter((t) => t.type === "reefer");
+  const li = (s: string) => `<li>${escapeHtml(s)}</li>`;
+  const sections = guide.sections
+    .map((s) => {
+      const table = s.table
+        ? `<table><thead><tr>${s.table.head.map((h) => `<th align="left">${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${s.table.rows
+            .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
+            .join("")}</tbody></table>`
+        : "";
+      return `<h2>${escapeHtml(s.heading)}</h2>
+${(s.paragraphs ?? []).map((p) => `<p>${escapeHtml(p)}</p>`).join("\n")}
+${s.bullets ? `<ul>\n${s.bullets.map(li).join("\n")}\n</ul>` : ""}
+${table}`;
+    })
+    .join("\n");
+  const others = [...LANDING_LIST.map((l) => ({ path: l.path, text: l.cta })), ...GUIDE_LIST.filter((g) => g.path !== guide.path).map((g) => ({ path: g.path, text: g.nav }))];
+  return `<div id="ssr">
+${PRERENDER_CSS}
+<p class="muted"><a href="/">${escapeHtml(BRAND)}</a> › ${escapeHtml(guide.nav)}</p>
+<h1>${escapeHtml(guide.h1)}</h1>
+<p>${escapeHtml(guide.lead)}</p>
+${sections}
+<h2>Reefers available now: ${reefers.length}</h2>
+${reefers.length ? `<ul class="units">\n${reefers.map(unitLine).join("\n")}\n</ul>` : `<p>No reefers are listed right now. <a href="/">See all available trailers</a>.</p>`}
+<h2>Frequently asked questions</h2>
+<dl>
+${faqById(guide.faq).map(({ q, a }) => `<dt>${escapeHtml(q)}</dt><dd>${escapeHtml(a)}</dd>`).join("\n")}
+</dl>
+<p>${others.map((o) => `<a href="${o.path}">${escapeHtml(o.text)}</a>`).join(" · ")} · <a href="/">All available trailers</a></p>
+${contactLines()}
+</div>`;
 }
 
 // A public page with no pre-rendered body: its own title, description and canonical.
@@ -523,6 +581,7 @@ export function buildSitemap(trailers: PublicTrailer[]): string {
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`,
     url(`${SITE}/`, fmtDate(newest), "daily", "1.0"),
     ...LANDING_LIST.map((l) => url(absUrl(l.path), fmtDate(newest), "daily", "0.9")),
+    ...GUIDE_LIST.map((g) => url(absUrl(g.path), fmtDate(newest), "weekly", "0.8")),
     url(`${SITE}/services`, fmtDate(newest), "monthly", "0.6"),
     url(`${SITE}/jobs`, fmtDate(newest), "monthly", "0.4"),
     url(`${SITE}/legal`, fmtDate(newest), "yearly", "0.2"),
@@ -574,6 +633,7 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 ## Pages
 
 ${LANDING_LIST.map((l) => `- ${l.cta}: ${absUrl(l.path)}`).join("\n")}
+${GUIDE_LIST.map((g) => `- ${g.nav}: ${absUrl(g.path)}`).join("\n")}
 - Equipment and services: ${SITE}/services
 
 ## Available units (${n})
@@ -646,6 +706,11 @@ export async function renderIndexHtml(pathname: string, template: string): Promi
     if (landing) {
       const trailers = await getPublicTrailers();
       return { html: injectBody(injectHead(template, landingHead(landing, trailers)), landingBody(landing, trailers)), status: 200 };
+    }
+    const guide = guideForPath(path);
+    if (guide) {
+      const trailers = await getPublicTrailers();
+      return { html: injectBody(injectHead(template, guideHead(guide, trailers)), guideBody(guide, trailers)), status: 200 };
     }
     if (path === "/services") {
       return { html: injectHead(template, servicesHead()), status: 200 };

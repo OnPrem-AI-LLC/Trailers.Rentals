@@ -14,6 +14,8 @@ import Jobs from "@/pages/jobs";
 import Apply from "@/pages/apply";
 import ServicesPage from "@/pages/services";
 import LandingPage from "@/pages/landing";
+import GuidePage from "@/pages/guide";
+import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import LegalPage from "@/pages/legal";
 
 // Loaded on demand: only renters, admins or people following a token link reach these,
@@ -57,7 +59,8 @@ function Router() {
   // (jobs, legal, and everything kept out of search).
   const [location] = useLocation();
   useEffect(() => {
-    const title = staticTitleForPath(location);
+    // Guide pages title themselves.
+    const title = guideForPath(location) ? null : staticTitleForPath(location);
     if (title) document.title = title;
   }, [location]);
 
@@ -67,6 +70,9 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/reefer-rental">{() => <LandingPage type="reefer" />}</Route>
       <Route path="/dry-van-rental">{() => <LandingPage type="dry_van" />}</Route>
+      {GUIDE_LIST.map((g) => (
+        <Route key={g.path} path={g.path}>{() => <GuidePage guide={g} />}</Route>
+      ))}
       <Route path="/login" component={Login} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/admin" component={AdminPortal} />

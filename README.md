@@ -42,7 +42,8 @@ Public endpoints never include the full VIN or the registration document
 ## Search
 
 Search copy (page titles, the two landing pages, the service area) lives in `shared/seo.ts`; the FAQ in
-`shared/faq.ts` is worded the way people search and is served as FAQPage JSON-LD. `/reefer-rental` and
+`shared/faq.ts` is worded the way people search and is served as FAQPage JSON-LD. The two guide pages (`/reefer-trailer-rental-virginia`, `/reefer-trailer-rental-cost`) have their copy in
+`shared/guides.ts` and render through `client/src/pages/guide.tsx`. `/reefer-rental` and
 `/dry-van-rental` are pre-rendered by `server/seo.ts` with a Service, BreadcrumbList, FAQPage and
 ItemList, listed in the sitemap, and rendered client-side by `client/src/pages/landing.tsx`. The IndexNow
 key file (`/<key>.txt`, key in `server/seo.ts`) lets a deploy ping Bing and Yandex with changed URLs.
