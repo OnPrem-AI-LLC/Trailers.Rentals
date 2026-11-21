@@ -1,5 +1,6 @@
-import { lazy, Suspense } from "react";
-import { Switch, Route } from "wouter";
+import { lazy, Suspense, useEffect } from "react";
+import { Switch, Route, useLocation } from "wouter";
+import { staticTitleForPath } from "@shared/seo";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -51,6 +52,15 @@ function RouteFallback() {
 }
 
 function Router() {
+  // The server titles every page it serves; this keeps the tab title right
+  // after client-side navigation for the pages that do not title themselves
+  // (jobs, legal, and everything kept out of search).
+  const [location] = useLocation();
+  useEffect(() => {
+    const title = staticTitleForPath(location);
+    if (title) document.title = title;
+  }, [location]);
+
   return (
     <Suspense fallback={<RouteFallback />}>
     <Switch>

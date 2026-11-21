@@ -76,6 +76,77 @@ export function trailerTitle(name: string, priceMonthly: number): string {
 
 export const SERVICES_TITLE = `Reefer & Dry Van Rental Equipment and Services in ${MARKET.cityState} ${SUFFIX}`;
 
+// ── Public pages with a head but no pre-rendered body ────────────────────
+//
+// These belong in search under their own name, so each has its own title,
+// description and canonical. (Before, every page the server did not
+// pre-render carried the home page's title and a canonical pointing at "/".)
+
+export interface PageHead {
+  path: string;
+  title: string;
+  description: string;
+}
+
+export const JOBS_PAGE: PageHead = {
+  path: "/jobs",
+  title: `Class A CDL Truck Driver Jobs ${SUFFIX}`,
+  description: `${BRAND} is hiring professional Class A CDL drivers. See open positions, requirements and what we offer, and apply online.`,
+};
+
+export const LEGAL_PAGE: PageHead = {
+  path: "/legal",
+  title: `Legal Notices ${SUFFIX}`,
+  description: `Who operates trailers.rentals, how to reach ${BRAND}, and how to report copyright infringement.`,
+};
+
+export const HEAD_ONLY_PAGES: PageHead[] = [JOBS_PAGE, LEGAL_PAGE];
+
+// ── Pages kept out of search ───────────────────────────────────────────
+//
+// Application forms, sign-in, dashboards, token links and unknown paths are
+// not search results. The server marks them noindex and titles them from
+// this list. They stay crawlable on purpose: a crawler has to fetch a page to
+// see its noindex, so robots.txt must not block them.
+
+const PRIVATE_TITLES: [RegExp, string][] = [
+  [/^\/apply\//, "Apply to Rent a Trailer"],
+  [/^\/applications\//, "Your Rental Application"],
+  [/^\/login$/, "Renter Login"],
+  [/^\/(signup|register)(\/|$)/, "Create an Account"],
+  [/^\/(forgot|reset)-password(\/|$)/, "Reset Your Password"],
+  [/^\/dashboard(\/|$)/, "Renter Dashboard"],
+  [/^\/agreement\//, "Rental Agreement"],
+  [/^\/pickup\//, "Pickup Confirmation"],
+  [/^\/return\//, "Return Confirmation"],
+  [/^\/admin(\/|$)/, "Admin"],
+  [/^\/trailers\//, "Trailer Not Listed"],
+];
+
+function cleanPath(pathname: string): string {
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+export function privateTitle(pathname: string): string {
+  const path = cleanPath(pathname);
+  const hit = PRIVATE_TITLES.find(([re]) => re.test(path));
+  return hit ? `${hit[1]} ${SUFFIX}` : BRAND;
+}
+
+/**
+ * The tab title for a path whose page does not set its own: the head-only
+ * public pages and everything kept out of search. Null for the pages that
+ * title themselves from live data (home, landing pages, services, a unit).
+ */
+export function staticTitleForPath(pathname: string): string | null {
+  const path = cleanPath(pathname);
+  const headOnly = HEAD_ONLY_PAGES.find((p) => p.path === path);
+  if (headOnly) return headOnly.title;
+  if (path === "/" || path === "/services" || /^\/trailers\//.test(path)) return null;
+  if (landingForPath(path)) return null;
+  return privateTitle(path);
+}
+
 // ── Landing pages: one per trailer type ─────────────────────────────────
 
 export interface Landing {

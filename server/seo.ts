@@ -11,8 +11,8 @@ import type { PublicTrailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { FAQ, faqById } from "@shared/faq";
 import type { FaqEntry } from "@shared/faq";
-import { LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, townList, trailerTitle } from "@shared/seo";
-import type { Landing } from "@shared/seo";
+import { HEAD_ONLY_PAGES, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
+import type { Landing, PageHead } from "@shared/seo";
 import { LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
 import {
   formatTrailerAlt,
@@ -486,6 +486,29 @@ export function servicesHead(): string {
   });
 }
 
+// A public page with no pre-rendered body: its own title, description and canonical.
+function pageHead(page: PageHead): string {
+  return metaTags({ title: page.title, description: page.description, canonical: absUrl(page.path) });
+}
+
+// Everything kept out of search: a title, noindex, and enough Open Graph for a
+// shared link to preview. No canonical: pointing one of these at another page
+// while also saying noindex sends a crawler two different instructions.
+function privateHead(pathname: string): string {
+  const title = privateTitle(pathname);
+  const description = `${BRAND} rents reefer trailers and dry vans at a flat monthly rate. Pickup in ${WHERE}.`;
+  return [
+    `<title>${escapeHtml(title)}</title>`,
+    `<meta name="robots" content="noindex" />`,
+    `<meta name="description" content="${escapeHtml(description)}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="Deluxe Logistics" />`,
+    `<meta property="og:title" content="${escapeHtml(title)}" />`,
+    `<meta property="og:description" content="${escapeHtml(description)}" />`,
+    `<meta name="twitter:card" content="summary" />`,
+  ].join("\n    ");
+}
+
 // ── sitemap.xml and llms.txt ─────────────────────────────────────────────
 
 export function buildSitemap(trailers: PublicTrailer[]): string {
@@ -600,29 +623,49 @@ export function injectBody(template: string, body: string): string {
   return template.replace(/<div id="root"><\/div>/, `<div id="root">${body}</div>`);
 }
 
-export async function renderIndexHtml(pathname: string, template: string): Promise<{ html: string; status: number }> {
+export interface RenderedPage {
+  html: string;
+  status: number;
+  /** The page is kept out of search; the caller also sends X-Robots-Tag: noindex. */
+  noindex?: boolean;
+}
+
+// Which pages search engines may index is decided here and nowhere else: the
+// home page, the landing pages, /services, the head-only pages and each listed
+// unit, the same set buildSitemap() lists. Every other path the app serves
+// (application forms, sign-in, dashboards, token links, unknown URLs) is
+// marked noindex.
+export async function renderIndexHtml(pathname: string, template: string): Promise<RenderedPage> {
+  const path = pathname.replace(/\/+$/, "") || "/";
   try {
-    if (pathname === "/" || pathname === "/index.html") {
+    if (path === "/" || path === "/index.html") {
       const trailers = await getPublicTrailers();
       return { html: injectBody(injectHead(template, homeHead(trailers)), homeBody(trailers)), status: 200 };
     }
-    const landing = landingForPath(pathname);
+    const landing = landingForPath(path);
     if (landing) {
       const trailers = await getPublicTrailers();
       return { html: injectBody(injectHead(template, landingHead(landing, trailers)), landingBody(landing, trailers)), status: 200 };
     }
-    if (pathname === "/services" || pathname === "/services/") {
+    if (path === "/services") {
       return { html: injectHead(template, servicesHead()), status: 200 };
     }
-    const m = pathname.match(/^\/trailers\/([0-9a-f-]{8,})\/?$/i);
+    const headOnly = HEAD_ONLY_PAGES.find((p) => p.path === path);
+    if (headOnly) {
+      return { html: injectHead(template, pageHead(headOnly)), status: 200 };
+    }
+    const m = path.match(/^\/trailers\/([0-9a-f-]{8,})$/i);
     if (m) {
       const t = await getPublicTrailer(m[1]);
       if (t) return { html: injectBody(injectHead(template, trailerHead(t)), trailerBody(t)), status: 200 };
       // Unknown or unlisted unit: the SPA shows its "not listed" state; crawlers get a 404.
-      return { html: template, status: 404 };
+      return { html: injectHead(template, privateHead(path)), status: 404, noindex: true };
     }
+    return { html: injectHead(template, privateHead(path)), status: 200, noindex: true };
   } catch (err) {
     console.error("[seo] pre-render failed, serving the plain template:", err);
   }
+  // A failed render falls back to the template's own head and stays indexable:
+  // a database blip while a crawler visits must never noindex a public page.
   return { html: template, status: 200 };
 }

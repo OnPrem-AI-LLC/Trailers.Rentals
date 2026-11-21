@@ -48,6 +48,13 @@ ItemList, listed in the sitemap, and rendered client-side by `client/src/pages/l
 key file (`/<key>.txt`, key in `server/seo.ts`) lets a deploy ping Bing and Yandex with changed URLs.
 Google is told about the site only through Search Console, which is a manual, account-level step.
 
+What may be indexed is decided in one place, `renderIndexHtml` in `server/seo.ts`: the home page, the
+landing pages, `/services`, `/jobs`, `/legal` and each listed unit, the same set the sitemap lists. Every
+other path the app serves (application forms, sign-in, dashboards, token links, unknown URLs) gets
+`noindex` in the markup and an `X-Robots-Tag: noindex` header. `robots.txt` does not block those paths,
+because a crawler has to fetch a page to see its noindex. A new public page needs an entry there and in
+`buildSitemap`, or it will be served noindex.
+
 ## Pricing and inventory data
 
 Prices are per unit (`trailers.price_monthly`, in cents) and edited in the admin inventory form; the

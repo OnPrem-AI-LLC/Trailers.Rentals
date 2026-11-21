@@ -60,8 +60,11 @@ export async function setupVite(app: Express, server: Server) {
         `src="/src/main.tsx?v=${nanoid()}"`,
       );
       const page = await vite.transformIndexHtml(url, template);
-      const { html, status } = await renderIndexHtml(url.split("?")[0], page);
-      res.status(status).set({ "Content-Type": "text/html" }).end(html);
+      const { html, status, noindex } = await renderIndexHtml(url.split("?")[0], page);
+      res
+        .status(status)
+        .set({ "Content-Type": "text/html", ...(noindex ? { "X-Robots-Tag": "noindex" } : {}) })
+        .end(html);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
       next(e);
@@ -86,10 +89,15 @@ export function serveStatic(app: Express) {
   // Every app route is served from index.html; listing pages get their
   // <head> and a pre-rendered body filled in from live inventory.
   app.use("*", async (req, res) => {
-    const { html, status } = await renderIndexHtml(req.originalUrl.split("?")[0], template);
+    const { html, status, noindex } = await renderIndexHtml(req.originalUrl.split("?")[0], template);
     res
       .status(status)
-      .set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" })
+      .set({
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        // Pages kept out of search say so in the header as well as in the markup.
+        ...(noindex ? { "X-Robots-Tag": "noindex" } : {}),
+      })
       .send(html);
   });
 }
