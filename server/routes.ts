@@ -30,7 +30,7 @@ import {
   markSubscriptionEnded,
   cancelSubscriptionNow,
 } from "./subscription-service";
-import { uploadToCloudinary, uploadRawToCloudinary, isCloudinaryConfigured } from "./cloudinary";
+import { uploadToCloudinary, uploadDocumentToCloudinary, uploadRawToCloudinary, isCloudinaryConfigured } from "./cloudinary";
 import {
   sendAdminApplicationAlert,
   sendRenterAcknowledgment,
@@ -55,6 +55,8 @@ import { getPublicTrailers, getPublicTrailer, invalidatePublicTrailers } from ".
 import { buildSitemap, buildLlmsTxt, INDEXNOW_KEY } from "./seo";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+// Documents (COI, authority, license) may be PDFs up to 20MB. Photos keep the 10MB `upload` limiter above.
+const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 function getBaseUrl(req: Request): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
@@ -1580,14 +1582,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     type: z.enum(["coi", "certificate_of_authority", "drivers_license"]),
   });
 
-  app.post("/api/documents/upload", requireRenter, upload.single("file"), async (req: Request, res: Response) => {
+  app.post("/api/documents/upload", requireRenter, uploadDoc.single("file"), async (req: Request, res: Response) => {
     try {
       const { type } = docUploadSchema.parse(req.body);
       if (!req.file) return res.status(400).json({ message: "No file provided" });
 
       let url: string;
       if (isCloudinaryConfigured()) {
-        url = await uploadToCloudinary(req.file.buffer, `documents/${type}`);
+        url = await uploadDocumentToCloudinary(req.file.buffer, `documents/${type}`);
       } else {
         return res.status(503).json({ message: "Document storage not configured. Please set Cloudinary environment variables." });
       }
@@ -1708,7 +1710,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ── Admin: upload document for company ──────────────────────────────
-  app.post("/api/admin/companies/:id/documents", requireAdmin, upload.single("file"), async (req: Request, res: Response) => {
+  app.post("/api/admin/companies/:id/documents", requireAdmin, uploadDoc.single("file"), async (req: Request, res: Response) => {
     try {
       // Note: "registration" is trailer-bound (trailers.registrationUrl), not a company document type
       const typeSchema = z.object({ type: z.enum(["coi", "certificate_of_authority", "drivers_license", "agreement"]), isAdminOnly: z.string().optional() });
@@ -1717,7 +1719,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let url: string;
       if (isCloudinaryConfigured()) {
-        url = await uploadToCloudinary(req.file.buffer, `documents/${type}`);
+        url = await uploadDocumentToCloudinary(req.file.buffer, `documents/${type}`);
       } else {
         return res.status(503).json({ message: "Document storage not configured." });
       }
