@@ -1094,6 +1094,81 @@ export async function sendEngineHoursReceivedAdmin(data: EngineHoursSubmittedDat
   }, { template: "engine_hours_received_admin", entityType: "rental", entityId: data.rentalId });
 }
 
+// ── Document Submission Emails ────────────────────────────────────────────
+
+export interface DocumentsSubmittedData {
+  companyId: string;
+  companyName: string;
+  renterEmail: string;
+  renterName?: string | null;
+  documents: Array<{ type: string; fileName: string }>;
+  resubmission?: boolean;
+}
+
+const DOC_LABELS: Record<string, string> = {
+  coi: "Certificate of Insurance",
+  certificate_of_authority: "Certificate of Authority",
+  drivers_license: "Driver's License",
+  registration: "Registration",
+  agreement: "Rental Agreement",
+};
+
+function docLabel(type: string): string {
+  return DOC_LABELS[type] ?? type;
+}
+
+// Admin alert: a company submitted (or re-submitted) its documents for review.
+export async function sendDocumentsSubmittedAdminEmail(data: DocumentsSubmittedData): Promise<void> {
+  const adminUrl = `${domain()}/admin/requests`;
+  const safeCompany = esc(data.companyName);
+  const rows = data.documents.map(d =>
+    `<tr><td style="padding: 4px 0; color: #64748b;">${esc(docLabel(d.type))}</td><td style="padding: 4px 0;">${esc(d.fileName)}</td></tr>`
+  ).join("");
+  const heading = data.resubmission ? "Documents Re-submitted" : "Documents Submitted for Review";
+  const lead = data.resubmission
+    ? `<strong>${safeCompany}</strong> has updated and re-submitted their documents.`
+    : `<strong>${safeCompany}</strong> has submitted their documents for review.`;
+
+  const html = emailTemplate(heading, `
+    <p>${lead}</p>
+    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 20px; margin: 20px 0;">
+      <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+        ${rows}
+      </table>
+    </div>
+    <a href="${esc(adminUrl)}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px;">
+      Review Documents &rarr;
+    </a>
+  `);
+
+  const textList = data.documents.map(d => `- ${docLabel(d.type)}: ${d.fileName}`).join("\n");
+  await sendTracked({
+    to: ADMIN_EMAIL,
+    from: FROM,
+    subject: `[Documents] ${data.companyName} ${data.resubmission ? "re-submitted" : "submitted"} documents for review`,
+    html,
+    text: `${data.companyName} ${data.resubmission ? "re-submitted" : "submitted"} documents for review.\n\n${textList}\n\nReview: ${adminUrl}\n\nDeluxe Logistics Inc.`,
+  }, { template: "documents_submitted_admin", entityType: "company", entityId: data.companyId });
+}
+
+// Renter confirmation: we received your documents.
+export async function sendDocumentsReceivedRenterEmail(data: DocumentsSubmittedData): Promise<void> {
+  const greeting = data.renterName ? `Hi ${esc(data.renterName)},` : "Hi,";
+  const html = emailTemplate("Documents Received", `
+    <p>${greeting}</p>
+    <p>We've received your documents and our team will review them shortly. We typically respond within 24 hours by email.</p>
+    <p>If anything needs correcting, we'll let you know and you can re-upload from your dashboard.</p>
+  `);
+
+  await sendTracked({
+    to: data.renterEmail,
+    from: FROM,
+    subject: "We've received your documents — Deluxe Logistics",
+    html,
+    text: `${data.renterName ? `Hi ${data.renterName},` : "Hi,"}\n\nWe've received your documents and will review them within 24 hours.\n\n${COMPANY.name}\n${COMPANY.fullAddress}`,
+  }, { template: "documents_received_renter", entityType: "company", entityId: data.companyId });
+}
+
 // ── Driver Application Emails ─────────────────────────────────────────────
 
 export interface DriverApplicationEmailData {

@@ -398,6 +398,16 @@ export default function AdminRequestDetail() {
     onError: () => toast({ title: "Failed to update company", variant: "destructive" }),
   });
 
+  const reviewDocsMut = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/admin/companies/${app?.companyId}/documents/review`, {}),
+    onSuccess: () => {
+      toast({ title: "Documents marked reviewed" });
+      qc.invalidateQueries({ queryKey: ["/api/admin/companies", app?.companyId] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/audit/company", app?.companyId] });
+    },
+    onError: () => toast({ title: "Failed to mark reviewed", variant: "destructive" }),
+  });
+
   type CompanyAuditLog = { id: string; actionType: string; description: string; createdAt: string; isAdminEntry: boolean; actorName: string };
   const { data: companyAuditData } = useQuery<{ logs: CompanyAuditLog[]; total: number }>({
     queryKey: ["/api/admin/audit/company", app?.companyId],
@@ -816,7 +826,34 @@ export default function AdminRequestDetail() {
 
                   {/* Documents */}
                   <div className="mb-5">
-                    <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-2">Documents on File</p>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Documents on File</p>
+                        {companyProfile.company.docsStatus === "submitted" && (
+                          <Badge className="text-[10px] bg-blue-950 text-blue-300 border border-blue-800">⏳ Awaiting review</Badge>
+                        )}
+                        {companyProfile.company.docsStatus === "reviewed" && (
+                          <Badge className="text-[10px] bg-green-950 text-green-300 border border-green-800">✅ Reviewed</Badge>
+                        )}
+                      </div>
+                      {companyProfile.company.docsStatus === "submitted" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          disabled={reviewDocsMut.isPending}
+                          onClick={() => reviewDocsMut.mutate()}
+                          data-testid="button-mark-docs-reviewed"
+                        >
+                          {reviewDocsMut.isPending ? "Marking..." : "Mark Reviewed"}
+                        </Button>
+                      )}
+                    </div>
+                    {companyProfile.company.docsSubmittedAt && (
+                      <p className="text-[10px] text-muted-foreground/60 mb-2">
+                        Submitted {formatDate(companyProfile.company.docsSubmittedAt)}
+                      </p>
+                    )}
                     {companyProfile.documents.length === 0 ? (
                       <p className="text-sm text-muted-foreground italic">No documents uploaded yet.</p>
                     ) : (

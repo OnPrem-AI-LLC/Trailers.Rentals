@@ -42,6 +42,8 @@ import {
   sendContactFormEmail,
   sendPasswordResetEmail,
   sendSubscriptionCancelRequestedEmails,
+  sendDocumentsSubmittedAdminEmail,
+  sendDocumentsReceivedRenterEmail,
 } from "./email-service";
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
@@ -1606,6 +1608,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         uploadedBy: user.id,
       });
 
+      // Option B: if docs were already reviewed/submitted, a new upload means the
+      // set changed. Drop back to "not_submitted" so the renter must re-submit
+      // (which re-notifies the admin). We don't notify on the raw upload itself.
+      const company = await storage.getCompany(user.companyId);
+      if (company && company.docsStatus !== "not_submitted") {
+        await storage.updateCompany(user.companyId, { docsStatus: "not_submitted", docsSubmittedAt: null });
+      }
+
       await logAuditEvent({
         req,
         userId: user.id,
@@ -1621,6 +1631,64 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
+    }
+  });
+
+  // Renter explicitly submits their uploaded documents for review. Uploading a
+  // file only stores it; THIS is what notifies the admin. Re-submitting after a
+  // prior submission (option B) re-notifies with resubmission=true.
+  app.post("/api/documents/submit", requireRenter, async (req: Request, res: Response) => {
+    try {
+      const user = await storage.getUser(req.session.userId!);
+      if (!user?.companyId) return res.status(400).json({ message: "No company account linked. Please contact admin." });
+
+      const company = await storage.getCompany(user.companyId);
+      if (!company) return res.status(404).json({ message: "Company not found" });
+
+      const companyDocs = await storage.getDocuments(user.companyId);
+      const renterDocs = companyDocs.filter(d => !d.isAdminOnly);
+
+      // Guard: both required documents must be present before submit.
+      const required = ["coi", "certificate_of_authority"];
+      const missing = required.filter(r => !renterDocs.some(d => d.type === r));
+      if (missing.length > 0) {
+        const labels: Record<string, string> = { coi: "Certificate of Insurance", certificate_of_authority: "Certificate of Authority" };
+        return res.status(400).json({ message: `Missing required document(s): ${missing.map(m => labels[m] ?? m).join(", ")}` });
+      }
+
+      const resubmission = company.docsStatus === "submitted" || company.docsStatus === "reviewed";
+      await storage.updateCompany(user.companyId, {
+        docsStatus: "submitted",
+        docsSubmittedAt: new Date(),
+      });
+
+      const payload = {
+        companyId: user.companyId,
+        companyName: company.name,
+        renterEmail: user.username,
+        renterName: [user.firstName, user.lastName].filter(Boolean).join(" ") || company.ownerName,
+        documents: renterDocs.map(d => ({ type: d.type, fileName: d.fileName })),
+        resubmission,
+      };
+
+      // Fire-and-forget, like the deposit / engine-hours admin emails.
+      sendDocumentsSubmittedAdminEmail(payload).catch(err => console.error("[documents/submit] admin email failed:", err));
+      sendDocumentsReceivedRenterEmail(payload).catch(err => console.error("[documents/submit] renter email failed:", err));
+
+      await logAuditEvent({
+        req,
+        userId: user.id,
+        actionType: resubmission ? "documents_resubmitted" : "documents_submitted",
+        entityType: "company",
+        entityId: user.companyId,
+        description: `Documents ${resubmission ? "re-submitted" : "submitted"} for review (${renterDocs.length} file${renterDocs.length === 1 ? "" : "s"})`,
+        isAdminEntry: false,
+      });
+
+      return res.json({ success: true, docsStatus: "submitted", resubmission });
+    } catch (err: unknown) {
+      console.error(err);
+      return res.status(500).json({ message: "Submit failed" });
     }
   });
 
@@ -1662,6 +1730,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
     phone: z.string().optional(),
     address: z.string().optional().nullable(),
     driverLicenseNumber: z.string().optional().nullable(),
+  });
+
+  // Admin marks a company's submitted documents as reviewed (clears the
+  // "awaiting review" state). Separate from the generic company PATCH so it is
+  // not treated as an admin field-override.
+  app.post("/api/admin/companies/:id/documents/review", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const existing = await storage.getCompany(req.params.id);
+      if (!existing) return res.status(404).json({ message: "Company not found" });
+      const company = await storage.updateCompany(req.params.id, { docsStatus: "reviewed" });
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "documents_reviewed_by_admin",
+        entityType: "company",
+        entityId: req.params.id,
+        description: "Documents marked reviewed",
+        isAdminEntry: true,
+      });
+      return res.json(company);
+    } catch (err: unknown) {
+      console.error(err);
+      return res.status(500).json({ message: "Review failed" });
+    }
   });
 
   app.patch("/api/admin/companies/:id", requireAdmin, async (req: Request, res: Response) => {

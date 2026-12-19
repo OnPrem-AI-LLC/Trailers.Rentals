@@ -640,6 +640,15 @@ export default function Dashboard() {
     onError: () => toast({ title: "Failed to remove document", variant: "destructive" }),
   });
 
+  const submitDocsMut = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/documents/submit"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      toast({ title: "Documents submitted", description: "Our team will review them and follow up by email." });
+    },
+    onError: (e: unknown) => toast({ title: "Could not submit", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" }),
+  });
+
   async function handleUpload(type: string, file: File) {
     setUploadingType(type);
     try {
@@ -965,6 +974,44 @@ export default function Dashboard() {
                   })}
                 </div>
               )}
+
+              {/* Submit for review */}
+              {!dataLoading && (() => {
+                const hasRequired = (docsByType["coi"]?.length ?? 0) > 0 && (docsByType["certificate_of_authority"]?.length ?? 0) > 0;
+                const status = company?.docsStatus ?? "not_submitted";
+                if (status === "submitted") {
+                  return (
+                    <div className="mt-4 rounded-lg border border-blue-800 bg-blue-950/20 p-3 text-sm text-blue-300 flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                      <span>Submitted for review. We'll follow up by email. Upload a new file to make changes and re-submit.</span>
+                    </div>
+                  );
+                }
+                if (status === "reviewed") {
+                  return (
+                    <div className="mt-4 rounded-lg border border-green-800 bg-green-950/20 p-3 text-sm text-green-300 flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 flex-shrink-0" />
+                      <span>Documents reviewed and approved.</span>
+                    </div>
+                  );
+                }
+                return (
+                  <div className="mt-4">
+                    <Button
+                      className="w-full"
+                      disabled={!hasRequired || submitDocsMut.isPending}
+                      onClick={() => submitDocsMut.mutate()}
+                    >
+                      {submitDocsMut.isPending ? "Submitting…" : "Submit Documents for Review"}
+                    </Button>
+                    {!hasRequired && (
+                      <p className="text-xs text-muted-foreground mt-2 text-center">
+                        Upload your Certificate of Insurance and Certificate of Authority to submit.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* All other uploaded docs */}

@@ -35,6 +35,11 @@ export const companies = pgTable("companies", {
   address: text("address"),
   driverLicenseNumber: text("driver_license_number"),
   adminOverrideFields: text("admin_override_fields"),
+  // Document submission lifecycle: renter uploads files, then explicitly submits
+  // for review. "not_submitted" -> "submitted" -> "reviewed". Re-uploading after
+  // submit flips back to "submitted" so the admin is re-notified (option B).
+  docsStatus: text("docs_status").notNull().default("not_submitted"), // "not_submitted" | "submitted" | "reviewed"
+  docsSubmittedAt: timestamp("docs_submitted_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
