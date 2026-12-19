@@ -11,6 +11,9 @@ const STATEMENTS = [
   // 2026-11-05: the optional Service Plan, chosen on the application and billed with rent.
   "ALTER TABLE rental_applications ADD COLUMN IF NOT EXISTS service_plan boolean NOT NULL DEFAULT false",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS service_plan_monthly integer NOT NULL DEFAULT 0",
+  // 2026-12-18: document submission-for-review lifecycle on companies.
+  "ALTER TABLE companies ADD COLUMN IF NOT EXISTS docs_status text NOT NULL DEFAULT 'not_submitted'",
+  "ALTER TABLE companies ADD COLUMN IF NOT EXISTS docs_submitted_at timestamp",
 ];
 
 export async function ensureSchema(): Promise<void> {
