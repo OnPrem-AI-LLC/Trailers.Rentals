@@ -5,7 +5,7 @@
 
 import type Stripe from "stripe";
 import type { Rental } from "@shared/schema";
-import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription } from "@shared/pricing";
+import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, formatCents } from "@shared/pricing";
 
 const PAYABLE_STATUSES: Stripe.PaymentIntent.Status[] = ["requires_payment_method", "requires_confirmation", "requires_action"];
 
@@ -16,7 +16,7 @@ function isMissing(err: unknown): boolean {
 export async function findIntent(stripe: Stripe, id: string | null | undefined): Promise<Stripe.PaymentIntent | null> {
   if (!id) return null;
   try {
-    return await stripe.paymentIntents.retrieve(id);
+    return await stripe.paymentIntents.retrieve(id, { expand: ["latest_charge"] });
   } catch (err) {
     if (isMissing(err)) return null;
     throw err;
@@ -27,14 +27,57 @@ export function isFirstPaymentFor(intent: Stripe.PaymentIntent, rentalId: string
   return intent.metadata?.type === "deposit" && intent.metadata?.rentalId === rentalId;
 }
 
+/** The money went back in full, so the payment no longer counts. */
+function isRefunded(intent: Stripe.PaymentIntent): boolean {
+  const charge = intent.latest_charge;
+  return !!charge && typeof charge !== "string" && charge.refunded;
+}
+
+/** What the renter is asked to pay for. Written on the intent and compared with the rental when the money arrives. */
+function termsMetadata(rental: Rental): Record<string, string> {
+  const b = firstPaymentBreakdown(rental);
+  return {
+    trailerId: rental.trailerId,
+    rentCents: String(b.rentCents),
+    depositCents: String(b.depositCents),
+    planCents: String(b.planCents),
+  };
+}
+
+export interface PaymentProblem {
+  kind: "refunded" | "partly_refunded" | "wrong_amount" | "other_terms";
+  /** For the admin; completes "The payment ...". */
+  why: string;
+}
+
 /**
- * Make an intent unpayable. Returns null once it is closed, or the intent
- * itself when the money is already in ("succeeded") or on its way
- * ("processing"), which the caller must deal with instead.
+ * Why a succeeded payment cannot count as this rental's first payment, or null
+ * when it can. Every path that records a Stripe payment asks this, with the
+ * intent as Stripe has it now (findIntent): an event or a page can be old.
+ */
+export function paymentProblem(rental: Rental, intent: Stripe.PaymentIntent): PaymentProblem | null {
+  if (isRefunded(intent)) return { kind: "refunded", why: "was refunded in full" };
+  const charge = intent.latest_charge;
+  if (charge && typeof charge !== "string" && charge.amount_refunded > 0) {
+    return { kind: "partly_refunded", why: `was partly refunded: ${formatCents(charge.amount_refunded)} of ${formatCents(intent.amount_received)}` };
+  }
+  const due = firstPaymentCents(rental);
+  if (intent.amount_received < due) {
+    return { kind: "wrong_amount", why: `is ${formatCents(intent.amount_received)}, less than the ${formatCents(due)} due` };
+  }
+  // An intent opened before the breakdown existed carries only some of these.
+  const differs = Object.entries(termsMetadata(rental)).some(([k, v]) => intent.metadata?.[k] !== undefined && intent.metadata[k] !== v);
+  return differs ? { kind: "other_terms", why: "was made for an earlier trailer, rate or Service Plan" } : null;
+}
+
+/**
+ * Make an intent unpayable. Returns null once it is closed or was refunded in
+ * full, or the intent itself when the money is already in ("succeeded") or on
+ * its way ("processing"), which the caller must deal with instead.
  */
 export async function closeIntent(stripe: Stripe, id: string | null | undefined): Promise<Stripe.PaymentIntent | null> {
   const intent = await findIntent(stripe, id);
-  if (!intent || intent.status === "canceled") return null;
+  if (!intent || intent.status === "canceled" || isRefunded(intent)) return null;
   if (intent.status === "succeeded" || intent.status === "processing") return intent;
   try {
     await stripe.paymentIntents.cancel(intent.id);
@@ -46,11 +89,6 @@ export async function closeIntent(stripe: Stripe, id: string | null | undefined)
     if (again.status === "succeeded" || again.status === "processing") return again;
     throw err;
   }
-}
-
-function isRefunded(intent: Stripe.PaymentIntent): boolean {
-  const charge = intent.latest_charge;
-  return !!charge && typeof charge !== "string" && charge.refunded;
 }
 
 /** Every first-payment intent Stripe has for this rental, not only the one on the row. */
@@ -111,7 +149,8 @@ export type OpenFirstPayment =
  * The intent the renter should pay: the rental's open one when it still
  * describes this rental exactly, otherwise a new one after the old one is
  * closed. A payment that already succeeded or is processing is returned as
- * such and never replaced, so a renter cannot be charged twice.
+ * such and never replaced, so a renter cannot be charged twice. One that was
+ * refunded in full is replaced.
  */
 export async function openFirstPayment(
   stripe: Stripe,
@@ -119,15 +158,11 @@ export async function openFirstPayment(
   opts: { customerId: string; trailerName: string },
 ): Promise<OpenFirstPayment> {
   const amount = firstPaymentCents(rental);
-  const b = firstPaymentBreakdown(rental);
   const metadata: Record<string, string> = {
     rentalId: rental.id,
     type: "deposit", // the webhook recognises the first payment by this
     companyId: rental.companyId,
-    trailerId: rental.trailerId,
-    rentCents: String(b.rentCents),
-    depositCents: String(b.depositCents),
-    planCents: String(b.planCents),
+    ...termsMetadata(rental),
   };
 
   const existing = await findIntent(stripe, rental.stripeDepositIntentId);
@@ -141,7 +176,7 @@ export async function openFirstPayment(
     if (settled) return { state: settled.status === "succeeded" ? "succeeded" : "processing", intent: settled };
   }
 
-  const intent = await stripe.paymentIntents.create(
+  const create = (replaces: string) => stripe.paymentIntents.create(
     {
       amount,
       currency: "usd",
@@ -154,8 +189,13 @@ export async function openFirstPayment(
       payment_method_types: ["card"],
     },
     // Two quick requests get the same intent. The key names everything the
-    // parameters depend on, and the intent being replaced.
-    { idempotencyKey: ["first_payment", rental.id, rental.trailerId, b.rentCents, b.planCents, opts.customerId, existing?.id ?? "none"].join("_") },
+    // parameters depend on, the agreement version (terms can change and change
+    // back) and the intent being replaced.
+    { idempotencyKey: ["first_payment", rental.id, `v${rental.agreementVersion}`, rental.trailerId, metadata.rentCents, metadata.planCents, opts.customerId, replaces].join("_") },
   );
-  return { state: "open", intent };
+  const intent = await create(existing?.id ?? "none");
+  // For a repeated key Stripe replays its first answer, even for an intent
+  // that was cancelled since.
+  const now = await findIntent(stripe, intent.id);
+  return { state: "open", intent: now?.status === "canceled" ? await create(intent.id) : intent };
 }

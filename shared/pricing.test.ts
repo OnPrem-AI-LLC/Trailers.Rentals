@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
-import { checkoutTrial, firstRenewalAt, subscriptionTrialEnd } from "./renewal";
+import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, subscriptionTrialEnd } from "./renewal";
 
 const DAY = 24 * 60 * 60 * 1000;
 const withPlan = { monthlyRate: 139000, servicePlanMonthly: 25000 };
@@ -51,4 +51,16 @@ test("Checkout respects Stripe's 48-hour minimum without charging a covered day"
   }
   assert.deepEqual(at(0), { kind: "none" });
   assert.deepEqual(checkoutTrial(null), { kind: "none" });
+});
+
+test("a renewal inside the 30-day notice is billed to the end of its month, on Stripe's billing day", () => {
+  const end = (period: string, notice: string, anchorDay?: number) => lastBilledMonthEnd(new Date(period), new Date(notice), anchorDay).toISOString();
+  assert.equal(end("2027-01-30T15:00:00.000Z", "2027-02-02T10:00:00.000Z"), "2027-02-28T15:00:00.000Z");
+  assert.equal(end("2027-05-10T15:00:00.000Z", "2027-05-13T10:00:00.000Z"), "2027-06-10T15:00:00.000Z");
+  // Billing on the 31st: a short month ends early and the next one does not.
+  assert.equal(end("2027-02-28T15:00:00.000Z", "2027-03-05T10:00:00.000Z", 31), "2027-03-31T15:00:00.000Z");
+  assert.equal(end("2027-04-30T15:00:00.000Z", "2027-05-05T10:00:00.000Z", 30), "2027-05-30T15:00:00.000Z");
+  // Two renewals can fall within 30 days in February.
+  assert.equal(end("2027-02-01T15:00:00.000Z", "2027-03-02T10:00:00.000Z", 1), "2027-04-01T15:00:00.000Z");
+  assert.equal(end("2026-12-15T15:00:00.000Z", "2026-12-20T10:00:00.000Z"), "2027-01-15T15:00:00.000Z");
 });

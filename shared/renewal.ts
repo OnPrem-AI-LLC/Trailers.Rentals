@@ -70,6 +70,32 @@ export function checkoutTrial(startDate: Date | string | null | undefined, now: 
   return { kind: "days", days, firstChargeAt: new Date(now.getTime() + days * DAY_MS) };
 }
 
+/** The same day next month, or its last day when it is shorter, as Stripe counts from the billing day. */
+function nextBillingDate(from: Date, billingDay: number): Date {
+  const next = new Date(from);
+  next.setUTCDate(1);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+  next.setUTCDate(Math.min(billingDay, lastDay));
+  return next;
+}
+
+/**
+ * The end of the last month billed when notice runs out after `periodEnd`: the
+ * renewals that fall within the notice are billed in full, not prorated.
+ * `anchorDay` is the day of the month billing was set to, which a short month
+ * hides (billing on the 31st renews on February 28, then on March 31).
+ */
+export function lastBilledMonthEnd(periodEnd: Date, noticeEnd: Date, anchorDay?: number): Date {
+  const day = Math.max(periodEnd.getUTCDate(), anchorDay ?? 0);
+  // Only a period that ends on the last day of its month can hide a later billing day.
+  const isLastDay = new Date(periodEnd.getTime() + DAY_MS).getUTCDate() === 1;
+  const billingDay = isLastDay ? day : periodEnd.getUTCDate();
+  let end = periodEnd;
+  while (end < noticeEnd) end = nextBillingDate(end, billingDay);
+  return end;
+}
+
 export function formatMonthly(monthlyRateCents: number): string {
   return `$${(monthlyRateCents / 100).toLocaleString("en-US")}`;
 }

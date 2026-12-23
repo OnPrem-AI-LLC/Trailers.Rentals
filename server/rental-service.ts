@@ -316,6 +316,9 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   }
   const start = change.startDate !== undefined ? change.startDate : rental.startDate;
   const end = change.endDate !== undefined ? change.endDate : rental.endDate;
+  if (change.startDate === null && (rental.depositPaid || isLive(rental))) {
+    throw new RefusedError(400, "The start date cannot be removed: the first payment covers 30 days from it, and monthly billing starts after them.");
+  }
   if (start && end && end < start) throw new RefusedError(400, "The return date is before the start date.");
 
   const newTrailer = change.trailerId ? await requireFreeTrailer(change.trailerId) : undefined;
@@ -326,8 +329,8 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   }
 
   // ── Money on its way in for the old terms stops the change ──────────────
-  const mayHaveOpenPayment = termsChanged && !rental.depositPaid && !!(rental.stripeCustomerId || rental.stripeDepositIntentId);
-  if (mayHaveOpenPayment) await requireNoPayment(rental);
+  const mayHaveOpenPayment = termsChanged && !rental.depositPaid;
+  if (mayHaveOpenPayment && (rental.stripeCustomerId || rental.stripeDepositIntentId)) await requireNoPayment(rental);
 
   // ── Save ────────────────────────────────────────────────────────────────
   if (termsChanged) change.agreementVersion = rental.agreementVersion + 1;
@@ -378,10 +381,9 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
       if (isDoubleBooking(err)) throw new RefusedError(409, DOUBLE_BOOKED);
       throw err;
     }
-    // A payment page opened between the check above and the save shows the old amount.
-    if (mayHaveOpenPayment) {
-      await closeLatePayments(rental, "the rental's terms changed");
-    }
+    // A payment page opened between the check above and the save shows the old
+    // amount. It may be the renter's first, so the customer is read again.
+    if (mayHaveOpenPayment) await closeLatePayments((await storage.getRental(id)) ?? updated, "the rental's terms changed");
   }
 
   // ── Record ──────────────────────────────────────────────────────────────
@@ -540,8 +542,8 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
     { before: { status: rental.status }, after: { status: "cancelled" }, reason: opts.reason, archived: !!opts.archive, trailerOut: out });
 
   // The renter can have finished paying or setting up billing in the last second.
-  if (!rental.depositPaid) await closeLatePayments(rental, "it was cancelled");
-  if (rental.stripeCustomerId) {
+  if (!rental.depositPaid) await closeLatePayments(cancelled, "it was cancelled");
+  if (cancelled.stripeCustomerId) {
     await stopBilling(cancelled, "rental cancelled", actor).catch(async (err) => {
       console.error(`[rental] second billing check failed for ${id}:`, err);
       await raiseActionRequired({
@@ -590,6 +592,7 @@ export async function cancelRentalAtPeriodEnd(id: string, opts: { reason: string
     console.error(`[rental] could not schedule the end of billing for ${id}:`, err);
     throw new RefusedError(502, "Stripe did not accept the change, so the rental was not changed. Try again.");
   }
+  if (endsAt && endsAt <= new Date()) throw new RefusedError(409, `Monthly billing already ended on ${endsAt.toISOString().slice(0, 10)}, at the renter's request. Cancel the rental now instead.`);
   if (!endsAt) throw new RefusedError(502, "Stripe gave no end date for this rental's billing. Check the subscription in the Stripe dashboard.");
 
   const updated = await storage.updateRentalIfSubscription(id, rental.stripeSubscriptionId, {
@@ -608,6 +611,18 @@ export async function cancelRentalAtPeriodEnd(id: string, opts: { reason: string
     await sendRentalEndingEmail({ ...letter, endsAt: endsAt!, trailerOut: trailerIsOut(rental) });
   });
   return { rental: updated, endsAt, emailSent };
+}
+
+/**
+ * After a renter's notice Stripe keeps the subscription, without charging, past
+ * the date billing ends (noticeSchedule), so its own event comes too late for a
+ * rental an admin set to be cancelled on that date. Run daily.
+ */
+export async function finishDueCancellations(now = new Date()): Promise<void> {
+  for (const r of await storage.listRentals()) {
+    if (!r.cancelWhenBillingEnds || !isLive(r) || !r.subscriptionEndsAt || r.subscriptionEndsAt > now) continue;
+    await finishScheduledCancellation(r.id).catch((err) => console.error(`[rental] could not finish the scheduled cancellation of ${r.id}:`, err));
+  }
 }
 
 /**

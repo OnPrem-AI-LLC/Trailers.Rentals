@@ -32,6 +32,8 @@ import {
   markSubscriptionEnded,
   cancelSubscriptionNow,
   createMonthlySubscription,
+  noticeSchedule,
+  scheduledEnd,
 } from "./subscription-service";
 import {
   FileRejectedError, deleteFromCloudinary, documentFormat, isCloudinaryConfigured, isPng,
@@ -68,7 +70,7 @@ import {
 import { engineHoursIncluded, formatTypeLabel, formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
 import { finalizeDepositPayment } from "./deposit-service";
-import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent } from "./first-payment";
+import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent, paymentProblem } from "./first-payment";
 import { flagDepositRefund, stopBillingOnClose } from "./rental-closeout";
 import { accountState, registerAdminRentalRoutes } from "./admin-rental-routes";
 import { recordSignature } from "./rental-service";
@@ -2246,21 +2248,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const stripe = await getUncachableStripeClient();
 
-      // Create an invoice item then invoice, and finalize+send
-      await stripe.invoiceItems.create({
-        customer: rental.stripeCustomerId,
-        amount,
-        currency: "usd",
-        description,
-        metadata: { rentalId: rental.id, type: "admin_invoice" },
-      });
-
+      // The invoice first, then its line: a line without an invoice waits on the
+      // customer and is charged with the next month's rent.
       const invoice = await stripe.invoices.create({
         customer: rental.stripeCustomerId,
         collection_method: "send_invoice",
         days_until_due: 7,
+        pending_invoice_items_behavior: "exclude",
         metadata: { rentalId: rental.id },
       });
+      try {
+        await stripe.invoiceItems.create({
+          customer: rental.stripeCustomerId,
+          invoice: invoice.id,
+          amount,
+          currency: "usd",
+          description,
+          metadata: { rentalId: rental.id, type: "admin_invoice" },
+        });
+        const { total } = await stripe.invoices.retrieve(invoice.id);
+        if (total !== amount) throw new Error(`Stripe totalled the invoice at ${formatCents(total)} instead of ${formatCents(amount)}. It was not sent.`);
+      } catch (err) {
+        // Deleting a draft deletes its line with it.
+        await stripe.invoices.del(invoice.id).catch((e: unknown) => console.error(`[invoice] draft ${invoice.id} could not be deleted:`, e));
+        throw err;
+      }
 
       await stripe.invoices.finalizeInvoice(invoice.id);
       await stripe.invoices.sendInvoice(invoice.id);
@@ -2316,7 +2328,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const card = intent?.status === "succeeded" ? paymentFromIntent(intent).paymentMethodId : undefined;
         if (card) await stripe.customers.update(rental.stripeCustomerId, { invoice_settings: { default_payment_method: card } });
       }
-      const subscriptionId = await createMonthlySubscription(stripe, rental, rental.stripeCustomerId);
+      const { subscriptionId } = await createMonthlySubscription(stripe, rental, rental.stripeCustomerId);
 
       await logAuditEvent({
         req,
@@ -2361,7 +2373,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // The signed agreement is month-to-month with 30 days written notice to
   // terminate, so an online request is immediate and binding and takes effect
   // at the LATER of the current period end and 30 days from the request.
-  // Stripe keeps the subscription alive until then and the webhook's
+  // A renewal within the 30 days is billed in full, so Stripe keeps the
+  // subscription, without another charge, to the end of that month. The webhook's
   // customer.subscription.deleted event marks the actual end; the rental
   // itself stays active until the return. Idempotent: a repeat request returns
   // the stored end date and sends nothing.
@@ -2407,8 +2420,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // dashboard, or by an earlier request whose DB write was lost): mirror
       // its date, no new emails or audit.
       if (current.cancel_at_period_end || current.cancel_at) {
-        const sec = current.cancel_at ?? current.items.data[0]?.current_period_end ?? null;
-        const endsAt = sec ? new Date(sec * 1000) : (rental.subscriptionEndsAt ?? noticeEnd);
+        const endsAt = scheduledEnd(current) ?? rental.subscriptionEndsAt ?? noticeEnd;
         await storage.updateRental(rental.id, {
           subscriptionCancelRequestedAt: rental.subscriptionCancelRequestedAt ?? now,
           subscriptionEndsAt: endsAt,
@@ -2416,20 +2428,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ endsAt: endsAt.toISOString(), alreadyRequested: true });
       }
 
-      // Stripe API 2025-03+ keeps the billing period on the subscription item.
-      // During the trial the period end is the trial end; if neither can be
-      // read, the 30-day notice alone sets the date.
-      const periodEndSec = current.items.data[0]?.current_period_end ?? current.trial_end ?? null;
-      const periodEnd = periodEndSec ? new Date(periodEndSec * 1000) : null;
-      const endsAt = periodEnd && periodEnd.getTime() >= noticeEnd.getTime() ? periodEnd : noticeEnd;
-      const atPeriodEnd = periodEnd !== null && endsAt.getTime() === periodEnd.getTime();
+      const { endsAt, atPeriodEnd, update } = noticeSchedule(current, noticeEnd);
 
       try {
         await stripe.subscriptions.update(rental.stripeSubscriptionId, {
-          ...(atPeriodEnd
-            ? { cancel_at_period_end: true }
-            : { cancel_at: Math.floor(endsAt.getTime() / 1000) }),
-          metadata: { cancelRequestedBy: user.id, cancelRequestedAt: now.toISOString() },
+          ...update,
+          metadata: { ...(update.metadata || {}), cancelRequestedBy: user.id, cancelRequestedAt: now.toISOString() },
         });
       } catch (stripeErr: unknown) {
         const code = (stripeErr as { code?: string }).code;
@@ -2455,7 +2459,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         metadata: {
           stripeSubscriptionId: rental.stripeSubscriptionId,
           endsAt: endsAt.toISOString(),
-          periodEnd: periodEnd?.toISOString() ?? null,
+          stripeCancelAt: update.cancel_at ?? null,
           noticeEnd: noticeEnd.toISOString(),
           mode: atPeriodEnd ? "cancel_at_period_end" : "cancel_at",
         },
@@ -2599,7 +2603,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Surface the consent message itself so the payment page can show it
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });
       console.error("PaymentIntent error:", err);
-      return res.status(500).json({ message: err instanceof Error ? err.message : "Failed to create payment intent" });
+      // Stripe's own text can name the key or the account; it stays in the log.
+      return res.status(500).json({ message: `The payment page could not be opened. Please try again, or write to ${COMPANY.email}.` });
     }
   });
 
@@ -2678,6 +2683,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (rental.status !== "active" && rental.status !== "active_in_use") {
         return res.status(400).json({ message: "This rental is not active" });
+      }
+      // Without it the first charge would be made today, inside the days already paid for.
+      if (!rental.startDate) {
+        return res.status(409).json({ message: `This rental has no start date yet, so monthly billing cannot be set up. Please write to ${COMPANY.email}.` });
       }
       const stripe = await getUncachableStripeClient();
       if (rental.stripeSubscriptionId) {
@@ -2793,7 +2802,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error("Stripe subscription session error:", err);
-      return res.status(500).json({ message: err instanceof Error ? err.message : "Failed to create subscription session" });
+      return res.status(500).json({ message: `Monthly billing could not be set up. Please try again, or write to ${COMPANY.email}.` });
     }
   });
 
@@ -2877,7 +2886,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const by = { triggeredBy: "admin_manual" as const, userId: req.session.userId!, ipAddress: req.ip };
-      const expected = firstPaymentCents(rental);
       const intentId = paymentIntentId ?? rental.stripeDepositIntentId;
       let intent: Stripe.PaymentIntent | null = null;
 
@@ -2890,7 +2898,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const result = await finalizeDepositPayment({
             rentalId,
             depositAmount: firstPaymentBreakdown(rental).depositCents,
-            firstPaymentAmount: expected,
+            firstPaymentAmount: firstPaymentCents(rental),
             offline,
             ...by,
           });
@@ -2919,9 +2927,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!isFirstPaymentFor(intent, rentalId)) {
         return res.status(409).json({ message: "That Stripe payment is not the first payment for this rental. The rental was not changed." });
       }
-      if (intent.amount_received < expected) {
-        return res.status(409).json({ message: `Stripe received ${formatCents(intent.amount_received)}, less than the ${formatCents(expected)} due. The rental was not changed.` });
-      }
+      const problem = paymentProblem(rental, intent);
+      if (problem) return res.status(409).json({ message: `The Stripe payment ${problem.why}. The rental was not changed.` });
 
       const result = await finalizeDepositPayment({ rentalId, ...paymentFromIntent(intent), ...by });
       if (!["activated", "recorded", "already_paid"].includes(result.outcome)) {

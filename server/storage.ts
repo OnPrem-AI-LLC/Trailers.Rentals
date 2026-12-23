@@ -145,7 +145,8 @@ export interface IStorage {
    * string field of the stored JSON, which is how Stripe events and one-time
    * alerts are recognised when they are delivered again.
    */
-  hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value: string } }): Promise<boolean>;
+  /** `metadata` without a value asks only whether the key is there. */
+  hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value?: string } }): Promise<boolean>;
   getAuditLogs(entityType?: string, entityId?: string): Promise<AuditLog[]>;
   getAuditLogsFiltered(opts: { entityType?: string; entityId?: string; actionType?: string; userId?: string; from?: Date; to?: Date; search?: string; limit?: number; offset?: number }): Promise<{ logs: AuditLog[]; total: number }>;
 
@@ -445,13 +446,11 @@ export class DatabaseStorage implements IStorage {
     return row ?? undefined;
   }
 
+  /** Undefined when the rental already records a subscription, this one included, so exactly one caller attaches it. */
   async attachSubscriptionIfUnset(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined> {
     const [row] = await db.update(rentals)
       .set({ ...data, stripeSubscriptionId: subscriptionId })
-      .where(and(
-        eq(rentals.id, id),
-        or(isNull(rentals.stripeSubscriptionId), eq(rentals.stripeSubscriptionId, subscriptionId)),
-      ))
+      .where(and(eq(rentals.id, id), isNull(rentals.stripeSubscriptionId)))
       .returning();
     return row ?? undefined;
   }
@@ -560,7 +559,7 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
-  async hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value: string } }): Promise<boolean> {
+  async hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value?: string } }): Promise<boolean> {
     const rows = await db
       .select({ actionType: auditLogs.actionType, metadata: auditLogs.metadata })
       .from(auditLogs)
@@ -569,7 +568,8 @@ export class DatabaseStorage implements IStorage {
       if (opts.actionTypes && !opts.actionTypes.includes(row.actionType)) return false;
       if (!opts.metadata) return true;
       try {
-        return (JSON.parse(row.metadata ?? "{}") as Record<string, unknown>)[opts.metadata.key] === opts.metadata.value;
+        const found = (JSON.parse(row.metadata ?? "{}") as Record<string, unknown>)[opts.metadata.key];
+        return opts.metadata.value === undefined ? found !== undefined : found === opts.metadata.value;
       } catch {
         return false;
       }

@@ -210,6 +210,7 @@ async function runReturnReminders() {
   cron.schedule("0 8 * * *", () => {
     log("[return-reminder] Running daily return reminder check...");
     runReturnReminders();
+    void import("./rental-service").then((m) => m.finishDueCancellations()).catch((err) => console.error("[rental] scheduled cancellations:", err));
   });
   log("[return-reminder] Scheduler registered (daily 8:00 AM)");
 

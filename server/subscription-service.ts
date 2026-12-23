@@ -17,7 +17,7 @@ import { storage } from './storage';
 import { getUncachableStripeClient } from './stripeClient';
 import { monthlyPriceItems, type BillableRental } from './billing';
 import { raiseActionRequired } from './action-required';
-import { subscriptionTrialEnd } from '@shared/renewal';
+import { lastBilledMonthEnd, subscriptionTrialEnd } from '@shared/renewal';
 import { isClosed } from '@shared/rental-rules';
 
 export type AttachSource = 'webhook' | 'client_return' | 'stripe_lookup';
@@ -80,11 +80,37 @@ export async function findLiveSubscriptionForRental(
  * cancel_at covers both our 30-day-notice path (explicit cancel_at) and
  * cancel_at_period_end (Stripe fills cancel_at in); the item period end is
  * the fallback. Null means no cancellation is scheduled.
+ *
+ * After a renter's notice Stripe stops at the end of the last month it bills in
+ * full, which is later than the notice (noticeSchedule). The notice date is the
+ * one everybody is told, as long as Stripe's date is still the one set with it.
  */
 export function scheduledEnd(sub: Stripe.Subscription): Date | null {
   if (!sub.cancel_at && !sub.cancel_at_period_end) return null;
+  const { noticeEndsAt, noticeCancelAt } = sub.metadata ?? {};
+  if (noticeEndsAt && sub.cancel_at && noticeCancelAt === String(sub.cancel_at)) return new Date(noticeEndsAt);
   const sec = sub.cancel_at ?? sub.items.data[0]?.current_period_end ?? null;
   return sec ? new Date(sec * 1000) : null;
+}
+
+/**
+ * How to end a subscription after the renter's notice. A renewal that falls
+ * within the notice is billed in full (CANCELLATION_POLICY), and Stripe
+ * prorates a month it is told to stop inside, so it is told to stop where the
+ * last billed month ends. Nothing more is billed after the notice either way.
+ */
+export function noticeSchedule(sub: Stripe.Subscription, noticeEnd: Date): { endsAt: Date; atPeriodEnd: boolean; update: Stripe.SubscriptionUpdateParams } {
+  // Stripe API 2025-03+ keeps the billing period on the subscription item.
+  // During the trial the period end is the trial end.
+  const sec = sub.items.data[0]?.current_period_end ?? sub.trial_end;
+  if (!sec) throw new Error(`Subscription ${sub.id} has no billing period`);
+  const periodEnd = new Date(sec * 1000);
+  // Emptied, so an earlier notice that was reversed is not mistaken for this one.
+  if (periodEnd >= noticeEnd) return { endsAt: periodEnd, atPeriodEnd: true, update: { cancel_at_period_end: true, metadata: { noticeEndsAt: '', noticeCancelAt: '' } } };
+  // The day a trial ends becomes the billing day.
+  const anchorDay = sub.billing_cycle_anchor && sub.trial_end !== sec ? new Date(sub.billing_cycle_anchor * 1000).getUTCDate() : undefined;
+  const cancelAt = Math.floor(lastBilledMonthEnd(periodEnd, noticeEnd, anchorDay).getTime() / 1000);
+  return { endsAt: noticeEnd, atPeriodEnd: false, update: { cancel_at: cancelAt, metadata: { noticeEndsAt: noticeEnd.toISOString(), noticeCancelAt: String(cancelAt) } } };
 }
 
 /** The recorded subscription as Stripe has it, or null once it has ended there. */
@@ -140,9 +166,13 @@ export async function changeSubscriptionPrices(
  *
  * The first charge falls 30 days after the first payment, counted from the
  * stored start date and not from the clock, so concurrent callers send
- * identical parameters under the shared idempotency key.
+ * identical parameters under the shared idempotency key. Without a start date
+ * nobody can say what the first payment covers, so nothing is charged.
+ *
+ * `attached` is true for the one caller that put it on the rental.
  */
-export async function createMonthlySubscription(stripe: Stripe, rental: Rental, customerId: string): Promise<string> {
+export async function createMonthlySubscription(stripe: Stripe, rental: Rental, customerId: string): Promise<{ subscriptionId: string; attached: boolean }> {
+  if (!rental.startDate) throw new Error('This rental has no start date, so the first monthly charge cannot be dated. Set the start date first.');
   let subscriptionId = (await findLiveSubscriptionForRental(stripe, customerId, rental.id))?.id;
   if (!subscriptionId) {
     const items = await monthlyPriceItems(stripe, rental, { idempotent: true });
@@ -167,10 +197,10 @@ export async function createMonthlySubscription(stripe: Stripe, rental: Rental, 
     subscriptionCancelRequestedAt: null,
     subscriptionEndsAt: null,
   });
-  if (!row) {
+  if (!row && (await storage.getRental(rental.id))?.stripeSubscriptionId !== subscriptionId) {
     throw new Error(`Subscription ${subscriptionId} exists in Stripe but the rental already records another one; cancel the duplicate in the Stripe dashboard`);
   }
-  return subscriptionId;
+  return { subscriptionId, attached: !!row };
 }
 
 /**
