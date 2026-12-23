@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { formatTrailerName } from "@shared/trailer-format";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -18,7 +19,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import {
   ArrowLeft,
   CheckCircle,
@@ -244,6 +245,15 @@ function InfoRow({ label, value, mono = false }: { label: string; value?: string
   );
 }
 
+const EMPTY_RENTAL_FORM = {
+  // null until the admin picks; the application's trailer is used until then
+  trailerId: null as string | null,
+  // null until the admin types; the trailer's list price is used until then
+  monthlyRate: null as string | null,
+  rateReason: "",
+  servicePlan: false,
+};
+
 export default function AdminRequestDetail() {
   const { id } = useParams();
   const { user, isLoading: authLoading } = useAuth();
@@ -259,7 +269,7 @@ export default function AdminRequestDetail() {
   const [noteBody, setNoteBody] = useState("");
   const [editCompanyOpen, setEditCompanyOpen] = useState(false);
   const [createRentalOpen, setCreateRentalOpen] = useState(false);
-  const [rentalForm, setRentalForm] = useState({ trailerId: "", monthlyRate: "", servicePlan: false });
+  const [rentalForm, setRentalForm] = useState(EMPTY_RENTAL_FORM);
   const [companyForm, setCompanyForm] = useState<{
     name: string; ownerName: string; authorizedUser: string; email: string;
     phone: string; address: string; mcNumber: string; dotNumber: string; driverLicenseNumber: string;
@@ -442,8 +452,8 @@ export default function AdminRequestDetail() {
   });
 
   // Available trailers for "Create Rental" picker
-  type TrailerOption = { id: string; vin: string; type: string; make: string | null; year: string | null; status: string };
-  const { data: availableTrailers } = useQuery<TrailerOption[]>({
+  type TrailerOption = { id: string; vin: string; type: string; make: string | null; model: string | null; year: string | null; status: string; priceMonthly: number };
+  const { data: allTrailers } = useQuery<TrailerOption[]>({
     queryKey: ["/api/admin/trailers"],
     queryFn: async () => {
       const res = await fetch("/api/admin/trailers", { credentials: "include" });
@@ -453,25 +463,36 @@ export default function AdminRequestDetail() {
     enabled: createRentalOpen && !!user && user.role === "admin",
   });
 
+  // The dialog starts from the application: its trailer, at list price.
+  const trailerOptions = allTrailers?.filter((t) => t.status === "available") ?? [];
+  const requestedUnavailable = !!allTrailers && !!app && !trailerOptions.some((t) => t.id === app.trailerId);
+  const selectedTrailer = trailerOptions.find((t) => t.id === (rentalForm.trailerId ?? app?.trailerId));
+  const listPrice = selectedTrailer?.priceMonthly ?? null;
+  const rateText = rentalForm.monthlyRate ?? (listPrice !== null ? (listPrice / 100).toFixed(2) : "");
+  const rate = Math.round(parseFloat(rateText) * 100);
+  const rateValid = Number.isFinite(rate) && rate > 0;
+  const rateDiffers = rateValid && listPrice !== null && rate !== listPrice;
+
   const createRentalMut = useMutation({
     mutationFn: async () => {
-      const rate = Math.round(parseFloat(rentalForm.monthlyRate) * 100);
-      if (!rate || rate <= 0) throw new Error("Invalid rate");
+      if (!selectedTrailer) throw new Error("Select a trailer");
       return apiRequest("POST", "/api/admin/rentals", {
         applicationId: app?.id,
-        trailerId: rentalForm.trailerId,
+        trailerId: selectedTrailer.id,
         companyId: app?.companyId,
         monthlyRate: rate,
+        ...(rateDiffers ? { rateReason: rentalForm.rateReason.trim() } : {}),
         servicePlanMonthly: rentalForm.servicePlan ? SERVICE_PLAN.monthlyCents : 0,
       });
     },
     onSuccess: () => {
       toast({ title: "Rental created", description: "You can now send the rental agreement." });
       setCreateRentalOpen(false);
-      setRentalForm({ trailerId: "", monthlyRate: "", servicePlan: false });
+      setRentalForm(EMPTY_RENTAL_FORM);
+      qc.invalidateQueries({ queryKey: ["/api/admin/trailers"] });
       refetchRentals();
     },
-    onError: (err: Error) => toast({ title: "Failed to create rental", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Failed to create rental", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   const RENTAL_STATUS_LABELS: Record<string, string> = {
@@ -915,7 +936,7 @@ export default function AdminRequestDetail() {
               <div className="flex items-center gap-2 mb-4">
                 <ClipboardSignature className="w-4 h-4 text-primary" />
                 <h3 className="font-bold text-sm uppercase tracking-wider">Linked Rentals</h3>
-                <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-xs" onClick={() => { setRentalForm((f) => ({ ...f, servicePlan: !!app.servicePlan })); setCreateRentalOpen(true); }}>
+                <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-xs" onClick={() => { setRentalForm({ ...EMPTY_RENTAL_FORM, servicePlan: !!app.servicePlan }); setCreateRentalOpen(true); }}>
                   <Truck className="w-3.5 h-3.5" /> Create Rental
                 </Button>
               </div>
@@ -1213,34 +1234,58 @@ export default function AdminRequestDetail() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div>
-              <Label>Trailer</Label>
+              <Label htmlFor="rental-trailer">Trailer</Label>
               <select
+                id="rental-trailer"
                 className="w-full mt-1.5 rounded-md border border-border bg-background px-3 py-2 text-sm"
-                value={rentalForm.trailerId}
+                value={selectedTrailer?.id ?? ""}
                 onChange={(e) => setRentalForm((f) => ({ ...f, trailerId: e.target.value }))}
               >
                 <option value="">Select a trailer...</option>
-                {availableTrailers
-                  ?.filter((t) => t.status === "available")
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.year ? `${t.year} ` : ""}{t.make ? `${t.make} ` : ""}{t.type} — VIN {t.vin}
-                    </option>
-                  ))}
+                {trailerOptions.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {formatTrailerName(t)}, VIN {t.vin}{t.id === app?.trailerId ? " (requested)" : ""}
+                  </option>
+                ))}
               </select>
+              {requestedUnavailable && (
+                <p className="text-xs text-yellow-400 mt-1.5">The trailer on this application is not available. Choose another one.</p>
+              )}
             </div>
             <div>
-              <Label>Monthly Rate ($)</Label>
+              <Label htmlFor="rental-rate">Monthly Rate ($)</Label>
               <Input
+                id="rental-rate"
                 type="number"
                 step="0.01"
                 min="0"
-                placeholder="e.g. 1790.00"
                 className="mt-1.5"
-                value={rentalForm.monthlyRate}
+                value={rateText}
                 onChange={(e) => setRentalForm((f) => ({ ...f, monthlyRate: e.target.value }))}
               />
+              {listPrice !== null && (
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  List price {formatCents(listPrice)}
+                  {rateDiffers && (
+                    <button type="button" className="text-primary hover:underline ml-2" onClick={() => setRentalForm((f) => ({ ...f, monthlyRate: null, rateReason: "" }))}>
+                      Use list price
+                    </button>
+                  )}
+                </p>
+              )}
             </div>
+            {rateDiffers && (
+              <div>
+                <Label htmlFor="rental-rate-reason">Reason for a different rate (required, logged)</Label>
+                <Input
+                  id="rental-rate-reason"
+                  className="mt-1.5"
+                  maxLength={500}
+                  value={rentalForm.rateReason}
+                  onChange={(e) => setRentalForm((f) => ({ ...f, rateReason: e.target.value }))}
+                />
+              </div>
+            )}
             <div className="flex items-start gap-2.5">
               <Checkbox
                 id="rental-service-plan"
@@ -1257,7 +1302,7 @@ export default function AdminRequestDetail() {
             <Button variant="outline" onClick={() => setCreateRentalOpen(false)}>Cancel</Button>
             <Button
               onClick={() => createRentalMut.mutate()}
-              disabled={createRentalMut.isPending || !rentalForm.trailerId || !rentalForm.monthlyRate}
+              disabled={createRentalMut.isPending || !selectedTrailer || !rateValid || (rateDiffers && rentalForm.rateReason.trim().length < 3)}
             >
               {createRentalMut.isPending ? "Creating..." : "Create Rental"}
             </Button>

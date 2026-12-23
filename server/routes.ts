@@ -49,6 +49,7 @@ import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
 import { COMPANY } from "@shared/constants";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, firstPaymentCents, servicePlanCents } from "@shared/pricing";
+import { formatTrailerName } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
 import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
@@ -2143,28 +2144,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
     applicationId: z.string().optional(),
     trailerId: z.string(),
     companyId: z.string(),
-    monthlyRate: z.number().positive(),
+    // Cents. Omitted: the trailer's list price. Any other rate needs a reason.
+    monthlyRate: z.number().int().positive().optional(),
+    rateReason: z.string().trim().min(3).max(500).optional(),
     // Cents per month for the Service Plan. Omitted: follows the application's request.
     servicePlanMonthly: z.number().int().min(0).max(1000000).optional(),
   });
 
   app.post("/api/admin/rentals", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { applicationId, trailerId, companyId, monthlyRate, servicePlanMonthly } = createRentalSchema.parse(req.body);
+      const { applicationId, trailerId, companyId, rateReason, servicePlanMonthly, ...body } = createRentalSchema.parse(req.body);
 
-      // Validate trailer exists
+      // Validate trailer exists and can be promised to someone
       const trailer = await storage.getTrailer(trailerId);
       if (!trailer) return res.status(404).json({ message: "Trailer not found" });
+      if (trailer.status !== "available") {
+        return res.status(409).json({ message: `This trailer is not available (status: ${trailer.status}).` });
+      }
 
       // Validate company exists
       const company = await storage.getCompany(companyId);
       if (!company) return res.status(404).json({ message: "Company not found" });
 
-      let planCents = servicePlanMonthly;
-      if (planCents === undefined) {
-        const application = applicationId ? await storage.getRentalApplication(applicationId) : undefined;
-        planCents = application?.servicePlan ? SERVICE_PLAN.monthlyCents : 0;
+      const application = applicationId ? await storage.getRentalApplication(applicationId) : undefined;
+      if (applicationId) {
+        if (!application) return res.status(404).json({ message: "Application not found" });
+        if (application.status !== "approved") return res.status(409).json({ message: "The application must be approved before a rental is created." });
+        if (application.companyId !== companyId) return res.status(400).json({ message: "The application belongs to a different company." });
       }
+
+      const listPrice = trailer.priceMonthly;
+      const monthlyRate = body.monthlyRate ?? listPrice;
+      if (monthlyRate !== listPrice && !rateReason) {
+        return res.status(400).json({ message: `The rate differs from this trailer's list price of ${formatCents(listPrice)}. Give a reason.` });
+      }
+      const planCents = servicePlanMonthly ?? (application?.servicePlan ? SERVICE_PLAN.monthlyCents : 0);
+      const otherTrailer = !!application && application.trailerId !== trailerId;
 
       const rental = await storage.createRental({
         applicationId: applicationId ?? null,
@@ -2182,7 +2197,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "create_rental",
         entityType: "rental",
         entityId: rental.id,
-        description: `Created rental for ${company.name} — trailer ${trailer.vin} (${trailer.type}) at $${(monthlyRate / 100).toFixed(2)}/mo${planCents > 0 ? ` plus ${SERVICE_PLAN.name} $${(planCents / 100).toFixed(2)}/mo` : ""}`,
+        description: `Created rental for ${company.name} — ${formatTrailerName(trailer)} (VIN ${trailer.vin}) at ${formatCents(monthlyRate)}/mo${planCents > 0 ? ` plus ${SERVICE_PLAN.name} ${formatCents(planCents)}/mo` : ""}`
+          + (monthlyRate !== listPrice ? `. List price is ${formatCents(listPrice)}/mo; reason for the difference: ${rateReason}` : "")
+          + (otherTrailer ? ". This is not the trailer the application asked for" : ""),
+        metadata: {
+          listPrice,
+          rate: monthlyRate,
+          rateReason: monthlyRate !== listPrice ? rateReason : null,
+          servicePlanMonthly: planCents,
+          applicationId: applicationId ?? null,
+          requestedTrailerId: application?.trailerId ?? null,
+          trailerId,
+        },
         isAdminEntry: true,
       });
 
