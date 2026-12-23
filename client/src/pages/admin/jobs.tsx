@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { useLocation, Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -161,7 +162,7 @@ export default function AdminJobsPage() {
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!authLoading && (!user || user.role !== "admin")) navigate("/login");
+    if (!authLoading && (!user || user.role !== "admin")) navigate(loginPath());
   }, [authLoading, user, navigate]);
 
   const { data: listings = [], isLoading } = useQuery<JobListing[]>({

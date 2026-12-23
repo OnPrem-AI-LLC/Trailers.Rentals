@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -48,7 +49,7 @@ export default function AdminContentPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || user.role !== "admin") navigate("/login");
+    if (!user || user.role !== "admin") navigate(loginPath());
   }, [user, authLoading, navigate]);
 
   const isAdmin = !!user && user.role === "admin";

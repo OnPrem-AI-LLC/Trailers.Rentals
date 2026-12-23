@@ -18,6 +18,11 @@ export const users = pgTable("users", {
   passwordResetToken: varchar("password_reset_token"),
   passwordResetExpiry: timestamp("password_reset_expiry"),
   ageConfirmedAt: timestamp("age_confirmed_at"), // when the account holder attested to being 18+
+  // Set once the person has opened a link sent to this address. Until then the
+  // account sees no application, company or rental: anyone can type any email.
+  emailVerifiedAt: timestamp("email_verified_at"),
+  emailVerificationToken: varchar("email_verification_token"),
+  emailVerificationExpiry: timestamp("email_verification_expiry"),
   marketingOptOutAt: timestamp("marketing_opt_out_at"), // set by /unsubscribe; blocks marketing email only
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -269,6 +274,9 @@ export const insertUserSchema = createInsertSchema(users).omit({
   createdAt: true,
   inviteToken: true,
   inviteExpiry: true,
+  emailVerifiedAt: true,
+  emailVerificationToken: true,
+  emailVerificationExpiry: true,
   ageConfirmedAt: true,
   marketingOptOutAt: true,
 });
@@ -300,6 +308,8 @@ export const insertCompanySchema = createInsertSchema(companies).omit({
 
 export const insertRentalApplicationSchema = createInsertSchema(rentalApplications).omit({
   id: true,
+  companyId: true, // set on approval; from the public form it would claim another company
+  renterToken: true,
   createdAt: true,
   status: true,
   adminNotes: true,

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -277,7 +278,7 @@ export default function PaymentPage() {
   // Redirect if not authenticated
   useEffect(() => {
     if (authLoading) return;
-    if (!user) navigate("/login");
+    if (!user) navigate(loginPath());
     else if (user.role === "admin") navigate("/admin");
   }, [user, authLoading, navigate]);
 

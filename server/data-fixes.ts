@@ -6,7 +6,7 @@
 
 import { and, eq, inArray, isNull, like, ne, or } from "drizzle-orm";
 import { db } from "./db";
-import { trailers, trailerPhotos } from "@shared/schema";
+import { auditLogs, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
 import { YARD } from "@shared/constants";
@@ -215,6 +215,25 @@ async function dryVanPrice() {
   return { repricedTo: LIST_PRICE_CENTS.dry_van, repriced: repriced.map((r) => r.unitNumber) };
 }
 
+// ── 2026-12-22: who has already proved their email address ─────────────────
+//
+// Admins, and everyone who opened the invite link sent to their mailbox.
+// Accounts made on the public sign-up page have proved nothing and are asked
+// to confirm their email once.
+
+async function verifiedEmails() {
+  const invited = db
+    .select({ id: auditLogs.entityId })
+    .from(auditLogs)
+    .where(inArray(auditLogs.actionType, ["account_registered", "admin_account_activated"]));
+  const verified = await db
+    .update(users)
+    .set({ emailVerifiedAt: new Date() })
+    .where(and(isNull(users.emailVerifiedAt), eq(users.isActive, true), or(eq(users.role, "admin"), inArray(users.id, invited))))
+    .returning({ id: users.id });
+  return { verified: verified.length };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -222,6 +241,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-yard-inwood", run: yardInwood },
   { key: "datafix:2026-11-05-reprice-1790-precedent", run: repriceAndPrecedent },
   { key: "datafix:2026-11-05-dry-van-1390", run: dryVanPrice },
+  { key: "datafix:2026-12-22-verified-emails", run: verifiedEmails },
 ];
 
 export async function runDataFixes(): Promise<void> {

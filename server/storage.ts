@@ -60,8 +60,8 @@ type InsertUserFull = typeof users.$inferInsert;
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
+  /** Ignores case. An exact match wins, for accounts made before emails were stored in lower case. */
   getUserByEmail(email: string): Promise<User | undefined>;
-  getUserByEmailInsensitive(email: string): Promise<User | undefined>;
   getUserByInviteToken(token: string): Promise<User | undefined>;
   listUsers(role?: string): Promise<User[]>;
   createUser(user: typeof users.$inferInsert): Promise<User>;
@@ -197,14 +197,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.username, email));
-    return user ?? undefined;
-  }
-
-  // Unsubscribe tokens carry a lowercased address while usernames keep the
-  // case they were typed in, so the opt-out lookup has to ignore case.
-  async getUserByEmailInsensitive(email: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(sql`lower(${users.username}) = lower(${email})`);
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(sql`lower(${users.username}) = lower(${email})`)
+      .orderBy(desc(sql`${users.username} = ${email}`))
+      .limit(1);
     return user ?? undefined;
   }
 
@@ -353,7 +351,7 @@ export class DatabaseStorage implements IStorage {
     return db
       .select()
       .from(rentalApplications)
-      .where(eq(rentalApplications.email, email))
+      .where(sql`lower(${rentalApplications.email}) = lower(${email})`)
       .orderBy(desc(rentalApplications.createdAt));
   }
 

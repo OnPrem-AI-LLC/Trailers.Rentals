@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { useQuery } from "@tanstack/react-query";
@@ -37,7 +38,7 @@ export default function AdminRentals() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) navigate("/login");
+    if (!user) navigate(loginPath());
     else if (user.role !== "admin") navigate("/dashboard");
   }, [user, authLoading, navigate]);
 

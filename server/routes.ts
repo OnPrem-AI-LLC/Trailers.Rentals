@@ -17,9 +17,10 @@ import {
   ageConfirmedSchema,
   type RentalApplication,
   type Rental,
+  type User,
 } from "@shared/schema";
 import { RENEWAL_TERMS_VERSION, CANCELLATION_NOTICE_DAYS, renewalSummary, checkoutTrial } from "@shared/renewal";
-import { requireAuth, requireAdmin, requireRenter, sessionUser, endUserSessions } from "./auth";
+import { requireAuth, requireAdmin, requireRenter, requireSignedIn, requireRenterAnyEmail, sessionUser, endUserSessions, canSeeCompany } from "./auth";
 import { verifyUnsubscribeToken, renderUnsubscribePage } from "./unsubscribe";
 import {
   attachSubscriptionToRental,
@@ -39,6 +40,8 @@ import {
   sendCOIRequest,
   sendMoreInfoRequest,
   sendInviteEmail,
+  sendApplicationApprovedEmail,
+  sendVerificationEmail,
   sendAgreementSignedEmails,
   sendContactFormEmail,
   sendPasswordResetEmail,
@@ -139,14 +142,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
     ageConfirmed: ageConfirmedSchema,
   });
 
+  // A new link replaces the last one.
+  async function emailVerificationLink(user: User): Promise<void> {
+    const token = randomBytes(32).toString("hex");
+    await storage.updateUser(user.id, {
+      emailVerificationToken: token,
+      emailVerificationExpiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+    await sendVerificationEmail({ email: user.username, firstName: user.firstName, token });
+  }
+
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
     try {
-      const { username, password, firstName, lastName } = signupSchema.parse(req.body);
+      const { password, firstName, lastName, ...body } = signupSchema.parse(req.body);
+      const username = body.username.toLowerCase();
       const existing = await storage.getUserByEmail(username);
       if (existing) return res.status(409).json({ message: "An account with this email already exists" });
       const hashed = await bcrypt.hash(password, 10);
       // ageConfirmed validated as literal true above; record when they attested
       const user = await storage.createUser({ username, password: hashed, firstName, lastName, role: "renter", isActive: true, ageConfirmedAt: new Date() });
+      emailVerificationLink(user).catch((e: unknown) => console.error("[signup] verification email failed:", e));
       req.session.regenerate((err) => {
         if (err) { console.error("[session] regenerate error:", err); return res.status(500).json({ message: "Session error" }); }
         req.session.userId = user.id;
@@ -160,6 +175,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  // The person must be signed in to the account they are confirming. Otherwise
+  // someone could sign up with an applicant's email and have the applicant,
+  // by clicking the link in good faith, confirm that account for them.
+  app.post("/api/auth/verify-email", requireSignedIn, async (req: Request, res: Response) => {
+    try {
+      const { token } = z.object({ token: z.string().min(1).max(200) }).parse(req.body);
+      const user = await storage.getUser(req.session.userId!);
+      if (!user) return res.status(401).json({ message: "Not authenticated" });
+      if (user.emailVerifiedAt) return res.json({ success: true });
+      if (user.emailVerificationToken !== token) {
+        return res.status(400).json({ message: `This link does not confirm ${user.username}, the account you are signed in to. If you asked for more than one link, use the newest.` });
+      }
+      if (!user.emailVerificationExpiry || user.emailVerificationExpiry < new Date()) {
+        return res.status(410).json({ message: "This link has expired. Get a new one from your dashboard." });
+      }
+      await storage.updateUser(user.id, { emailVerifiedAt: new Date(), emailVerificationToken: null, emailVerificationExpiry: null });
+      await logAuditEvent({
+        req,
+        userId: user.id,
+        actionType: "email_verified",
+        entityType: "user",
+        entityId: user.id,
+        description: `Email address confirmed for ${user.username}`,
+      });
+      return res.json({ success: true });
+    } catch (err: unknown) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid link" });
+      console.error(err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  app.post("/api/auth/resend-verification", requireSignedIn, async (req: Request, res: Response) => {
+    try {
+      const user = await storage.getUser(req.session.userId!);
+      if (!user) return res.status(401).json({ message: "Not authenticated" });
+      if (!user.emailVerifiedAt) await emailVerificationLink(user);
+      return res.json({ success: true });
+    } catch (err: unknown) {
+      console.error("[resend-verification]", err);
+      return res.status(502).json({ message: `The email could not be sent. Please try again, or write to ${COMPANY.email}.` });
     }
   });
 
@@ -190,7 +249,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const oneClick = body["List-Unsubscribe"] === "One-Click";
       const inserted = await storage.addMarketingSuppression(email, oneClick ? "one_click_post" : "unsubscribe_page");
 
-      const user = await storage.getUserByEmailInsensitive(email);
+      const user = await storage.getUserByEmail(email);
       let userUpdated = false;
       if (user && !user.marketingOptOutAt) {
         await storage.updateUser(user.id, { marketingOptOutAt: new Date() });
@@ -906,8 +965,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const application = await storage.getRentalApplication(req.params.id);
       if (!application) return res.status(404).json({ message: "Application not found" });
 
-      // Create or find company record
-      let company = application.companyId ? await storage.getCompany(application.companyId) : undefined;
+      const email = application.email.trim().toLowerCase();
+      let renterUser = await storage.getUserByEmail(email);
+      if (renterUser?.role === "admin") {
+        return res.status(409).json({ message: `${email} is an admin account. Ask the applicant to apply with a different email.` });
+      }
+      if (renterUser && !renterUser.isActive && !renterUser.inviteToken) {
+        return res.status(409).json({ message: `The account for ${email} was deactivated. Reactivate it under Users before you approve this application.` });
+      }
+
+      // An account belongs to one company, so a second application joins the
+      // first one's company; a new company would cut the renter off from their
+      // current rental, documents and billing.
+      let company = renterUser?.companyId ? await storage.getCompany(renterUser.companyId) : undefined;
+      if (company) {
+        const dot = (n: string | null) => (n ?? "").replace(/\D/g, "").replace(/^0+/, "");
+        if (dot(company.dotNumber) && dot(company.dotNumber) !== dot(application.dotNumber)) {
+          return res.status(409).json({
+            message: `${email} already has an account for ${company.name} (DOT ${company.dotNumber}), and this application has DOT ${application.dotNumber}. If it is the same company, correct the DOT number on its profile first. If not, ask the applicant to apply with a different email.`,
+          });
+        }
+      } else if (application.status === "approved" && application.companyId) {
+        company = await storage.getCompany(application.companyId);
+      }
       if (!company) {
         company = await storage.createCompany({
           name: application.companyName,
@@ -920,41 +1000,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Create or update stub user for renter invite
-      // Guard: if user is already active (registered), do not deactivate or re-send invite
-      let renterUser = await storage.getUserByEmail(application.email);
-      let inviteToken: string;
-      const inviteExpiry = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
-
+      // Someone who has proved they own this mailbox keeps their account and is
+      // told to sign in. Anyone else gets an invite sent to the mailbox: that
+      // includes an active account nobody verified, which may belong to
+      // somebody who only typed the applicant's email. It is closed until the
+      // invite is used, and the invite sets a new password.
+      const signsIn = !!renterUser?.isActive && !!renterUser.emailVerifiedAt;
+      const invite = {
+        companyId: company.id,
+        password: "", // no password matches this until registration is complete
+        isActive: false,
+        inviteToken: randomBytes(32).toString("hex"),
+        inviteExpiry: new Date(Date.now() + 48 * 60 * 60 * 1000), // 48 hours
+      };
       if (!renterUser) {
-        inviteToken = randomBytes(32).toString("hex");
         renterUser = await storage.createUser({
-          username: application.email,
-          password: "", // placeholder until registration complete
+          ...invite,
+          username: email,
           firstName: application.ownerName.split(" ")[0] || application.ownerName,
           lastName: application.ownerName.split(" ").slice(1).join(" ") || "",
           role: "renter",
-          isActive: false,
-          companyId: company.id,
-          inviteToken,
-          inviteExpiry,
         });
-      } else if (!renterUser.isActive) {
-        // User exists but hasn't completed registration — re-issue invite token safely
-        inviteToken = randomBytes(32).toString("hex");
-        renterUser = await storage.updateUser(renterUser.id, {
-          companyId: company.id,
-          isActive: false,
-          inviteToken,
-          inviteExpiry,
-        }) ?? renterUser;
+      } else if (signsIn) {
+        if (renterUser.companyId !== company.id) await storage.updateUser(renterUser.id, { companyId: company.id });
       } else {
-        // User is already active — do not deactivate or overwrite their token
-        // Just ensure company linkage is correct
-        inviteToken = renterUser.inviteToken ?? randomBytes(32).toString("hex");
-        if (renterUser.companyId !== company.id) {
-          await storage.updateUser(renterUser.id, { companyId: company.id });
-        }
+        await storage.updateUser(renterUser.id, { ...invite, passwordResetToken: null, passwordResetExpiry: null });
+        await endUserSessions(renterUser.id);
       }
 
       // Update application status and link company
@@ -969,14 +1040,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "application_approved",
         entityType: "rental_application",
         entityId: application.id,
-        description: `Application approved for ${application.companyName} — invite sent to ${application.email}`,
+        description: `Application approved for ${application.companyName}. ${signsIn ? "Sign-in email" : "Invite"} sent to ${email}`,
         metadata: { companyId: company.id, userId: renterUser.id },
         isAdminEntry: true,
       });
 
-      // Send invite email (non-fatal)
-      sendInviteEmail(application.email, application.ownerName, inviteToken, application.id)
-        .catch((e: unknown) => console.warn("[email] invite send failed:", e));
+      // Non-fatal: a failed send shows in the email log
+      (signsIn
+        ? sendApplicationApprovedEmail(email, application.ownerName, application.id)
+        : sendInviteEmail(email, application.ownerName, invite.inviteToken, application.id)
+      ).catch((e: unknown) => console.warn("[email] approval email failed:", e));
 
       return res.json(updated);
     } catch (err: unknown) {
@@ -1242,7 +1315,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lastName: z.string().min(1, "Last name required"),
         role: z.enum(["admin", "renter"]).default("admin"),
       });
-      const { email, firstName, lastName, role } = inviteSchema.parse(req.body);
+      const { firstName, lastName, role, ...invite } = inviteSchema.parse(req.body);
+      const email = invite.email.toLowerCase();
       const existing = await storage.getUserByEmail(email);
       if (existing) return res.status(409).json({ message: "User with this email already exists" });
       const inviteToken = randomBytes(32).toString("hex");
@@ -1355,10 +1429,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ── Renter dashboard ────────────────────────────────────────────────
-  app.get("/api/dashboard", requireRenter, async (req: Request, res: Response) => {
+  app.get("/api/dashboard", requireRenterAnyEmail, async (req: Request, res: Response) => {
     try {
       const user = await storage.getUser(req.session.userId!);
       if (!user) return res.status(404).json({ message: "User not found" });
+      const account = { id: user.id, email: user.username, firstName: user.firstName, lastName: user.lastName, role: user.role };
+      if (!user.emailVerifiedAt) {
+        return res.json({ user: account, emailVerified: false, rentals: [], documents: [], company: null, applications: [] });
+      }
       const [userRentals, userDocs, company, rawApplications] = await Promise.all([
         user.companyId ? storage.listRentals(user.companyId) : Promise.resolve([] as Rental[]),
         user.companyId ? storage.getDocuments(user.companyId) : Promise.resolve([]),
@@ -1404,7 +1482,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
 
       return res.json({
-        user: { id: user.id, email: user.username, firstName: user.firstName, lastName: user.lastName, role: user.role, companyId: user.companyId },
+        user: { ...account, companyId: user.companyId },
+        emailVerified: true,
         rentals: userRentals,
         documents: userDocs.filter(d => !d.isAdminOnly),
         company: company ?? null,
@@ -1461,6 +1540,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         firstName,
         lastName,
         isActive: true,
+        emailVerifiedAt: new Date(), // the link was sent to this address
         inviteToken: null,
         inviteExpiry: null,
         ageConfirmedAt: new Date(),
@@ -1536,11 +1616,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const hashed = await bcrypt.hash(password, 10);
+      // Activating would bring back any session opened before the invite, by
+      // whoever signed up with this email then.
+      await endUserSessions(user.id);
       const updatedUser = await storage.updateUser(user.id, {
         password: hashed,
         firstName,
         lastName,
         isActive: true,
+        emailVerifiedAt: new Date(), // the link was sent to this address
         inviteToken: null,
         inviteExpiry: null,
         ageConfirmedAt: new Date(),
@@ -3552,7 +3636,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = rental.companyId ? await storage.getCompany(rental.companyId) : null;
       const user = await sessionUser(req, res);
       const isLoggedIn = !!user;
-      const isAuthorized = !!user && (user.role === "admin" || user.companyId === rental.companyId);
+      const isAuthorized = !!user && canSeeCompany(user, rental.companyId);
       let existingPhotos: { id: string; url: string; label: string | null }[] = [];
       if (isAuthorized) {
         const photos = await storage.getCheckinPhotos(rental.id);
@@ -4139,7 +4223,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Reset link is invalid or has expired." });
       }
       const hashed = await bcrypt.hash(password, 10);
-      await storage.updateUser(user.id, { password: hashed, passwordResetToken: null, passwordResetExpiry: null });
+      await storage.updateUser(user.id, { password: hashed, passwordResetToken: null, passwordResetExpiry: null, emailVerifiedAt: user.emailVerifiedAt ?? new Date() });
       await endUserSessions(user.id);
       return res.json({ message: "Password updated successfully." });
     } catch (err: unknown) {

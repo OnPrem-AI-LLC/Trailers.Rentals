@@ -115,6 +115,7 @@ const PRIVATE_TITLES: [RegExp, string][] = [
   [/^\/login$/, "Renter Login"],
   [/^\/(signup|register)(\/|$)/, "Create an Account"],
   [/^\/(forgot|reset)-password(\/|$)/, "Reset Your Password"],
+  [/^\/verify-email\//, "Confirm Your Email"],
   [/^\/dashboard(\/|$)/, "Renter Dashboard"],
   [/^\/agreement\//, "Rental Agreement"],
   [/^\/pickup\//, "Pickup Confirmation"],

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -111,7 +112,7 @@ export default function AdminInventory() {
   }
 
   if (!user || user.role !== "admin") {
-    navigate("/login");
+    navigate(loginPath());
     return null;
   }
 

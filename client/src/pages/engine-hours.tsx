@@ -1,5 +1,6 @@
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +89,7 @@ export default function EngineHoursPage() {
     );
   }
 
-  if (!user) { navigate("/login"); return null; }
+  if (!user) { navigate(loginPath()); return null; }
 
   const { rental, trailer } = data ?? {};
   const rate = trailer?.engineHourRate;

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -67,7 +68,7 @@ export default function AdminRequests() {
   // Always call hooks first — redirect in effect
   useEffect(() => {
     if (!authLoading && (!user || user.role !== "admin")) {
-      navigate("/login");
+      navigate(loginPath());
     }
   }, [user, authLoading, navigate]);
 

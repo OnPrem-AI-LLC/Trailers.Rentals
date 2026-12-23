@@ -44,6 +44,8 @@ export function applyRateLimits(app: Express): void {
     limiter(15 * MINUTE, 20, ATTEMPTS),
   );
 
+  app.use(["/api/auth/verify-email", "/api/auth/resend-verification"], limiter(HOUR, 10, ATTEMPTS));
+
   // Public forms. Each has its own count, so replying to a question about an
   // application never uses up the allowance for sending one.
   app.post("/api/applications", limiter(HOUR, 10, SUBMISSIONS));

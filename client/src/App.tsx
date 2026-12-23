@@ -46,6 +46,7 @@ const AdminContentPage = lazy(() => import("@/pages/admin/content"));
 const RegisterAdmin = lazy(() => import("@/pages/register-admin"));
 const ForgotPasswordPage = lazy(() => import("@/pages/forgot-password"));
 const ResetPasswordPage = lazy(() => import("@/pages/reset-password"));
+const VerifyEmailPage = lazy(() => import("@/pages/verify-email"));
 const AdminEmailLogsPage = lazy(() => import("@/pages/admin/email-logs"));
 const AdminJobsPage = lazy(() => import("@/pages/admin/jobs"));
 
@@ -105,6 +106,7 @@ function Router() {
       <Route path="/services" component={ServicesPage} />
       <Route path="/forgot-password" component={ForgotPasswordPage} />
       <Route path="/reset-password/:token" component={ResetPasswordPage} />
+      <Route path="/verify-email/:token" component={VerifyEmailPage} />
       <Route path="/admin/email-logs" component={AdminEmailLogsPage} />
       <Route path="/admin/jobs" component={AdminJobsPage} />
       <Route path="/legal" component={LegalPage} />

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -282,7 +283,7 @@ export default function AdminRequestDetail() {
   // Redirect to login only when no session AND no valid token
   useEffect(() => {
     if (!authLoading && !isTokenView && (!user || user.role !== "admin")) {
-      navigate("/login");
+      navigate(loginPath());
     }
   }, [user, authLoading, navigate, isTokenView]);
 
@@ -345,7 +346,7 @@ export default function AdminRequestDetail() {
   const approveMut = useMutation({
     mutationFn: () => apiRequest("POST", `/api/admin/applications/${id}/approve`, {}),
     onSuccess: () => { toast({ title: "Application approved" }); invalidate(); },
-    onError: () => toast({ title: "Failed to approve", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Not approved", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   const rejectMut = useMutation({

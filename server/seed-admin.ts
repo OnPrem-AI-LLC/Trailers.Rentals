@@ -28,6 +28,7 @@ export async function seedAdminUser() {
       lastName: "Admin",
       role: "admin",
       isActive: true,
+      emailVerifiedAt: new Date(),
     });
     console.log(`[seed] Admin user created: ${email}`);
   } catch (err) {

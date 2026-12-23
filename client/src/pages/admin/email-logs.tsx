@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -15,7 +16,7 @@ export default function AdminEmailLogsPage() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    if (!authLoading && (!user || user.role !== "admin")) navigate("/login");
+    if (!authLoading && (!user || user.role !== "admin")) navigate(loginPath());
   }, [authLoading, user, navigate]);
 
   const { data: logs = [], isLoading } = useQuery<EmailLog[]>({

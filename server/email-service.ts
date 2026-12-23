@@ -428,6 +428,26 @@ export async function sendInviteEmail(email: string, ownerName: string, inviteTo
   }, { template: "invite_email", entityType: applicationId ? "rental_application" : undefined, entityId: applicationId });
 }
 
+// ── 5c. Approval email for a renter who already has an account ─────────────
+export async function sendApplicationApprovedEmail(email: string, ownerName: string, applicationId: string): Promise<void> {
+  const dashUrl = `${domain()}/dashboard`;
+  const html = emailTemplate("Your Application Has Been Approved", `
+    <p>Hi ${esc(ownerName)},</p>
+    <p>Your rental application has been approved. Sign in with your existing account to see the next step.</p>
+    <a href="${dashUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">
+      Go to Your Dashboard →
+    </a>
+  `);
+
+  await sendTracked({
+    to: email,
+    from: FROM,
+    subject: "Your Deluxe Logistics rental application is approved",
+    html,
+    text: `Hi ${ownerName},\n\nYour rental application has been approved. Sign in with your existing account to see the next step:\n${dashUrl}\n\nDeluxe Logistics Inc.`,
+  }, { template: "application_approved", entityType: "rental_application", entityId: applicationId });
+}
+
 // ── 5. More info request email ──────────────────────────────────────────────
 export async function sendMoreInfoRequest(rawApp: ApplicationData, questions: string): Promise<void> {
   const app = escApp(rawApp);
@@ -1425,6 +1445,28 @@ export async function sendPasswordResetEmail(data: {
     html,
     text: `Hi ${data.firstName || "there"},\n\nClick here to reset your password:\n${resetUrl}\n\nThis link expires in 1 hour.\n\nIf you didn't request a reset, ignore this email.\n\nDeluxe Logistics Inc.`,
   }, { template: "password_reset" });
+}
+
+// ── Email address confirmation (after public sign-up) ────────────────────────
+export async function sendVerificationEmail(data: { email: string; firstName: string; token: string }): Promise<void> {
+  const verifyUrl = `${domain()}/verify-email/${data.token}`;
+  const html = emailTemplate("Confirm Your Email", `
+    <p>Hi ${esc(data.firstName || "there")},</p>
+    <p>Confirm this email address to see your applications and rentals in your account. You may be asked to sign in first. This link expires in <strong>24 hours</strong>.</p>
+    <a href="${verifyUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin: 16px 0;">
+      Confirm Email →
+    </a>
+    <p style="color: #64748b; font-size: 13px;">Or copy and paste: <a href="${verifyUrl}" style="color: #e63946;">${verifyUrl}</a></p>
+    <p style="color: #94a3b8; font-size: 12px; margin-top: 20px;">If you did not create this account, ignore this email.</p>
+  `);
+
+  await sendTracked({
+    to: data.email,
+    from: FROM,
+    subject: "Confirm your email for Deluxe Logistics",
+    html,
+    text: `Hi ${data.firstName || "there"},\n\nConfirm this email address to see your applications and rentals in your account. You may be asked to sign in first:\n${verifyUrl}\n\nThis link expires in 24 hours. If you did not create this account, ignore this email.\n\nDeluxe Logistics Inc.`,
+  }, { template: "email_verification" });
 }
 
 // ── Return Reminder email ─────────────────────────────────────────────────────

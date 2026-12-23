@@ -17,6 +17,10 @@ const STATEMENTS = [
   // 2026-12-22: what the first payment collected; the refund flag reads deposit_amount.
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS deposit_amount integer",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS first_payment_amount integer",
+  // 2026-12-22: proof that the account holder controls the email address.
+  "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamp",
+  "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_token varchar",
+  "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_expiry timestamp",
 ];
 
 export async function ensureSchema(): Promise<void> {

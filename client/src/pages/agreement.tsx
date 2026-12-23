@@ -2,6 +2,7 @@ import { useRef, useState, useEffect, useCallback } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Button } from "@/components/ui/button";
@@ -183,7 +184,7 @@ export default function AgreementPage() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) navigate("/login");
+    if (!user) navigate(loginPath());
     else if (user.role === "admin") navigate("/admin");
   }, [user, authLoading, navigate]);
 

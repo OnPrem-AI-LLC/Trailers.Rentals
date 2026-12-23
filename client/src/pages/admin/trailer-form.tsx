@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -309,7 +310,7 @@ export default function TrailerForm() {
   if (authLoading) {
     return <div className="min-h-screen bg-background flex items-center justify-center"><Skeleton className="h-8 w-48" /></div>;
   }
-  if (!user || user.role !== "admin") { navigate("/login"); return null; }
+  if (!user || user.role !== "admin") { navigate(loginPath()); return null; }
   if (isEdit && loadingTrailers && !initialized) {
     return (
       <div className="min-h-screen flex flex-col bg-background">

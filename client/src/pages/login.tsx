@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,34 +9,31 @@ import { Link } from "wouter";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { Lock, Mail, ArrowLeft } from "lucide-react";
 import { COMPANY } from "@shared/constants";
+import { afterLoginPath } from "@shared/login-redirect";
 
 export default function Login() {
   const { login, user } = useAuth();
-  const [location, navigate] = useLocation();
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
   // Parse optional redirect query param (e.g. ?redirect=/dashboard/engine-hours/123)
-  const redirectTo = new URLSearchParams(location.split("?")[1] ?? "").get("redirect");
+  const redirectTo = new URLSearchParams(useSearch()).get("redirect");
 
-  // Redirect if already logged in
-  if (user) {
-    navigate(redirectTo && redirectTo.startsWith("/") ? redirectTo : (user.role === "admin" ? "/admin" : "/dashboard"));
-    return null;
-  }
+  // Runs once signed in, whether just now or before this page opened
+  useEffect(() => {
+    if (user) navigate(afterLoginPath(redirectTo, user.role), { replace: true });
+  }, [user, redirectTo, navigate]);
+
+  if (user) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
       await login(email, password);
-      // login redirects via query cache update — navigate after
-      const updated = await fetch("/api/auth/me", { credentials: "include" });
-      const me = await updated.json();
-      const dest = redirectTo && redirectTo.startsWith("/") ? redirectTo : (me.role === "admin" ? "/admin" : "/dashboard");
-      navigate(dest);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "";
       toast({

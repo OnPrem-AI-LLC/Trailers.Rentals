@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -57,6 +58,7 @@ type DashboardRental = Omit<Rental, "subscriptionEndsAt" | "subscriptionCancelRe
 
 interface DashboardData {
   user: { id: string; email: string; firstName: string; lastName: string; role: string; companyId: string | null | undefined };
+  emailVerified: boolean;
   rentals: DashboardRental[];
   documents: Document[];
   company: Company | null;
@@ -652,7 +654,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) navigate("/login");
+    if (!user) navigate(loginPath());
     else if (user.role === "admin") navigate("/admin");
   }, [user, authLoading, navigate]);
 
@@ -677,6 +679,12 @@ export default function Dashboard() {
       toast({ title: "Documents submitted", description: "Our team will review them and follow up by email." });
     },
     onError: (e: unknown) => toast({ title: "Could not submit", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" }),
+  });
+
+  const resendVerificationMut = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/auth/resend-verification"),
+    onSuccess: () => toast({ title: "Email sent", description: `Open the link we sent to ${user?.email}.` }),
+    onError: (e: unknown) => toast({ title: "Email not sent", description: serverMessage(e, "Please try again."), variant: "destructive" }),
   });
 
   async function handleUpload(type: string, file: File) {
@@ -749,8 +757,24 @@ export default function Dashboard() {
           </Button>
         </div>
 
+        {/* Nothing is shown until the email is confirmed: see /api/dashboard */}
+        {dashData && !dashData.emailVerified && (
+          <div className="bg-blue-950/40 border border-blue-800 rounded-xl p-4 mb-6 flex items-start gap-3">
+            <Mail className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-blue-300 text-sm mb-1">Confirm your email</p>
+              <p className="text-sm text-blue-200 mb-3">
+                We sent a link to {user.email}. Open it to see your applications and rentals here.
+              </p>
+              <Button size="sm" variant="outline" disabled={resendVerificationMut.isPending} onClick={() => resendVerificationMut.mutate()}>
+                {resendVerificationMut.isPending ? "Sending…" : "Send the link again"}
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Pending actions banner */}
-        {pendingActions.length > 0 && (
+        {dashData?.emailVerified && pendingActions.length > 0 && (
           <div className="bg-yellow-950/40 border border-yellow-800 rounded-xl p-4 mb-6">
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
