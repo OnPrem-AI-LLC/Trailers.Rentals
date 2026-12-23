@@ -97,7 +97,7 @@ export const rentalApplications = pgTable("rental_applications", {
   status: text("status").notNull().default("pending"), // "pending" | "approved" | "rejected" | "needs_info"
   adminNotes: text("admin_notes"),
   saferData: text("safer_data"), // JSON string from FMCSA
-  adminToken: varchar("admin_token").unique(), // one-time admin email link token
+  adminToken: varchar("admin_token").unique(), // unused since 2026-12-22: the review link now needs an admin login
   renterToken: varchar("renter_token").unique(), // token used for renter response page
   ageConfirmedAt: timestamp("age_confirmed_at"), // applicant attested to being 18+ at submission
   createdAt: timestamp("created_at").defaultNow().notNull(),

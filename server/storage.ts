@@ -87,7 +87,6 @@ export interface IStorage {
   // Rental Applications
   createRentalApplication(app: InsertRentalApplication): Promise<RentalApplication>;
   getRentalApplication(id: string): Promise<RentalApplication | undefined>;
-  getRentalApplicationByToken(token: string): Promise<RentalApplication | undefined>;
   getRentalApplicationByRenterToken(renterToken: string): Promise<RentalApplication | undefined>;
   listRentalApplications(status?: string): Promise<RentalApplication[]>;
   listRentalApplicationsByEmail(email: string): Promise<RentalApplication[]>;
@@ -317,14 +316,6 @@ export class DatabaseStorage implements IStorage {
 
   async getRentalApplication(id: string): Promise<RentalApplication | undefined> {
     const [row] = await db.select().from(rentalApplications).where(eq(rentalApplications.id, id));
-    return row ?? undefined;
-  }
-
-  async getRentalApplicationByToken(token: string): Promise<RentalApplication | undefined> {
-    const [row] = await db
-      .select()
-      .from(rentalApplications)
-      .where(eq(rentalApplications.adminToken, token));
     return row ?? undefined;
   }
 

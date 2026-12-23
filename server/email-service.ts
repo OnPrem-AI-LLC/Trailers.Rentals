@@ -190,7 +190,6 @@ export async function sendMarketing(msg: MarketingEmail): Promise<void> {
 
 interface ApplicationData {
   id: string;
-  adminToken?: string | null;
   renterToken?: string | null;
   companyName: string;
   ownerName: string;
@@ -288,9 +287,7 @@ function escApp(app: ApplicationData): ApplicationData {
 export async function sendAdminApplicationAlert(rawApp: ApplicationData): Promise<void> {
   const app = escApp(rawApp);
 
-  const reviewUrl = app.adminToken
-    ? `${domain()}/admin/requests/${app.id}?tk=${app.adminToken}`
-    : `${domain()}/admin/requests/${app.id}`;
+  const reviewUrl = `${domain()}/admin/requests/${app.id}`;
   const price = app.priceMonthly ? `$${(app.priceMonthly / 100).toLocaleString()}/month` : "N/A";
 
   const html = emailTemplate("New Rental Application", `

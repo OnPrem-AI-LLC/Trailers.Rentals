@@ -4,9 +4,9 @@
 // and every change is logged with the unit numbers it touched so it can be
 // reversed by hand from the admin inventory page if needed.
 
-import { and, eq, inArray, isNull, like, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
 import { db } from "./db";
-import { auditLogs, trailers, trailerPhotos, users } from "@shared/schema";
+import { auditLogs, rentalApplications, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
 import { YARD } from "@shared/constants";
@@ -234,6 +234,20 @@ async function verifiedEmails() {
   return { verified: verified.length };
 }
 
+// ── 2026-12-22: review links that worked without signing in ───────────────
+//
+// Nothing reads these tokens any more. They are erased so that no old email
+// holds a value that means anything.
+
+async function eraseAdminTokens() {
+  const erased = await db
+    .update(rentalApplications)
+    .set({ adminToken: null })
+    .where(isNotNull(rentalApplications.adminToken))
+    .returning({ id: rentalApplications.id });
+  return { erased: erased.length };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -242,6 +256,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-11-05-reprice-1790-precedent", run: repriceAndPrecedent },
   { key: "datafix:2026-11-05-dry-van-1390", run: dryVanPrice },
   { key: "datafix:2026-12-22-verified-emails", run: verifiedEmails },
+  { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
 ];
 
 export async function runDataFixes(): Promise<void> {

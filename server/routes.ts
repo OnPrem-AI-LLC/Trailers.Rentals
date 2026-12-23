@@ -683,9 +683,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!requested || requested.status !== "available") {
         return res.status(400).json({ message: "This unit is no longer available. Please choose another trailer." });
       }
-      const adminToken = randomBytes(32).toString("hex");
       const renterToken = randomBytes(32).toString("hex");
-      const application = await storage.createRentalApplication({ ...data, adminToken, renterToken, status: "pending", ageConfirmedAt: new Date() });
+      const application = await storage.createRentalApplication({ ...data, renterToken, status: "pending", ageConfirmedAt: new Date() });
 
       // Fetch trailer for email context
       let trailerVin: string | undefined;
@@ -711,7 +710,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const appData = {
         id: application.id,
-        adminToken: application.adminToken,
         renterToken: application.renterToken,
         companyName: application.companyName,
         ownerName: application.ownerName,
@@ -747,43 +745,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({ success: true, id: application.id });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
-      console.error(err);
-      return res.status(500).json({ message: "Internal server error" });
-    }
-  });
-
-  // ── Admin token magic-link: read-only application view (no session needed) ──
-  app.get("/api/applications/admin-token/:adminToken", async (req: Request, res: Response) => {
-    try {
-      let application = await storage.getRentalApplicationByToken(req.params.adminToken);
-      if (!application) return res.status(404).json({ message: "Invalid or expired token" });
-
-      // Auto-trigger SAFER lookup on first visit (same behaviour as session-based endpoint)
-      if (!application.saferData && application.dotNumber) {
-        try {
-          let saferResult = await lookupByDot(application.dotNumber);
-          // MC fallback: if DOT lookup failed and an MC number is on file, try by MC
-          if (!saferResult.success && application.mcNumber) {
-            const mcResult = await lookupByMc(application.mcNumber);
-            if (mcResult.success) saferResult = mcResult;
-          }
-          const updated = await storage.updateRentalApplication(application.id, {
-            saferData: JSON.stringify(saferResult),
-          });
-          if (updated) application = updated;
-        } catch { /* non-fatal */ }
-      }
-
-      // Fetch associated data
-      const [notes, auditLogs] = await Promise.all([
-        storage.getAdminNotes("rental_application", application.id),
-        storage.getAuditLogs("rental_application", application.id),
-      ]);
-
-      // Omit sensitive tokens from response
-      const { adminToken: _a, renterToken: _r, ...safeApp } = application;
-      return res.json({ application: safeApp, notes, auditLogs });
-    } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
     }
@@ -1455,7 +1416,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return {
             ...app,
             // Strip sensitive server-only fields
-            adminToken: undefined,
             saferData: undefined,
             trailer: trailer
               ? {

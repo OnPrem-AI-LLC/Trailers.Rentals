@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useParams, useSearch } from "wouter";
+import { Link, useLocation, useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
@@ -102,7 +102,7 @@ interface SaferResult {
   source: "fmcsa_api" | "unavailable";
 }
 
-function SaferPanel({ saferData, onRefresh, refreshing, readOnly }: { saferData?: string | null; onRefresh: () => void; refreshing: boolean; readOnly?: boolean }) {
+function SaferPanel({ saferData, onRefresh, refreshing }: { saferData?: string | null; onRefresh: () => void; refreshing: boolean }) {
   let result: SaferResult | null = null;
   try { if (saferData) result = JSON.parse(saferData) as SaferResult; } catch { /* ignore */ }
 
@@ -114,12 +114,10 @@ function SaferPanel({ saferData, onRefresh, refreshing, readOnly }: { saferData?
             <Shield className="w-4 h-4 text-primary" />
             <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
           </div>
-          {!readOnly && (
-            <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              {refreshing ? "Looking up..." : "Run Lookup"}
-            </Button>
-          )}
+          <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            {refreshing ? "Looking up..." : "Run Lookup"}
+          </Button>
         </div>
         <div className="flex items-center gap-2 text-muted-foreground text-sm py-4">
           <Info className="w-4 h-4 flex-shrink-0" />
@@ -137,12 +135,10 @@ function SaferPanel({ saferData, onRefresh, refreshing, readOnly }: { saferData?
             <Shield className="w-4 h-4 text-primary" />
             <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
           </div>
-          {!readOnly && (
-            <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Retry
-            </Button>
-          )}
+          <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Retry
+          </Button>
         </div>
         <div className="flex items-start gap-2 text-sm">
           <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0 mt-0.5" />
@@ -178,12 +174,10 @@ function SaferPanel({ saferData, onRefresh, refreshing, readOnly }: { saferData?
           <Shield className="w-4 h-4 text-primary" />
           <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
         </div>
-        {!readOnly && (
-          <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-        )}
+        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          Refresh
+        </Button>
       </div>
 
       <div className="grid grid-cols-2 gap-3 mb-4">
@@ -259,7 +253,6 @@ export default function AdminRequestDetail() {
   const { id } = useParams();
   const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
-  const searchStr = useSearch();
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -276,19 +269,11 @@ export default function AdminRequestDetail() {
     phone: string; address: string; mcNumber: string; dotNumber: string; driverLicenseNumber: string;
   }>({ name: "", ownerName: "", authorizedUser: "", email: "", phone: "", address: "", mcNumber: "", dotNumber: "", driverLicenseNumber: "" });
 
-  // Parse ?tk= admin magic-link token from URL
-  const adminLinkToken = new URLSearchParams(searchStr).get("tk") ?? null;
-  const isTokenView = !!adminLinkToken && !user;
-
-  // Redirect to login only when no session AND no valid token
   useEffect(() => {
-    if (!authLoading && !isTokenView && (!user || user.role !== "admin")) {
-      navigate(loginPath());
-    }
-  }, [user, authLoading, navigate, isTokenView]);
+    if (!authLoading && (!user || user.role !== "admin")) navigate(loginPath());
+  }, [user, authLoading, navigate]);
 
-  // Session-based query (requires admin login)
-  const { data: sessionApp, isLoading } = useQuery<RentalApplication>({
+  const { data: app, isLoading } = useQuery<RentalApplication>({
     queryKey: ["/api/admin/applications", id],
     queryFn: async () => {
       const res = await fetch(`/api/admin/applications/${id}`, { credentials: "include" });
@@ -298,22 +283,7 @@ export default function AdminRequestDetail() {
     enabled: !!id && !!user && user.role === "admin",
   });
 
-  // Token-based query for magic-link (read-only, no session needed)
-  const { data: tokenData, isLoading: tokenLoading } = useQuery<{
-    application: RentalApplication;
-    notes: AdminNote[];
-    auditLogs: AuditLog[];
-  }>({
-    queryKey: ["/api/applications/admin-token", adminLinkToken],
-    queryFn: async () => {
-      const res = await fetch(`/api/applications/admin-token/${adminLinkToken}`);
-      if (!res.ok) throw new Error("Invalid or expired token");
-      return res.json();
-    },
-    enabled: isTokenView && !!adminLinkToken,
-  });
-
-  const { data: sessionNotes } = useQuery<AdminNote[]>({
+  const { data: notes } = useQuery<AdminNote[]>({
     queryKey: ["/api/admin/notes", "rental_application", id],
     queryFn: async () => {
       const res = await fetch(`/api/admin/notes/rental_application/${id}`, { credentials: "include" });
@@ -322,7 +292,7 @@ export default function AdminRequestDetail() {
     enabled: !!id && !!user && user.role === "admin",
   });
 
-  const { data: sessionAuditLogs } = useQuery<AuditLog[]>({
+  const { data: auditLogs } = useQuery<AuditLog[]>({
     queryKey: ["/api/admin/audit", "rental_application", id],
     queryFn: async () => {
       const res = await fetch(`/api/admin/audit/rental_application/${id}`, { credentials: "include" });
@@ -330,11 +300,6 @@ export default function AdminRequestDetail() {
     },
     enabled: !!id && !!user && user.role === "admin",
   });
-
-  // Merge: prefer session data, fall back to token data for read-only magic-link views
-  const app = sessionApp ?? tokenData?.application;
-  const notes = sessionNotes ?? tokenData?.notes;
-  const auditLogs = sessionAuditLogs ?? tokenData?.auditLogs;
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["/api/admin/applications", id] });
@@ -520,7 +485,7 @@ export default function AdminRequestDetail() {
     agreement: "Rental Agreement",
   };
 
-  if (authLoading || (!user && !isTokenView)) {
+  if (authLoading || user?.role !== "admin") {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <Skeleton className="h-8 w-48" />
@@ -528,7 +493,7 @@ export default function AdminRequestDetail() {
     );
   }
 
-  if (isLoading || tokenLoading) {
+  if (isLoading) {
     return (
       <div className="min-h-screen bg-background">
         <div className="border-b border-border bg-card px-4 py-4">
@@ -559,19 +524,6 @@ export default function AdminRequestDetail() {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Magic-link read-only banner */}
-      {isTokenView && (
-        <div className="bg-blue-950 border-b border-blue-800 px-4 py-2 text-center">
-          <p className="text-xs text-blue-300">
-            You are viewing this application via a secure email link.{" "}
-            <Link href="/login" className="underline font-semibold hover:text-blue-100">
-              Log in
-            </Link>{" "}
-            to approve, reject, or take action.
-          </p>
-        </div>
-      )}
-
       {/* Top bar */}
       <div className="border-b border-border bg-card">
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between flex-wrap gap-3">
@@ -588,8 +540,7 @@ export default function AdminRequestDetail() {
               {STATUS_LABELS[app.status] ?? app.status}
             </Badge>
           </div>
-          {/* Action buttons — hidden in read-only token view */}
-          {isPending && !isTokenView && (
+          {isPending && (
             <div className="flex items-center gap-2 flex-wrap">
               <Button
                 size="sm"
@@ -721,7 +672,6 @@ export default function AdminRequestDetail() {
             saferData={app.saferData}
             onRefresh={() => saferRefreshMut.mutate()}
             refreshing={saferRefreshMut.isPending}
-            readOnly={isTokenView}
           />
 
           {/* Company Profile Panel — shown after approval when companyId exists */}
@@ -732,34 +682,32 @@ export default function AdminRequestDetail() {
                   <Building2 className="w-4 h-4 text-primary" />
                   <h3 className="font-bold text-sm uppercase tracking-wider">Renter Company Profile</h3>
                 </div>
-                {!isTokenView && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5 text-xs"
-                    onClick={() => {
-                      const c = companyProfile?.company;
-                      if (c) {
-                        setCompanyForm({
-                          name: c.name ?? "",
-                          ownerName: c.ownerName ?? "",
-                          authorizedUser: c.authorizedUser ?? "",
-                          email: c.email ?? "",
-                          phone: c.phone ?? "",
-                          address: c.address ?? "",
-                          mcNumber: c.mcNumber ?? "",
-                          dotNumber: c.dotNumber ?? "",
-                          driverLicenseNumber: c.driverLicenseNumber ?? "",
-                        });
-                      }
-                      setEditCompanyOpen(true);
-                    }}
-                    disabled={companyLoading}
-                  >
-                    <Edit className="w-3 h-3" />
-                    Edit
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 text-xs"
+                  onClick={() => {
+                    const c = companyProfile?.company;
+                    if (c) {
+                      setCompanyForm({
+                        name: c.name ?? "",
+                        ownerName: c.ownerName ?? "",
+                        authorizedUser: c.authorizedUser ?? "",
+                        email: c.email ?? "",
+                        phone: c.phone ?? "",
+                        address: c.address ?? "",
+                        mcNumber: c.mcNumber ?? "",
+                        dotNumber: c.dotNumber ?? "",
+                        driverLicenseNumber: c.driverLicenseNumber ?? "",
+                      });
+                    }
+                    setEditCompanyOpen(true);
+                  }}
+                  disabled={companyLoading}
+                >
+                  <Edit className="w-3 h-3" />
+                  Edit
+                </Button>
               </div>
 
               {companyLoading ? (
@@ -932,7 +880,7 @@ export default function AdminRequestDetail() {
           )}
 
           {/* Linked Rentals — shown when application is approved */}
-          {app.status === "approved" && !isTokenView && (
+          {app.status === "approved" && (
             <div className="bg-card border border-border rounded-xl p-5">
               <div className="flex items-center gap-2 mb-4">
                 <ClipboardSignature className="w-4 h-4 text-primary" />
@@ -1048,28 +996,26 @@ export default function AdminRequestDetail() {
               <p className="text-sm text-muted-foreground mb-4">No notes yet.</p>
             )}
 
-            {!isTokenView && (
-              <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">Add internal note (not sent to renter)</Label>
-                <Textarea
-                  value={noteBody}
-                  onChange={(e) => setNoteBody(e.target.value)}
-                  placeholder="Internal note..."
-                  className="bg-background border-border resize-none text-sm"
-                  rows={3}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => noteBody.trim() && addNoteMut.mutate(noteBody.trim())}
-                  disabled={!noteBody.trim() || addNoteMut.isPending}
-                  className="gap-2"
-                >
-                  <StickyNote className="w-3.5 h-3.5" />
-                  Save Note
-                </Button>
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label className="text-xs text-muted-foreground">Add internal note (not sent to renter)</Label>
+              <Textarea
+                value={noteBody}
+                onChange={(e) => setNoteBody(e.target.value)}
+                placeholder="Internal note..."
+                className="bg-background border-border resize-none text-sm"
+                rows={3}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => noteBody.trim() && addNoteMut.mutate(noteBody.trim())}
+                disabled={!noteBody.trim() || addNoteMut.isPending}
+                className="gap-2"
+              >
+                <StickyNote className="w-3.5 h-3.5" />
+                Save Note
+              </Button>
+            </div>
           </div>
 
           {/* Audit trail */}
