@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import { Panel } from "@/components/brand";
+import { Notice, Panel } from "@/components/brand";
+import { isAllowedAdminEmail, ADMIN_DOMAINS_TEXT } from "@shared/admin-email";
 import { AdminPage, SUCCESS_OUTLINE } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +17,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { UserPlus, UserX, UserCheck, Mail } from "lucide-react";
+import { Copy, Mail, Send, UserCheck, UserPlus, UserX } from "lucide-react";
 
 interface AdminUser {
   id: string;
@@ -26,7 +27,17 @@ interface AdminUser {
   role: string;
   isActive: boolean;
   invited: boolean;
+  inviteExpiry: string | null;
+  inviteCancelled: boolean;
   createdAt: string;
+}
+
+/** What the server says after an invite: the link only when the email did not go out. */
+interface InviteSent {
+  id: string;
+  email: string;
+  emailSent: boolean;
+  inviteLink?: string;
 }
 
 const inviteSchema = z.object({
@@ -34,6 +45,8 @@ const inviteSchema = z.object({
   firstName: z.string().min(1, "First name required"),
   lastName: z.string().min(1, "Last name required"),
   role: z.enum(["admin", "renter"]),
+}).refine((d) => d.role !== "admin" || isAllowedAdminEmail(d.email), {
+  path: ["email"], message: `An admin account must use an address at ${ADMIN_DOMAINS_TEXT}.`,
 });
 type InviteForm = z.infer<typeof inviteSchema>;
 
@@ -61,31 +74,62 @@ export default function AdminUsersPage() {
     enabled: isAdmin,
   });
 
+  // The account is made even when its email is refused, so that is said until it is dealt with.
+  const [unsent, setUnsent] = useState<InviteSent | null>(null);
+  const invited = (sent: InviteSent) => {
+    if (sent.emailSent) toast({ title: "Invitation sent", description: `${sent.email} will receive a setup email.` });
+    setUnsent((earlier) => (!sent.emailSent ? sent : earlier?.id === sent.id ? null : earlier));
+  };
+  const inviteFailed = (err: unknown) => toast({ title: "Not invited", description: serverMessage(err, "Please try again."), variant: "destructive" });
+  const refreshUsers = () => queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
+
   const inviteMut = useMutation({
-    mutationFn: (data: InviteForm) => apiRequest("POST", "/api/admin/users/invite", data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
-      toast({ title: "Invitation sent", description: "The user will receive a setup email." });
+    mutationFn: async (data: InviteForm): Promise<InviteSent> => (await apiRequest("POST", "/api/admin/users/invite", data)).json(),
+    onSuccess: (sent) => {
+      invited(sent);
       setShowInvite(false);
       form.reset();
     },
-    onError: async (err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Failed to send invitation";
-      toast({ title: "Error", description: msg, variant: "destructive" });
-    },
+    onError: inviteFailed,
+    onSettled: refreshUsers,
   });
+
+  const resendMut = useMutation({
+    mutationFn: async (id: string): Promise<InviteSent> => (await apiRequest("POST", `/api/admin/users/${id}/resend-invite`, {})).json(),
+    onSuccess: invited,
+    onError: inviteFailed,
+    onSettled: refreshUsers,
+  });
+
+  const copyLink = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast({ title: "Link copied", description: "Send it only to the person you invited: it opens their account." });
+    } catch {
+      toast({ title: "Not copied", description: "Select the link and copy it by hand.", variant: "destructive" });
+    }
+  };
 
   const accountMut = useMutation({
     mutationFn: (u: AdminUser) => u.invited
       ? apiRequest("POST", `/api/admin/users/${u.id}/cancel-invite`, {})
       : apiRequest("PATCH", `/api/admin/users/${u.id}/deactivate`),
-    onSuccess: (_res, u) => toast({ title: u.invited ? "Invite cancelled" : "Account updated", description: u.invited ? "The link in the email no longer works." : undefined }),
+    onSuccess: (_res, u) => {
+      setUnsent((earlier) => (earlier?.id === u.id ? null : earlier));
+      toast({ title: u.invited ? "Invite cancelled" : "Account updated", description: u.invited ? "The link in the email no longer works." : undefined });
+    },
     onError: (err: unknown) => toast({ title: "Not changed", description: serverMessage(err, "Please try again."), variant: "destructive" }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/companies"] });
     },
   });
+
+  const inviteButton = (u: AdminUser) => (
+    <Button size="sm" variant="outline" disabled={resendMut.isPending} onClick={() => resendMut.mutate(u.id)}>
+      <Send /> {u.invited ? "Resend invite" : "Invite again"}
+    </Button>
+  );
 
   const accountButton = (u: AdminUser) => {
     const stops = u.isActive || u.invited;
@@ -120,19 +164,27 @@ export default function AdminUsersPage() {
           <p className="py-6 text-center text-sm text-muted-foreground">{empty}</p>
         ) : list.map((u) => {
           const name = `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim();
+          const expired = u.invited && !!u.inviteExpiry && new Date(u.inviteExpiry) < new Date();
+          const status = u.isActive ? null : u.inviteCancelled ? "Invite cancelled" : expired ? "Invite expired" : u.invited ? "Invited" : "Inactive";
           return (
-          <div key={u.id} className="flex items-center gap-x-4 py-3">
-            <div className="min-w-0 flex-1">
+          <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+            <div className="min-w-0 flex-1 basis-56">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="break-all font-bold">{name || u.email}</span>
                 {u.id === currentUser?.id && <Badge>You</Badge>}
-                {!u.isActive && <Badge variant={u.invited ? "warning" : "destructive"}>{u.invited ? "Invited" : "Inactive"}</Badge>}
+                {status && <Badge variant={u.invited ? "warning" : "destructive"}>{status}</Badge>}
+                {u.role === "admin" && (u.isActive || u.invited) && !isAllowedAdminEmail(u.email) && <Badge variant="destructive">Outside address</Badge>}
               </div>
               <p className="mt-0.5 break-all text-sm text-muted-foreground">
                 {name && `${u.email} · `}<span className="whitespace-nowrap">Added {new Date(u.createdAt).toLocaleDateString()}</span>
               </p>
             </div>
-            {u.id !== currentUser?.id && accountButton(u)}
+            {u.id !== currentUser?.id && (
+              <div className="flex flex-wrap gap-2">
+                {(u.invited || u.inviteCancelled) && inviteButton(u)}
+                {!u.inviteCancelled && accountButton(u)}
+              </div>
+            )}
           </div>
           );
         })}
@@ -157,6 +209,24 @@ export default function AdminUsersPage() {
         </Button>
       }
     >
+        {unsent && (
+          <Notice tone="warning" title={`The invite email to ${unsent.email} could not be sent`} className="mb-6">
+            <p>The account is ready and the reason is in the email log. Send the email again, or pass this link on yourself. It opens their account, so give it to nobody else.</p>
+            <code className="my-3 block break-all bg-card px-2 py-1 text-[0.8125rem]">{unsent.inviteLink}</code>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={resendMut.isPending} onClick={() => resendMut.mutate(unsent.id)}><Send /> {resendMut.isPending ? "Sending…" : "Send again"}</Button>
+              <Button size="sm" variant="outline" onClick={() => copyLink(unsent.inviteLink!)}><Copy /> Copy invite link</Button>
+              <Button size="sm" variant="ghost" onClick={() => setUnsent(null)}>Dismiss</Button>
+            </div>
+          </Notice>
+        )}
+
+        {admins.some((u) => (u.isActive || u.invited) && !isAllowedAdminEmail(u.email)) && (
+          <Notice tone="danger" title="An admin account uses an outside address" className="mb-6">
+            Admin accounts belong at {ADMIN_DOMAINS_TEXT}. The password of any other cannot be reset by email, because whoever reads that mailbox could take the account over. Invite its owner at one of those addresses, then deactivate it.
+          </Notice>
+        )}
+
         {/* Invite form */}
         {showInvite && (
           <Panel title="Invite New User" className="mb-6">

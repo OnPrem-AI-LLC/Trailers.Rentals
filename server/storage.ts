@@ -50,7 +50,8 @@ import {
   processedEvents,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, or, ne, gt, gte, lte, notInArray, sql, isNull } from "drizzle-orm";
+import { eq, desc, and, or, ne, gt, gte, lt, lte, notInArray, sql, isNull } from "drizzle-orm";
+import type { AccountActivity } from "@shared/account-rules";
 
 import { CLOSED_STATUSES } from "@shared/rental-rules";
 
@@ -73,6 +74,10 @@ export interface IStorage {
   getRenterOfCompany(companyId: string): Promise<User | undefined>;
   createUser(user: typeof users.$inferInsert): Promise<User>;
   updateUser(id: string, data: Partial<typeof users.$inferInsert>): Promise<User | undefined>;
+  getAccountActivity(user: Pick<User, "id" | "username">): Promise<AccountActivity>;
+  replaceUnconfirmedSignUp(id: string, data: Partial<typeof users.$inferInsert>): Promise<User | undefined>;
+  listUnconfirmedSignUps(linkExpiredBefore: Date): Promise<User[]>;
+  deleteUnconfirmedSignUp(id: string, linkExpiredBefore: Date): Promise<boolean>;
 
   // Trailers
   getTrailers(status?: string, excludeInactive?: boolean): Promise<TrailerWithPhotos[]>;
@@ -151,6 +156,7 @@ export interface IStorage {
   getDocument(id: string): Promise<Document | undefined>;
   getDocuments(companyId?: string, rentalId?: string): Promise<Document[]>;
   deleteDocument(id: string): Promise<void>;
+  deleteUnreviewedDocument(id: string): Promise<boolean>;
   /** Files attached to an application that has not been approved yet. */
   getApplicationDocuments(applicationId: string): Promise<Document[]>;
   /** On approval: the application's files become the company's. Safe to repeat. */
@@ -238,6 +244,11 @@ function normalizePhotoUrl(url: string): string {
   return url;
 }
 
+/** The part of isReplaceableSignUp (shared/account-rules.ts) that is on the account itself. */
+const unconfirmedSignUp = and(
+  eq(users.role, "renter"), eq(users.isActive, true), isNull(users.emailVerifiedAt), isNull(users.inviteToken), isNull(users.companyId),
+);
+
 export class DatabaseStorage implements IStorage {
   // ── Users ──────────────────────────────────────────────────────────
   async getUser(id: string): Promise<User | undefined> {
@@ -283,6 +294,31 @@ export class DatabaseStorage implements IStorage {
   async updateUser(id: string, data: Partial<InsertUserFull>): Promise<User | undefined> {
     const [user] = await db.update(users).set(data).where(eq(users.id, id)).returning();
     return user ?? undefined;
+  }
+
+  async getAccountActivity(user: Pick<User, "id" | "username">): Promise<AccountActivity> {
+    const [r, a, d] = await Promise.all([
+      db.$count(rentals, eq(rentals.userId, user.id)),
+      db.$count(rentalApplications, sql`lower(trim(${rentalApplications.email})) = lower(${user.username})`),
+      db.$count(documents, eq(documents.uploadedBy, user.id)),
+    ]);
+    return { rentals: r, applications: a, documents: d };
+  }
+
+  /** Nothing when the account was confirmed, invited or given a company in the meantime. */
+  async replaceUnconfirmedSignUp(id: string, data: Partial<InsertUserFull>): Promise<User | undefined> {
+    const [user] = await db.update(users).set(data).where(and(eq(users.id, id), unconfirmedSignUp)).returning();
+    return user ?? undefined;
+  }
+
+  async listUnconfirmedSignUps(linkExpiredBefore: Date): Promise<User[]> {
+    return db.select().from(users).where(and(unconfirmedSignUp, lt(users.emailVerificationExpiry, linkExpiredBefore)));
+  }
+
+  /** Asked again here, so an account that just got a new link stays. */
+  async deleteUnconfirmedSignUp(id: string, linkExpiredBefore: Date): Promise<boolean> {
+    const gone = await db.delete(users).where(and(eq(users.id, id), unconfirmedSignUp, lt(users.emailVerificationExpiry, linkExpiredBefore))).returning({ id: users.id });
+    return gone.length > 0;
   }
 
   // ── Trailers ───────────────────────────────────────────────────────
@@ -370,12 +406,18 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(companies).where(eq(companies.docsStatus, "submitted")).orderBy(companies.docsSubmittedAt);
   }
 
+  /** The submission the admin looked at, and each file in it. Nothing when it changed since. */
   async markDocsReviewedIf(id: string, submittedAt: Date): Promise<Company | undefined> {
-    const [company] = await db.update(companies)
-      .set({ docsStatus: "reviewed" })
-      .where(and(eq(companies.id, id), eq(companies.docsStatus, "submitted"), eq(companies.docsSubmittedAt, submittedAt)))
-      .returning();
-    return company ?? undefined;
+    return db.transaction(async (tx) => {
+      const [company] = await tx.update(companies)
+        .set({ docsStatus: "reviewed" })
+        .where(and(eq(companies.id, id), eq(companies.docsStatus, "submitted"), eq(companies.docsSubmittedAt, submittedAt)))
+        .returning();
+      if (!company) return undefined;
+      await tx.update(documents).set({ reviewedAt: new Date() })
+        .where(and(eq(documents.companyId, id), eq(documents.isAdminOnly, false), isNull(documents.rentalId), isNull(documents.reviewedAt), lte(documents.createdAt, submittedAt)));
+      return company;
+    });
   }
 
   // ── Rental Applications ────────────────────────────────────────────
@@ -618,6 +660,11 @@ export class DatabaseStorage implements IStorage {
 
   async deleteDocument(id: string): Promise<void> {
     await db.delete(documents).where(eq(documents.id, id));
+  }
+
+  async deleteUnreviewedDocument(id: string): Promise<boolean> {
+    const gone = await db.delete(documents).where(and(eq(documents.id, id), isNull(documents.reviewedAt))).returning({ id: documents.id });
+    return gone.length > 0;
   }
 
   async getApplicationDocuments(applicationId: string): Promise<Document[]> {

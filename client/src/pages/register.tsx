@@ -16,6 +16,7 @@ import { Loader2 } from "lucide-react";
 import { Notice, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { COMPANY } from "@shared/constants";
+import { docLabel, type Certificate } from "@shared/documents";
 
 const registerSchema = z.object({
   firstName: z.string().min(1, "First name is required"),
@@ -54,6 +55,8 @@ interface InviteInfo {
   firstName: string;
   lastName: string;
   companyName: string;
+  /** Not on file yet. Empty when there is no approved application. */
+  documentsNeeded: Certificate[];
 }
 
 export default function Register() {
@@ -235,13 +238,16 @@ export default function Register() {
           </div>
 
           {/* Required docs note */}
-          <Notice tone="info" title="Documents required after registration:">
-            <ul className="mt-1 list-disc space-y-0.5 pl-5">
-              <li>Certificate of Insurance (COI) — naming Deluxe Logistics Inc.</li>
-              <li>Certificate of Authority</li>
-            </ul>
-            <p className="mt-2">You can upload these from your dashboard.</p>
-          </Notice>
+          {!!inviteInfo?.documentsNeeded.length && (
+            <Notice tone="info" title="Documents required after registration:">
+              <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                {inviteInfo.documentsNeeded.map((type) => (
+                  <li key={type}>{docLabel(type)}{type === "coi" ? `, naming ${COMPANY.name} as additional insured` : ""}</li>
+                ))}
+              </ul>
+              <p className="mt-2">You can upload {inviteInfo.documentsNeeded.length > 1 ? "these" : "it"} from your dashboard.</p>
+            </Notice>
+          )}
 
           {/* Age attestation */}
           <div>

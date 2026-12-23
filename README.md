@@ -92,7 +92,9 @@ releases cannot open a moved file. `server/private-files-migration.ts` says how 
 
 An applicant can attach the insurance and authority certificates to the application. They are stored with
 `documents.application_id` and no company, so only admins can open them; approval moves them to the company
-and, with both there, puts them straight on the review list.
+and, with every needed one there, puts them straight on the review list. The certificate of authority is
+needed only with an MC number (`requiredDocs` in `shared/documents.ts`). Once staff have reviewed a file
+(`documents.reviewed_at`) only an admin can remove it; the renter adds a new version, which is reviewed again.
 
 ## Emails
 
@@ -104,3 +106,13 @@ values. Add a block to the letter, not to one of the versions. Trailers are name
 See `.env.example`. Production requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` to seed the first admin;
 there is no default account. `EMAIL_FROM` sets the sending address (verify its domain in Resend first),
 `EMAIL_REPLY_TO` where replies go, and `ADMIN_NOTIFY_EMAIL` who receives applications and alerts.
+
+Admin addresses must be at a domain the business controls (`shared/admin-email.ts`). For any other,
+password reset by email is refused, invites are refused, and the server prints a warning on every start;
+`ADMIN_PASSWORD_RESET=true` is the way back in.
+
+## Accounts
+
+Signing up again with an address nobody confirmed replaces the earlier sign-up, unless something is on
+the account. Unconfirmed accounts with nothing on them are removed `UNCONFIRMED_ACCOUNT_DAYS` days after
+their last confirmation link ran out (`shared/account-rules.ts`, checked daily).

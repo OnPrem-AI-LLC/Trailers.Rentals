@@ -7,6 +7,7 @@ import cron from "node-cron";
 import multer from "multer";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { expireUnconfirmedAccounts, warnAboutAdminEmails } from "./accounts";
 import { seedAdminUser } from "./seed-admin";
 import { runDataFixes, runPrivateFilesMigration } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
@@ -115,10 +116,11 @@ app.use((req, res, next) => {
 });
 
 // ── Request logging ──────────────────────────────────────────────────────
+const TOKEN = /[0-9a-f]{32,}/gi;
 app.use((req, res, next) => {
   const start = Date.now();
   // Pickup, return, invite and reply links carry a secret token in the path.
-  const path = req.path.replace(/[0-9a-f]{32,}/gi, "[token]");
+  const path = req.path.replace(TOKEN, "[token]");
   let capturedJsonResponse: Record<string, unknown> | undefined = undefined;
 
   const originalResJson = res.json;
@@ -132,7 +134,7 @@ app.use((req, res, next) => {
     if (path.startsWith("/api")) {
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
       if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
+        logLine += ` :: ${JSON.stringify(capturedJsonResponse).replace(TOKEN, "[token]")}`; // an invite link
       }
       if (logLine.length > 80) {
         logLine = logLine.slice(0, 79) + "…";
@@ -204,12 +206,16 @@ async function runReturnReminders() {
   await ensureSchema();
   await seedAdminUser();
   await runDataFixes();
+  await warnAboutAdminEmails();
+  const removeUnconfirmed = () => void expireUnconfirmedAccounts().catch((err) => console.error("[accounts] unconfirmed sign-ups:", err));
+  removeUnconfirmed();
   await initStripe();
 
   // Run return reminders daily at 8:00 AM
   cron.schedule("0 8 * * *", () => {
     log("[return-reminder] Running daily return reminder check...");
     runReturnReminders();
+    removeUnconfirmed();
     void import("./rental-service").then((m) => m.finishDueCancellations()).catch((err) => console.error("[rental] scheduled cancellations:", err));
   });
   log("[return-reminder] Scheduler registered (daily 8:00 AM)");

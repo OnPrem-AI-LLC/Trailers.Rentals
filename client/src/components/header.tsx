@@ -4,6 +4,7 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Menu, Phone, X } from "lucide-react";
 import { COMPANY, PHONE_HREF, YARD } from "@shared/constants";
+import { showsRentButton } from "@shared/header-rules";
 import { LANDING_LIST } from "@shared/seo";
 import { CallTheYard, LogoPlate, PinstripeRule, RentButton, SectionLink } from "@/components/brand";
 import { cn } from "@/lib/utils";
@@ -42,10 +43,6 @@ function Dotted({ items }: { items: ReactNode[] }) {
   );
 }
 
-// Someone filling in, signing, paying or checking in is already renting: the
-// bar offers help there instead of a button that leads out of the form.
-const RENTING = /^\/(apply|agreement|pickup|return|applications)\/|^\/dashboard\/(sign-agreement|payment|engine-hours)\//;
-
 /** Help for someone partway through: the yard's number, or its email while there is none. */
 function Help({ className }: { className?: string }) {
   if (PHONE_HREF) return <CallTheYard className={className} />;
@@ -59,10 +56,11 @@ function Help({ className }: { className?: string }) {
 export default function Header() {
   const { isAdmin } = useAuth();
   const [path] = useLocation();
-  return isAdmin && /^\/admin(\/|$)/.test(path) ? <Suspense fallback={<div className="band h-[65px]" />}><AdminHeader /></Suspense> : <PublicHeader renting={RENTING.test(path)} />;
+  return isAdmin && /^\/admin(\/|$)/.test(path) ? <Suspense fallback={<div className="band h-[65px]" />}><AdminHeader /></Suspense> : <PublicHeader working={!showsRentButton(path)} />;
 }
 
-function PublicHeader({ renting }: { renting: boolean }) {
+/** `working`: the page has its own job, so the bar offers help instead of the rent button. */
+function PublicHeader({ working }: { working: boolean }) {
   const { user, isAdmin, logout } = useAuth();
   const [, navigate] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -93,7 +91,7 @@ function PublicHeader({ renting }: { renting: boolean }) {
             </span>
           </Link>
           <div className="hidden shrink-0 items-center gap-6 text-center md:flex">
-            {renting ? <Help className="text-right" /> : (
+            {working ? <Help className="text-right" /> : (
               <>
                 <CallTheYard />
                 <RentButton href="/#trailers" tone="gold" className="px-6">Rent a trailer</RentButton>
@@ -144,7 +142,7 @@ function PublicHeader({ renting }: { renting: boolean }) {
             {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
             Menu
           </button>
-          {renting ? <Help className="text-right md:hidden" /> : (
+          {working ? <Help className="text-right md:hidden" /> : (
             <>
               {PHONE_HREF && (
                 <a href={PHONE_HREF} aria-label={`Call the yard, ${COMPANY.phone}`} className="inline-flex min-h-11 items-center gap-1.5 px-1 font-label text-2xl uppercase tracking-wider text-gilt md:hidden">

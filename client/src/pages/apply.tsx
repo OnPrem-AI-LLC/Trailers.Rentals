@@ -24,7 +24,7 @@ import { formatPrice, formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Company } from "@shared/schema";
 import { REFUND_RULE, RESERVE_RULE, SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanSummary } from "@shared/pricing";
-import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
+import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, hasMcNumber, missingDocs, requiredDocs, type Certificate } from "@shared/documents";
 import { engineHoursIncluded, formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
 import { COMPANY } from "@shared/constants";
 import { FIRST_PERIOD_RULE } from "@shared/renewal";
@@ -136,17 +136,17 @@ function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; se
   );
 }
 
-type Certificates = Partial<Record<RequiredDoc, File>>;
+type Certificates = Partial<Record<Certificate, File>>;
 
 /** Optional: whatever is attached here does not have to be uploaded after approval. */
-function CertificateUploads({ wanted, files, onChange }: { wanted: RequiredDoc[]; files: Certificates; onChange: (type: RequiredDoc, file: File | undefined) => void }) {
+function CertificateUploads({ mcNumber, wanted, files, onChange }: { mcNumber: string | null; wanted: Certificate[]; files: Certificates; onChange: (type: Certificate, file: File | undefined) => void }) {
   const { toast } = useToast();
-  if (!wanted.length) return <p className={HELP}>Your insurance and authority certificates are already on file.</p>;
+  if (!wanted.length) return <p className={HELP}>Already on file: {docList(requiredDocs({ mcNumber }))}.</p>;
   return (
     <div className="space-y-4">
       <p className={HELP}>
-        Attach these now if you have them, and there is one step less after you are approved. PDF or photo, up to 20MB each.
-        You can also add them later. The insurance certificate must name {COMPANY.name} as additional insured.
+        We need {wanted.length > 1 ? "these" : "this"} before pickup. Attach {wanted.length > 1 ? "them" : "it"} now if you can, and there is one step less after you are approved. PDF or photo, up to 20MB each.
+        You can also add {wanted.length > 1 ? "them" : "it"} later. The insurance certificate must name {COMPANY.name} as additional insured.
       </p>
       {wanted.map((type) => {
         const file = files[type];
@@ -207,8 +207,8 @@ const PRIMARY_USES: { value: string; reeferOnly?: boolean }[] = [
 
 interface Submitted {
   email: string;
-  documentsSaved: RequiredDoc[];
-  documentsFailed: RequiredDoc[];
+  documentsSaved: Certificate[];
+  documentsFailed: Certificate[];
 }
 
 const EMPTY_FORM: ApplicationForm = {
@@ -251,8 +251,10 @@ export default function Apply() {
     queryKey: ["/api/documents"],
     enabled: !!existingCompany,
   });
-  const wantedCertificates = missingDocs((documentsOnFile ?? []).map((d) => d.type));
-  const setCertificate = (type: RequiredDoc, file: File | undefined) => setCertificates((prev) => ({ ...prev, [type]: file }));
+  // For-hire carriers, the ones with an MC number, need the certificate of authority too.
+  const mcNumber = existingCompany ? existingCompany.mcNumber : form.mcNumber;
+  const wantedCertificates = missingDocs((documentsOnFile ?? []).map((d) => d.type), { mcNumber });
+  const setCertificate = (type: Certificate, file: File | undefined) => setCertificates((prev) => ({ ...prev, [type]: file }));
 
   // Pre-fill form from logged-in user's account (fallback for users without a company)
   useEffect(() => {
@@ -418,8 +420,8 @@ export default function Apply() {
             </dl>
           </Panel>
 
-          <Panel title="Insurance and Authority">
-            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
+          <Panel title={hasMcNumber(mcNumber) ? "Insurance and Authority" : "Insurance"}>
+            <CertificateUploads mcNumber={mcNumber} wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
           </Panel>
           <ServicePlanOptIn id="servicePlanCompany" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
           <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
@@ -558,7 +560,9 @@ export default function Apply() {
                   onChange={handleChange("mcNumber")}
                   placeholder="MC-000000"
                   className={FIELD}
+                  aria-describedby="mcNumberHelp"
                 />
+                <p id="mcNumberHelp" className={HELP}>For-hire carriers. With an MC number we also need your certificate of authority{hasMcNumber(form.mcNumber) ? "; you can attach it below" : ""}.</p>
               </div>
             </div>
           </div>
@@ -602,9 +606,9 @@ export default function Apply() {
         </Panel>
 
         {/* Optional certificates */}
-        <Panel title="Insurance and Authority">
+        <Panel title={hasMcNumber(mcNumber) ? "Insurance and Authority" : "Insurance"}>
           <div className="space-y-4">
-            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
+            <CertificateUploads mcNumber={mcNumber} wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
           </div>
         </Panel>
 

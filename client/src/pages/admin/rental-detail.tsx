@@ -745,7 +745,7 @@ export default function AdminRentalDetail() {
               {docs && docs.length > 0 && (
                 <Panel title="Documents">
                   <div className="space-y-2">
-                    {docs.map(doc => <DocumentRow key={doc.id} doc={doc} />)}
+                    {docs.map(doc => <DocumentRow key={doc.id} doc={doc} onRemoved={refresh} />)}
                   </div>
                 </Panel>
               )}

@@ -33,7 +33,7 @@ import { COMPANY, PHONE_HREF, yardClock } from "@shared/constants";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, checkoutTrial, noticeEndsAt } from "@shared/renewal";
 import { LATE_FEE_RULE, SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
 import { AWAITING_PICKUP_LABEL, awaitingPickup, beforePickup, canBeSigned, hasPendingPrice, isLive, needsNewSignature, owesFirstPayment, reserveState, termsToSign, trailerIsOut } from "@shared/rental-rules";
-import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
+import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, renterMayDelete, requiredDocs } from "@shared/documents";
 import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 
@@ -83,7 +83,6 @@ const DOC_TYPES = [
   { key: "certificate_of_authority", icon: FileCheck },
   { key: "drivers_license", icon: CreditCard },
 ];
-const isRequired = (type: string) => (REQUIRED_DOCS as readonly string[]).includes(type);
 
 type StatusTag = { label: string; variant: BadgeProps["variant"] };
 
@@ -791,7 +790,10 @@ export default function Dashboard() {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
       toast({ title: "Document removed" });
     },
-    onError: () => toast({ title: "Failed to remove document", variant: "destructive" }),
+    onError: (e: unknown) => {
+      qc.invalidateQueries({ queryKey: ["/api/dashboard"] }); // it may have been reviewed since
+      toast({ title: "Document not removed", description: serverMessage(e, "Please try again."), variant: "destructive" });
+    },
   });
 
   const submitDocsMut = useMutation({
@@ -856,11 +858,13 @@ export default function Dashboard() {
     return acc;
   }, {});
 
-  const missing = missingDocs(docs.map(d => d.type));
+  const carrier = { mcNumber: company?.mcNumber ?? null };
+  const missing = missingDocs(docs.map(d => d.type), carrier);
   const renterState: RenterState = {
     hasCompany: !!company,
     docsStatus: company?.docsStatus ?? "not_submitted",
     docTypes: docs.map(d => d.type),
+    ...carrier,
     applications: applications.filter(a => !a.archivedAt),
     rentals,
   };
@@ -1039,6 +1043,7 @@ export default function Dashboard() {
                 {DOC_TYPES.map(({ key, icon: Icon }) => {
                   const uploaded = docsByType[key] ?? [];
                   const hasDoc = uploaded.length > 0;
+                  const isRequired = (requiredDocs(carrier) as string[]).includes(key);
                   return (
                     <div key={key} className="border-b border-border py-3">
                       <div className="flex items-center justify-between gap-2">
@@ -1050,10 +1055,10 @@ export default function Dashboard() {
                           )}
                           <div className="min-w-0 text-[0.9375rem] leading-snug">
                             <span className="font-bold">{DOC_LABELS[key]}</span>
-                            {isRequired(key) && !hasDoc && (
+                            {isRequired && !hasDoc && (
                               <span className="ml-1 text-sm font-semibold text-destructive">*required</span>
                             )}
-                            {!isRequired(key) && <span className="ml-1 text-sm text-muted-foreground">(optional)</span>}
+                            {!isRequired && <span className="ml-1 text-sm text-muted-foreground">{key === "certificate_of_authority" ? "(only needed with an MC number)" : "(optional)"}</span>}
                           </div>
                         </div>
                         <input
@@ -1075,7 +1080,7 @@ export default function Dashboard() {
                           onClick={() => fileRefs.current[key]?.click()}
                         >
                           <Upload />
-                          {uploadingType === key ? "Uploading…" : hasDoc ? "Add another" : "Upload"}
+                          {uploadingType === key ? "Uploading…" : uploaded.some(d => d.reviewedAt) ? "New version" : hasDoc ? "Add another" : "Upload"}
                         </Button>
                       </div>
                       {/* Uploaded file list */}
@@ -1085,14 +1090,16 @@ export default function Dashboard() {
                             <ExternalLink className="h-4 w-4 shrink-0" />
                             <span className="truncate">{doc.fileName}</span>
                           </a>
-                          <button
-                            className="grid h-11 w-11 shrink-0 place-items-center text-destructive hover:bg-danger-soft"
-                            onClick={() => deleteMut.mutate(doc.id)}
-                            title="Remove"
-                            aria-label={`Remove ${doc.fileName}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {renterMayDelete(doc) ? (
+                            <button
+                              className="grid h-11 w-11 shrink-0 place-items-center text-destructive hover:bg-danger-soft"
+                              onClick={() => deleteMut.mutate(doc.id)}
+                              title="Remove"
+                              aria-label={`Remove ${doc.fileName}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ) : <Badge variant="success" className="shrink-0">Reviewed</Badge>}
                         </div>
                       ))}
                     </div>
@@ -1112,7 +1119,7 @@ export default function Dashboard() {
                 );
               }
               if (status === "reviewed") {
-                return <Notice tone="success" className="mt-4">Documents reviewed and approved.</Notice>;
+                return <Notice tone="success" className="mt-4">Documents reviewed and approved. To change one, upload a new version and submit it for review.</Notice>;
               }
               return (
                 <div className="mt-4">

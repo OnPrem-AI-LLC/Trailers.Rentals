@@ -10,7 +10,7 @@ const rental = (over: Partial<ProgressRental> = {}): ProgressRental => ({
   createdAt: "2026-12-21T00:00:00Z", agreementResignRequestedAt: null, subscriptionEndsAt: null, ...over,
 });
 const state = (over: Partial<RenterState> = {}): RenterState => ({
-  hasCompany: true, docsStatus: "submitted", docTypes: ["coi", "certificate_of_authority"], applications: [app()], rentals: [], ...over,
+  hasCompany: true, docsStatus: "submitted", mcNumber: "MC-123456", docTypes: ["coi", "certificate_of_authority"], applications: [app()], rentals: [], ...over,
 });
 const at = (s: RenterState) => { const p = renterProgress(s); return [p.step, p.action?.to ?? null, p.outstanding.map((o) => o.to)]; };
 
@@ -33,6 +33,10 @@ test("each stage in order has at most one next action", () => {
 
 test("only the missing certificate is asked for", () => {
   assert.equal(applicationStage(app(), state({ docTypes: ["coi"], docsStatus: "not_submitted" })).action?.label, "Upload your Certificate of Authority");
+  // Without an MC number there is no such certificate to ask for.
+  const privateCarrier = applicationStage(app(), state({ mcNumber: null, docTypes: ["coi"], docsStatus: "not_submitted" }));
+  assert.equal(privateCarrier.action?.to, "submit-documents");
+  assert.doesNotMatch(applicationStage(app(), state({ mcNumber: null, docTypes: [], docsStatus: "not_submitted" })).text, /Authority/);
 });
 
 test("missing documents do not hide an agreement that is ready", () => {

@@ -250,6 +250,7 @@ export const documents = pgTable("documents", {
   fileName: text("file_name").notNull(),
   isAdminOnly: boolean("is_admin_only").notNull().default(false),
   uploadedBy: varchar("uploaded_by"),
+  reviewedAt: timestamp("reviewed_at"), // staff approved it, or uploaded it; from then on the renter cannot remove it
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

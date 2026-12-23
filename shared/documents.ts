@@ -1,5 +1,5 @@
-// The files a renter gives us: what each is called, which are required, and
-// what a file picker may offer. Used by the application form, the dashboard,
+// The files a renter gives us: what each is called, which are required, who may
+// remove one, and what a file picker may offer. Used by the application form, the dashboard,
 // the admin pages, the server and the emails.
 
 export const DOC_LABELS: Record<string, string> = {
@@ -15,13 +15,30 @@ export function docLabel(type: string): string {
   return DOC_LABELS[type] ?? type.replace(/_/g, " ");
 }
 
-/** Needed before pickup. An applicant may attach them to the application. */
-export const REQUIRED_DOCS = ["coi", "certificate_of_authority"] as const;
-export type RequiredDoc = (typeof REQUIRED_DOCS)[number];
+/** The certificates an applicant may attach to the application. Which of them are needed: requiredDocs. */
+export const CERTIFICATES = ["coi", "certificate_of_authority"] as const;
+export type Certificate = (typeof CERTIFICATES)[number];
 
-export function missingDocs(types: Iterable<string>): RequiredDoc[] {
+type Carrier = { mcNumber?: string | null };
+
+/** "N/A", "none" and "0" are ways to leave the field empty. */
+export function hasMcNumber(mcNumber: string | null | undefined): boolean {
+  return /[1-9]/.test(mcNumber ?? "");
+}
+
+/** Needed before pickup. Only a for-hire carrier, one with an MC number, has a certificate of authority. */
+export function requiredDocs({ mcNumber }: Carrier): Certificate[] {
+  return CERTIFICATES.filter((t) => t !== "certificate_of_authority" || hasMcNumber(mcNumber));
+}
+
+export function missingDocs(types: Iterable<string>, carrier: Carrier): Certificate[] {
   const have = new Set(types);
-  return REQUIRED_DOCS.filter((t) => !have.has(t));
+  return requiredDocs(carrier).filter((t) => !have.has(t));
+}
+
+/** A renter may remove a file until staff have reviewed it. After that a new version goes beside it. */
+export function renterMayDelete(doc: { isAdminOnly: boolean; rentalId: string | null; reviewedAt: Date | string | null }): boolean {
+  return !doc.isAdminOnly && !doc.rentalId && !doc.reviewedAt;
 }
 
 /** "Certificate of Insurance and Certificate of Authority" */

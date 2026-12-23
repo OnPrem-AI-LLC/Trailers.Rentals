@@ -51,6 +51,8 @@ export type ProgressRental = Pick<Rental, "id" | "applicationId" | "status" | "d
 export interface RenterState {
   hasCompany: boolean;
   docsStatus: string;
+  /** The company's. With one, the certificate of authority is needed too. */
+  mcNumber: string | null;
   docTypes: string[];
   applications: ProgressApplication[];
   rentals: ProgressRental[];
@@ -121,7 +123,7 @@ export function rentalStage(rental: ProgressRental): Stage {
 }
 
 function documentsAction(state: RenterState): NextAction | null {
-  const missing = missingDocs(state.docTypes);
+  const missing = missingDocs(state.docTypes, state);
   if (missing.length) return { label: `Upload your ${docList(missing)}`, to: `#${DOCUMENTS_ANCHOR}` };
   return state.docsStatus === "not_submitted" ? { label: "Submit your documents for review", to: "submit-documents" } : null;
 }
@@ -135,7 +137,10 @@ export function applicationStage(app: ProgressApplication, state: RenterState): 
   if (app.status !== "approved") return { step: 1, text: "We are reviewing your application. We typically answer by email within 24 hours.", action: null };
 
   const documents = documentsAction(state);
-  if (documents) return { step: 2, text: "Your application is approved. We need your insurance and authority certificates next.", action: documents };
+  if (documents) {
+    const missing = missingDocs(state.docTypes, state);
+    return { step: 2, text: `Your application is approved. ${missing.length ? `We need your ${docList(missing)} next.` : "Submit your documents and we will review them."}`, action: documents };
+  }
   return state.docsStatus === "reviewed"
     ? { step: 3, text: "Your documents are approved. We are preparing your agreement and will email you when it is ready to sign.", action: null }
     : { step: 2, text: "We are reviewing your documents. We will email you when your agreement is ready to sign.", action: null };

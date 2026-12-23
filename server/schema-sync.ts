@@ -37,6 +37,8 @@ const STATEMENTS = [
   "ALTER TABLE rental_applications ADD COLUMN IF NOT EXISTS archived_at timestamp",
   // 2026-12-23: certificates attached to an application, before there is a company.
   "ALTER TABLE documents ADD COLUMN IF NOT EXISTS application_id varchar",
+  // 2026-12-23: which files staff have reviewed; the renter cannot remove those.
+  "ALTER TABLE documents ADD COLUMN IF NOT EXISTS reviewed_at timestamp",
   // 2026-12-23: a return or notice the renter reports, a price that waits for a signature, when the first payment came in.
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS return_reported_at timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS return_reported_by varchar",

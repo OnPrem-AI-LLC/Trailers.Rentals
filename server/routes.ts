@@ -61,9 +61,13 @@ import {
 } from "./email-service";
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
+import { emailed, newInvite, renewInvite, sendInvite } from "./accounts";
 import { AGREEMENT_TERMS_VERSION, agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
-import { DOC_MAX_BYTES, REQUIRED_DOCS, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
+import { CERTIFICATES, DOC_MAX_BYTES, docLabel, docList, hasMcNumber, missingDocs, renterMayDelete, type Certificate } from "@shared/documents";
+import { ADMIN_DOMAINS_TEXT, isAllowedAdminEmail } from "@shared/admin-email";
+import { isReplaceableSignUp, neverRegistered } from "@shared/account-rules";
+import { isEditableContentKey } from "@shared/site-content";
 import {
   SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents,
   agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary,
@@ -86,7 +90,7 @@ import { buildSitemap, buildLlmsTxt, INDEXNOW_KEY } from "./seo";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 // Documents (COI, authority, license) may be PDFs up to 20MB. Photos keep the 10MB `upload` limiter above.
-const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: DOC_MAX_BYTES, files: REQUIRED_DOCS.length } });
+const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: DOC_MAX_BYTES, files: CERTIFICATES.length } });
 
 function getBaseUrl(req: Request): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
@@ -113,15 +117,17 @@ function sharedNotes(notes: AdminNote[]) {
     .map(({ id, body, authorId, isPinned, createdAt }) => ({ id, body, authorId, isPinned, createdAt }));
 }
 
-/** For an email that follows something already saved: whether it went out. The reason is in the email log. */
-async function emailed(what: string, sending: Promise<void>): Promise<boolean> {
-  try {
-    await sending;
-    return true;
-  } catch (err) {
-    console.warn(`[email] ${what} send failed:`, err);
-    return false;
-  }
+/**
+ * "Submitted" and "reviewed" stand for a complete set. When a needed file is
+ * gone, or one more is needed, the renter has to upload it and submit again.
+ * Returns what is missing if that changed the status.
+ */
+async function reopenIncompleteDocuments(companyId: string): Promise<Certificate[]> {
+  const company = await storage.getCompany(companyId);
+  if (!company || company.docsStatus === "not_submitted") return [];
+  const missing = missingDocs((await storage.getDocuments(companyId)).filter((d) => !d.isAdminOnly).map((d) => d.type), company);
+  if (missing.length) await storage.updateCompany(companyId, { docsStatus: "not_submitted", docsSubmittedAt: null });
+  return missing;
 }
 
 /** After a trailer swap the earlier photos show the other unit. */
@@ -202,8 +208,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Anyone can sign up with somebody else's address, so what reaches one mailbox
   // is limited as well as what one visitor can ask for. Refused sends do not count.
   const MAILS_PER_DAY = 5;
-  async function mayEmail(recipient: string, template: string, minutesApart: number): Promise<boolean> {
-    const sent = await storage.emailsSentSince(recipient, template, new Date(Date.now() - 24 * 60 * 60 * 1000));
+  async function mayEmail(recipient: string, template: string, minutesApart: number, hours = 24): Promise<boolean> {
+    const sent = await storage.emailsSentSince(recipient, template, new Date(Date.now() - hours * 60 * 60 * 1000));
     return sent.length < MAILS_PER_DAY && !sent.some((at) => at.getTime() > Date.now() - minutesApart * 60 * 1000);
   }
 
@@ -231,8 +237,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
       await storage.updateUser(user.id, { inviteToken, inviteExpiry: expiresAt });
     }
-    const received = user.companyId ? (await storage.getDocuments(user.companyId)).filter((d) => !d.isAdminOnly).map((d) => d.type) : [];
-    await sendInviteEmail(user.username, `${user.firstName} ${user.lastName}`.trim(), inviteToken, { received, expiresAt });
+    const { emailSent } = await sendInvite({ ...user, inviteToken, inviteExpiry: expiresAt ?? null });
+    if (!emailSent) return;
     await logAuditEvent({
       req,
       actionType: "invite_resent",
@@ -251,10 +257,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (existing && !existing.isActive && existing.inviteToken && existing.role === "renter") {
         resendInviteAfterSignUp(req, existing).catch((e: unknown) => console.error("[signup] invite email failed:", e));
       }
-      if (existing) return res.status(409).json({ message: "An account with this email already exists. Sign in, or reset your password." });
+      const EXISTS = "An account with this email already exists. Sign in, or reset your password.";
+      if (existing && !isReplaceableSignUp(existing, await storage.getAccountActivity(existing))) return res.status(409).json({ message: EXISTS });
+      if (existing && !(await mayEmail(existing.username, "email_verification", 2))) {
+        return res.status(429).json({ message: `We sent a link to ${existing.username} to confirm it a short while ago. Try again in a few minutes, or reset your password: that confirms the address too.` });
+      }
       const hashed = await bcrypt.hash(password, 10);
       // ageConfirmed validated as literal true above; record when they attested
-      const user = await storage.createUser({ username, password: hashed, firstName, lastName, role: "renter", isActive: true, ageConfirmedAt: new Date() });
+      const details = { password: hashed, firstName, lastName, ageConfirmedAt: new Date() };
+      // An address nobody confirmed belongs to nobody yet, so a mistyped or
+      // borrowed one does not stay taken. The earlier password, links and
+      // sessions stop working; only the mailbox decides whose account it is.
+      const user = existing
+        ? await storage.replaceUnconfirmedSignUp(existing.id, {
+            ...details, createdAt: new Date(), passwordResetToken: null, passwordResetExpiry: null, emailVerificationToken: null, emailVerificationExpiry: null,
+          })
+        : await storage.createUser({ ...details, username, role: "renter", isActive: true });
+      if (!user) return res.status(409).json({ message: EXISTS });
+      if (existing) {
+        await endUserSessions(user.id);
+        await logAuditEvent({
+          req,
+          actionType: "signup_replaced",
+          entityType: "user",
+          entityId: user.id,
+          description: `New sign-up with ${user.username} replaced an earlier one that was never confirmed`,
+        });
+      }
       emailVerificationLink(user).catch((e: unknown) => console.error("[signup] verification email failed:", e));
       req.session.regenerate((err) => {
         if (err) { console.error("[session] regenerate error:", err); return res.status(500).json({ message: "Session error" }); }
@@ -801,8 +830,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ── Rental Applications — public submission ──────────────────────────
   // JSON, or multipart when certificates are attached: the same JSON in the
-  // field `payload`, plus one file per required document type.
-  app.post("/api/applications", uploadDoc.fields(REQUIRED_DOCS.map((name) => ({ name, maxCount: 1 }))), async (req: Request, res: Response) => {
+  // field `payload`, plus one file per certificate.
+  app.post("/api/applications", uploadDoc.fields(CERTIFICATES.map((name) => ({ name, maxCount: 1 }))), async (req: Request, res: Response) => {
     try {
       let body: unknown = req.body;
       if (req.is("multipart/form-data")) {
@@ -823,7 +852,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // A file the applicant can replace is refused before anything is saved.
       const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
-      const attached = REQUIRED_DOCS.flatMap((type) => (files[type] ?? []).map((file) => ({ type, file })));
+      const attached = CERTIFICATES.flatMap((type) => (files[type] ?? []).map((file) => ({ type, file })));
       for (const { type, file } of attached) {
         try {
           documentFormat(file.buffer);
@@ -838,8 +867,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // From here the application stands. A file that cannot be stored is
       // reported, not fatal: sending the form again would make a second application.
-      const saved: RequiredDoc[] = [];
-      const failed: RequiredDoc[] = [];
+      const saved: Certificate[] = [];
+      const failed: Certificate[] = [];
       for (const { type, file } of attached) {
         let url: string | undefined;
         try {
@@ -1045,7 +1074,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ message: `${email} is an admin account. Ask the applicant to apply with a different email.` });
       }
       if (renterUser && !renterUser.isActive && !renterUser.inviteToken) {
-        return res.status(409).json({ message: `The account for ${email} was deactivated. Reactivate it under Users before you approve this application.` });
+        return res.status(409).json({ message: `The ${neverRegistered(renterUser) ? `invite for ${email} was cancelled. Use Invite again` : `account for ${email} was deactivated. Reactivate it`} under Users before you approve this application.` });
       }
 
       // An account belongs to one company, so a second application joins the
@@ -1058,6 +1087,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(409).json({
             message: `${email} already has an account for ${company.name} (DOT ${company.dotNumber}), and this application has DOT ${application.dotNumber}. If it is the same company, correct the DOT number on its profile first. If not, ask the applicant to apply with a different email.`,
           });
+        }
+        if (!hasMcNumber(company.mcNumber) && hasMcNumber(application.mcNumber)) {
+          company = await storage.updateCompany(company.id, { mcNumber: application.mcNumber }) ?? company;
         }
       } else if (application.status === "approved" && application.companyId) {
         company = await storage.getCompany(application.companyId);
@@ -1104,12 +1136,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Certificates attached to the application become the company's. With
-      // both on file they count as submitted, so the renter has nothing to
+      // every needed one on file they count as submitted, so the renter has nothing to
       // upload and they are on the admin's list to review.
       const moved = await storage.moveApplicationDocuments(application.id, company.id);
       const received = (await storage.getDocuments(company.id)).filter((d) => !d.isAdminOnly).map((d) => d.type);
-      if (moved.length && !missingDocs(received).length) {
+      if (moved.length && !missingDocs(received, company).length) {
         await storage.updateCompany(company.id, { docsStatus: "submitted", docsSubmittedAt: new Date() });
+      } else {
+        await reopenIncompleteDocuments(company.id);
       }
 
       // Update application status and link company
@@ -1120,7 +1154,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const emailSent = await emailed("approval", signsIn
         ? sendApplicationApprovedEmail(email, application.ownerName, application.id)
-        : sendInviteEmail(email, application.ownerName, invite.inviteToken, { applicationId: application.id, received, replacesSignUp }));
+        : sendInviteEmail(email, application.ownerName, invite.inviteToken, { applicationId: application.id, received, mcNumber: company.mcNumber, replacesSignUp, expiresAt: invite.inviteExpiry }));
 
       await logAuditEvent({
         req,
@@ -1377,6 +1411,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ── Admin: user management ───────────────────────────────────────────
+  const ADMIN_ADDRESS_REFUSED = `An admin account must use an address at ${ADMIN_DOMAINS_TEXT}.`;
+
   app.get("/api/admin/users", requireAdmin, async (req: Request, res: Response) => {
     try {
       const all = await storage.listUsers();
@@ -1388,6 +1424,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         role: u.role,
         isActive: u.isActive,
         invited: !u.isActive && !!u.inviteToken,
+        inviteExpiry: u.inviteToken ? u.inviteExpiry : null,
+        inviteCancelled: !u.inviteToken && neverRegistered(u),
         createdAt: u.createdAt,
       })));
     } catch (err: unknown) {
@@ -1407,9 +1445,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { firstName, lastName, role, ...invite } = inviteSchema.parse(req.body);
       const email = invite.email.toLowerCase();
       const existing = await storage.getUserByEmail(email);
-      if (existing) return res.status(409).json({ message: "User with this email already exists" });
-      const inviteToken = randomBytes(32).toString("hex");
-      const inviteExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+      if (existing) return res.status(409).json({ message: neverRegistered(existing) ? `${email} was invited before. Use ${existing.inviteToken ? "Resend invite" : "Invite again"} in the list below.` : `${email} already has an account.` });
+      if (role === "admin" && !isAllowedAdminEmail(email)) return res.status(400).json({ message: ADMIN_ADDRESS_REFUSED });
       const user = await storage.createUser({
         username: email,
         password: randomBytes(32).toString("hex"), // placeholder; set on accept
@@ -1417,29 +1454,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lastName,
         role,
         isActive: false, // activated when they set password
-        inviteToken,
-        inviteExpiry,
+        ...newInvite(null),
       });
-      if (role === "admin") {
-        const { sendAdminSetupEmail } = await import("./email-service");
-        await sendAdminSetupEmail({ email, firstName, lastName, inviteToken }).catch(console.error);
-      } else {
-        const { sendInviteEmail } = await import("./email-service");
-        await sendInviteEmail(email, `${firstName} ${lastName}`, inviteToken).catch(console.error);
-      }
+      const sent = await sendInvite(user);
       await logAuditEvent({
         req,
         userId: req.session.userId!,
         actionType: "admin_user_invited",
         entityType: "user",
         entityId: user.id,
-        description: `Admin invited ${role} user: ${email} (${firstName} ${lastName})`,
-        metadata: { role, email },
+        description: `Admin invited ${role} user: ${email} (${firstName} ${lastName})${sent.emailSent ? "" : ". The email could not be sent"}`,
+        metadata: { role, email, emailSent: sent.emailSent },
         isAdminEntry: true,
       });
-      return res.status(201).json({ id: user.id, email, firstName, lastName, role, isActive: false });
+      return res.status(201).json({ id: user.id, email, firstName, lastName, role, isActive: false, ...sent });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
+      console.error(err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  // A new link each time; the old one stops working. The answer says whether the
+  // email went out, and has the link when it did not.
+  app.post("/api/admin/users/:id/resend-invite", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const target = await storage.getUser(req.params.id);
+      if (!target) return res.status(404).json({ message: "User not found" });
+      if (!neverRegistered(target)) return res.status(409).json({ message: "This account is already registered. Reload the page." });
+      if (target.role === "admin" && !isAllowedAdminEmail(target.username)) return res.status(400).json({ message: ADMIN_ADDRESS_REFUSED });
+      const sent = await renewInvite(target);
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "invite_resent",
+        entityType: "user",
+        entityId: target.id,
+        description: `New ${target.role} invite ${sent.emailSent ? "sent to" : "made, but its email could not be sent to"} ${target.username}. Earlier links no longer work`,
+        metadata: { role: target.role, email: target.username, emailSent: sent.emailSent },
+        isAdminEntry: true,
+      });
+      return res.json({ id: target.id, email: target.username, ...sent });
+    } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
     }
@@ -1455,6 +1511,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const newActive = !target.isActive;
       if (newActive && target.inviteToken) {
         return res.status(400).json({ message: "This account has a pending invite. The user must complete registration first, or cancel the invite." });
+      }
+      // Its invite was cancelled. Opened like this, whoever has the mailbox could set a password with "Forgot password".
+      if (newActive && neverRegistered(target)) {
+        return res.status(409).json({ message: "This account was never registered. Use Invite again." });
       }
       const updated = await storage.updateUser(req.params.id, { isActive: newActive });
       if (!newActive) await endUserSessions(req.params.id);
@@ -1716,13 +1776,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.inviteExpiry && user.inviteExpiry < new Date()) {
         return res.status(410).json({ message: "This invite link has expired. Please contact Deluxe Logistics for a new invite." });
       }
+      if (user.role !== "renter") return res.status(403).json({ message: "This link is not for a renter account." });
       // Return just enough info for pre-filling the registration form
       const company = user.companyId ? await storage.getCompany(user.companyId) : null;
+      const onFile = company ? (await storage.getDocuments(company.id)).filter((d) => !d.isAdminOnly).map((d) => d.type) : [];
       return res.json({
         email: user.username,
         firstName: user.firstName,
         lastName: user.lastName,
         companyName: company?.name ?? "",
+        documentsNeeded: company ? missingDocs(onFile, company) : [],
       });
     } catch (err: unknown) {
       console.error(err);
@@ -1748,6 +1811,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.inviteExpiry && user.inviteExpiry < new Date()) {
         return res.status(410).json({ message: "This invite link has expired. Please contact Deluxe Logistics for a new invite." });
       }
+      if (user.role !== "renter") return res.status(403).json({ message: "This link is not for a renter account." });
 
       const hashed = await bcrypt.hash(password, 10);
       // Activating would bring back any session opened before the invite, by
@@ -1876,8 +1940,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const companyDocs = await storage.getDocuments(user.companyId);
       const renterDocs = companyDocs.filter(d => !d.isAdminOnly);
 
-      // Guard: both required documents must be present before submit.
-      const missing = missingDocs(renterDocs.map(d => d.type));
+      // Guard: every required document must be present before submit.
+      const missing = missingDocs(renterDocs.map(d => d.type), company);
       if (missing.length > 0) {
         return res.status(400).json({ message: `Still needed: ${docList(missing)}` });
       }
@@ -1933,14 +1997,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!doc) return res.status(404).json({ message: "Document not found" });
       if (!doc.companyId || doc.companyId !== user?.companyId) return res.status(403).json({ message: "Not authorized" });
       if (doc.isAdminOnly) return res.status(403).json({ message: "Cannot delete admin-only document" });
-      await storage.deleteDocument(doc.id);
-      await deleteFromCloudinary(doc.url);
-      // "Submitted" and "reviewed" stand for a complete set; without one of the
-      // required files the renter has to upload it and submit again.
-      const left = (await storage.getDocuments(doc.companyId)).filter(d => !d.isAdminOnly).map(d => d.type);
-      if (missingDocs(left).length) {
-        await storage.updateCompany(doc.companyId, { docsStatus: "not_submitted", docsSubmittedAt: null });
+      if (doc.rentalId) return res.status(409).json({ message: "This is a signed record of your rental, so it stays on file." });
+      if (!renterMayDelete(doc) || !(await storage.deleteUnreviewedDocument(doc.id))) {
+        return res.status(409).json({ message: "We have already reviewed this document, so it stays on file. To change it, upload a new version and submit it for review." });
       }
+      await deleteFromCloudinary(doc.url);
+      await reopenIncompleteDocuments(doc.companyId);
       await logAuditEvent({
         req,
         userId: user!.id,
@@ -1986,9 +2048,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // not treated as an admin field-override.
   app.post("/api/admin/companies/:id/documents/review", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const existing = await storage.getCompany(req.params.id);
-      if (!existing) return res.status(404).json({ message: "Company not found" });
-      const company = await storage.updateCompany(req.params.id, { docsStatus: "reviewed" });
+      const { docsSubmittedAt } = z.object({ docsSubmittedAt: z.string().datetime() }).parse(req.body);
+      if (!(await storage.getCompany(req.params.id))) return res.status(404).json({ message: "Company not found" });
+      const company = await storage.markDocsReviewedIf(req.params.id, new Date(docsSubmittedAt));
+      if (!company) return res.status(409).json({ message: "The renter's documents changed since you opened this page. Reload it and look at them again." });
       await logAuditEvent({
         req,
         userId: req.session.userId!,
@@ -2000,6 +2063,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       return res.json(company);
     } catch (err: unknown) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: "Reload the page and look at the documents again." });
       console.error(err);
       return res.status(500).json({ message: "Review failed" });
     }
@@ -2020,11 +2084,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      const company = await storage.updateCompany(req.params.id, {
+      let company = await storage.updateCompany(req.params.id, {
         ...updates,
         adminOverrideFields: JSON.stringify(newOverrides),
       });
       if (!company) return res.status(404).json({ message: "Company not found" });
+      // An MC number makes the certificate of authority needed too.
+      const nowNeeded = await reopenIncompleteDocuments(company.id);
+      if (nowNeeded.length) company = (await storage.getCompany(company.id)) ?? company;
       const changedFields = Object.keys(updates);
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};
@@ -2038,7 +2105,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "company_edited_by_admin",
         entityType: "company",
         entityId: req.params.id,
-        description: `Admin updated company profile for ${company.name}: ${changedFields.join(", ")}`,
+        description: `Admin updated company profile for ${company.name}: ${changedFields.join(", ")}${nowNeeded.length ? `. The renter now has to upload their ${docList(nowNeeded)} and submit again` : ""}`,
         metadata: { fields: changedFields, before, after },
         isAdminEntry: true,
       });
@@ -2058,6 +2125,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { type, isAdminOnly } = typeSchema.parse(req.body);
       if (!req.file) return res.status(400).json({ message: "No file provided" });
 
+      if (!(await storage.getCompany(req.params.id))) return res.status(404).json({ message: "Company not found" });
+
       if (!isCloudinaryConfigured()) return res.status(503).json({ message: "Document storage not configured." });
       const url = await uploadPrivateDocument(req.file.buffer, `documents/${type}`);
 
@@ -2068,6 +2137,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         fileName: req.file.originalname,
         isAdminOnly: isAdminOnly === "true",
         uploadedBy: req.session.userId,
+        reviewedAt: new Date(),
       });
 
       await logAuditEvent({
@@ -2086,6 +2156,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (err instanceof FileRejectedError) return res.status(400).json({ message: err.message });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
+    }
+  });
+
+  // ── Admin: remove a document ─────────────────────────────────────────
+  app.delete("/api/admin/documents/:id", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const doc = await storage.getDocument(req.params.id);
+      if (!doc) return res.status(404).json({ message: "Document not found" });
+      if (doc.rentalId) return res.status(409).json({ message: "This is a signed record of a rental, so it stays on file." });
+      await storage.deleteDocument(doc.id);
+      await deleteFromCloudinary(doc.url);
+      const needed = doc.companyId ? await reopenIncompleteDocuments(doc.companyId) : [];
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "document_deleted_by_admin",
+        ...(doc.companyId ? { entityType: "company", entityId: doc.companyId } : { entityType: "rental_application", entityId: doc.applicationId ?? undefined }),
+        description: `Admin removed document: ${docLabel(doc.type)} (${doc.fileName})${needed.length ? `. The renter has to upload their ${docList(needed)} and submit again` : ""}`,
+        metadata: { documentId: doc.id, type: doc.type, fileName: doc.fileName, uploadedBy: doc.uploadedBy, uploadedAt: doc.createdAt, reviewedAt: doc.reviewedAt },
+        isAdminEntry: true,
+      });
+      return res.json({ success: true });
+    } catch (err: unknown) {
+      console.error(err);
+      return res.status(500).json({ message: "Internal server error" });
     }
   });
 
@@ -3992,7 +4087,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const all = await storage.getAllSiteContent();
       const map: Record<string, string> = {};
       for (const item of all) {
-        if (item.key.startsWith("datafix:")) continue; // internal one-time migration markers
+        if (!isEditableContentKey(item.key)) continue; // the site's own records
         map[item.key] = item.value;
       }
       return res.json(map);
@@ -4004,31 +4099,60 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/admin/site-content", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const updates = req.body as Record<string, string>;
+      const keys = Object.keys(req.body ?? {});
+      if (!keys.length || !keys.every(isEditableContentKey)) return res.status(400).json({ message: "This content cannot be edited here." });
+      const updates = z.record(z.string().max(10_000)).parse(req.body);
+      const before: Record<string, string | null> = {};
       for (const [key, value] of Object.entries(updates)) {
-        if (typeof value === "string") await storage.setSiteContent(key, value);
+        before[key] = (await storage.getSiteContent(key)) ?? null;
+        await storage.setSiteContent(key, value);
       }
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "site_content_edited",
+        entityType: "site_content",
+        description: `Admin edited site text: ${keys.join(", ")}`,
+        metadata: { before, after: updates },
+        isAdminEntry: true,
+      });
       return res.json({ ok: true });
     } catch (err: unknown) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
     }
   });
 
   // ── Password Reset ───────────────────────────────────────────────────
+  // Whoever reads the mailbox gets the account. An admin's must therefore be at a
+  // domain the business controls; the way back in for any other is
+  // ADMIN_PASSWORD_RESET (server/seed-admin.ts), which needs the server.
+  const mayResetByEmail = (user: User) => user.role !== "admin" || isAllowedAdminEmail(user.username);
+
   app.post("/api/auth/forgot-password", async (req: Request, res: Response) => {
     try {
       const { email } = z.object({ email: z.string().email() }).parse(req.body);
       const user = await storage.getUserByEmail(email);
       // Always respond 200 to avoid user enumeration
-      if (!user || !user.isActive) return res.json({ message: "If that email is registered, you will receive a reset link." });
+      const NEUTRAL = { message: "If that email is registered, you will receive a reset link." };
+      if (!user || !user.isActive) return res.json(NEUTRAL);
+      if (!mayResetByEmail(user)) {
+        const refused = `Password reset by email refused for the admin account ${user.username}: its address is not at ${ADMIN_DOMAINS_TEXT}`;
+        console.error(`[security] ${refused}. See ADMIN_PASSWORD_RESET in .env.example.`);
+        await logAuditEvent({ req, actionType: "admin_reset_refused", entityType: "user", entityId: user.id, description: refused, isAdminEntry: true });
+        return res.json(NEUTRAL);
+      }
+      // Each link ends the one before. Counted over the hour a link works, so
+      // whoever is refused has a working one in the mailbox already.
+      if (!(await mayEmail(user.username, "password_reset", 2, 1))) return res.json(NEUTRAL);
       const token = randomBytes(32).toString("hex");
       const expiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
       await storage.updateUser(user.id, { passwordResetToken: token, passwordResetExpiry: expiry });
       sendPasswordResetEmail({ email: user.username, firstName: user.firstName, resetToken: token }).catch((e: unknown) =>
         console.error("[forgot-password] email error:", e)
       );
-      return res.json({ message: "If that email is registered, you will receive a reset link." });
+      return res.json(NEUTRAL);
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Valid email required" });
       console.error(err);
@@ -4043,7 +4167,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         password: z.string().min(8, "Password must be at least 8 characters"),
       }).parse(req.body);
       const user = await storage.getUserByResetToken(token);
-      if (!user || !user.passwordResetExpiry || new Date() > user.passwordResetExpiry) {
+      if (!user || !user.isActive || !mayResetByEmail(user) || !user.passwordResetExpiry || new Date() > user.passwordResetExpiry) {
         return res.status(400).json({ message: "Reset link is invalid or has expired." });
       }
       const hashed = await bcrypt.hash(password, 10);

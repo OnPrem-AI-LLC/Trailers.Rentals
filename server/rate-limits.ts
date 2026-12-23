@@ -3,12 +3,15 @@
  * deploy and are per server instance.
  *
  * Applied after the session middleware, because the signed-in areas are counted
- * per user (an office shares one IP). Passwords, invites and public forms are
- * counted per IP even when signed in, so making accounts buys no more tries.
+ * per user (an office shares one IP). Passwords are counted per IP and account
+ * together, so one person's mistakes lock nobody else out, under a looser limit
+ * for the IP. Invites and public forms are counted per IP even when signed in,
+ * so making accounts buys no more tries.
  * The Stripe webhook is registered before all of this and is never limited.
  */
 
 import type { Express, Request } from "express";
+import { createHash } from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 
 const MINUTE = 60 * 1000;
@@ -17,7 +20,18 @@ const HOUR = 60 * MINUTE;
 const byIp = (req: Request) => ipKeyGenerator(req.ip ?? "");
 const byUser = (req: Request) => req.session?.userId ?? byIp(req);
 
-function limiter(windowMs: number, max: number, message: string | { message: string }, keyGenerator = byIp) {
+/** The account a request is about: its email address, or the link that stands for it. */
+export function accountIdentifier(body: unknown): string {
+  const { username, email, token } = (body ?? {}) as Record<string, unknown>;
+  const id = [username, email, token].find((v) => typeof v === "string");
+  return typeof id === "string" ? id.trim().toLowerCase() : "";
+}
+
+/** Hashed, so a long or secret value is not kept. */
+export const byIpAndAccount = (req: Request) =>
+  `${byIp(req)}|${createHash("sha256").update(accountIdentifier(req.body)).digest("hex").slice(0, 32)}`;
+
+function limiter(windowMs: number, max: number, message: string | { message: string }, keyGenerator = byIp, skipSuccessfulRequests = false) {
   return rateLimit({
     windowMs,
     max,
@@ -25,6 +39,7 @@ function limiter(windowMs: number, max: number, message: string | { message: str
     legacyHeaders: false,
     message,
     keyGenerator,
+    skipSuccessfulRequests,
   });
 }
 
@@ -33,18 +48,23 @@ const SUBMISSIONS = { message: "Too many submissions. Please try again later." }
 const REQUESTS = { message: "Too many requests. Please try again in a few minutes." };
 
 export function applyRateLimits(app: Express): void {
-  // Passwords: one shared count across these four.
-  app.use(
-    ["/api/auth/login", "/api/auth/signup", "/api/auth/forgot-password", "/api/auth/reset-password"],
-    limiter(15 * MINUTE, 10, ATTEMPTS),
-  );
+  // Passwords. Each has its own counts: the IP's first, then the account's from
+  // that IP. There is no limit for an account alone: with one, anybody could
+  // lock somebody else out. Signing in counts only the failures.
+  app.use("/api/auth/login", limiter(15 * MINUTE, 100, ATTEMPTS, byIp, true), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount, true));
+  app.use("/api/auth/signup", limiter(HOUR, 30, ATTEMPTS), limiter(HOUR, 5, ATTEMPTS, byIpAndAccount));
+  app.use("/api/auth/forgot-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 5, ATTEMPTS, byIpAndAccount));
+  app.use("/api/auth/reset-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount));
   // Invite links, and the accounts they open.
   app.use(
     ["/api/invite", "/api/admin-invite", "/api/auth/register-invite", "/api/auth/admin-activate"],
     limiter(15 * MINUTE, 20, ATTEMPTS),
   );
 
-  app.use(["/api/auth/verify-email", "/api/auth/resend-verification"], limiter(HOUR, 10, ATTEMPTS));
+  // Signed in, so the account is the user's.
+  for (const path of ["/api/auth/verify-email", "/api/auth/resend-verification"]) {
+    app.use(path, limiter(HOUR, 60, ATTEMPTS), limiter(HOUR, 10, ATTEMPTS, byUser));
+  }
 
   // Public forms. Each has its own count, so replying to a question about an
   // application never uses up the allowance for sending one.

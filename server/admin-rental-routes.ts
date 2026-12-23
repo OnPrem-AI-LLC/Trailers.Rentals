@@ -9,7 +9,7 @@ import { NO_PENDING_PRICE, neverPickedUp, statusMoves, trailerIsOut } from "@sha
 import { formatUnitLabel } from "@shared/trailer-format";
 import { requireAdmin } from "./auth";
 import { buildAdminQueue } from "./admin-queue";
-import { sendInviteEmail } from "./email-service";
+import { renewInvite } from "./accounts";
 import { presentDocument, presentRental, presentTrailer } from "./private-files";
 import { flagDepositRefund, type Actor } from "./rental-closeout";
 import {
@@ -307,25 +307,15 @@ export function registerAdminRentalRoutes(app: Express): void {
     const { state } = accountState(renter);
     if (!renter || state === "none") throw new RefusedError(409, "This company has no account to invite. Approve its application first.");
     if (state === "active") throw new RefusedError(409, `${renter.username} already has an account and can sign in.`);
-    if (state === "deactivated") throw new RefusedError(409, `The account for ${renter.username} was deactivated. Reactivate it under Users.`);
+    if (state === "deactivated") throw new RefusedError(409, `The account for ${renter.username} was deactivated, or its invite was cancelled. Change that under Users.`);
 
-    const inviteToken = randomBytes(32).toString("hex");
-    await storage.updateUser(renter.id, { inviteToken, inviteExpiry: new Date(Date.now() + 48 * 60 * 60 * 1000) });
-    const application = (await storage.listRentalApplicationsByEmail(renter.username)).find((a) => a.companyId === company.id);
+    const { emailSent } = await renewInvite(renter);
     await logAuditEvent({
       req, userId: req.session.userId!, actionType: "invite_resent", entityType: "company", entityId: company.id,
-      description: `New account invite sent to ${renter.username}`,
+      description: `New account invite ${emailSent ? "sent to" : "made, but its email could not be sent to"} ${renter.username}`,
       isAdminEntry: true,
     });
-    try {
-      await sendInviteEmail(renter.username, company.ownerName, inviteToken, {
-        applicationId: application?.id,
-        received: (await storage.getDocuments(company.id)).filter((d) => !d.isAdminOnly).map((d) => d.type),
-      });
-    } catch (err) {
-      console.error(`[admin] invite email for company ${company.id} failed:`, err);
-      throw new RefusedError(502, "The email could not be sent. The reason is in the email log.");
-    }
+    if (!emailSent) throw new RefusedError(502, "The email could not be sent. The reason is in the email log. To pass the link on yourself, use Resend invite under Users.");
     res.json({ success: true, email: renter.username });
   }));
 

@@ -22,7 +22,7 @@ import { storage } from "./storage";
 const PUBLIC_LINK = /^https?:\/\/res\.cloudinary\.com\//;
 const SIGNATURE_IMG = /(<img src=")(https?:\/\/res\.cloudinary\.com\/[^"]+)(" alt="Signature")/;
 const MIGRATED = "migrated/";
-/** The "datafix:" prefix keeps it out of the public /api/site-content. */
+/** Not in shared/site-content.ts, so /api/site-content neither shows nor changes it. */
 const UNDO_KEY = "datafix:2026-12-22-private-files:undo";
 
 type Change = { from: string; to: string };

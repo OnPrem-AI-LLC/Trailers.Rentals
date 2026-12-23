@@ -6,7 +6,7 @@
 
 import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
-import { adminNotes, auditLogs, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
+import { adminNotes, auditLogs, companies, documents, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
 import { migratePrivateFiles } from "./private-files-migration";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
@@ -337,6 +337,24 @@ async function periodStartsAtPickup() {
   return { paid: paid.length, pickedUp: pickedUp.length, keepPaymentDate: waiting.map((r) => r.id) };
 }
 
+// ── 2026-12-23: which files staff have already reviewed ────────────────────
+//
+// Until now only the company said "reviewed". A file counts when an admin
+// uploaded it, when it was there at the company's last review, or when the
+// company counts as reviewed now.
+
+async function reviewedDocuments() {
+  const open = and(isNull(documents.reviewedAt), isNotNull(documents.companyId), isNull(documents.rentalId), eq(documents.isAdminOnly, false));
+  const lastReview = sql`(select max(${auditLogs.createdAt}) from ${auditLogs} where ${auditLogs.entityType} = 'company' and ${auditLogs.actionType} = 'documents_reviewed_by_admin' and ${auditLogs.entityId} = ${documents.companyId})`;
+  const byLog = await db.update(documents).set({ reviewedAt: lastReview })
+    .where(and(open, sql`${documents.createdAt} <= ${lastReview}`)).returning({ id: documents.id });
+  const byAdmin = await db.update(documents).set({ reviewedAt: documents.createdAt })
+    .where(and(open, inArray(documents.uploadedBy, db.select({ id: users.id }).from(users).where(eq(users.role, "admin"))))).returning({ id: documents.id });
+  const byStatus = await db.update(documents).set({ reviewedAt: new Date() })
+    .where(and(open, inArray(documents.companyId, db.select({ id: companies.id }).from(companies).where(eq(companies.docsStatus, "reviewed"))))).returning({ id: documents.id });
+  return { byLog: byLog.length, byAdmin: byAdmin.length, byStatus: byStatus.length };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -349,11 +367,13 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
   { key: "datafix:2026-12-22-agreements-sent", run: agreementsSent },
   { key: "datafix:2026-12-23-period-starts-at-pickup", run: periodStartsAtPickup },
+  { key: "datafix:2026-12-23-reviewed-documents", run: reviewedDocuments },
 ];
 
 async function applyOnce(fix: DataFix): Promise<void> {
   try {
-    if (await storage.getSiteContent(fix.key)) return;
+    // An empty value is still a record that it ran.
+    if ((await storage.getSiteContent(fix.key)) !== undefined) return;
     const summary = { ranAt: new Date().toISOString(), ...(await fix.run()) };
     await storage.setSiteContent(fix.key, JSON.stringify(summary));
     console.log(`[datafix] applied ${fix.key}: ${JSON.stringify(summary)}`);

@@ -17,6 +17,7 @@ import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 import { DELETABLE_APPLICATION_STATUSES, canBeSigned, holdReason, isClosed } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import DocumentRow from "@/components/admin/document-row";
+import { docList, hasMcNumber, missingDocs, requiredDocs } from "@shared/documents";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -81,6 +82,16 @@ interface SaferResult {
   carrier?: SaferCarrier;
   error?: string;
   source: "fmcsa_api" | "unavailable";
+}
+
+/** The MC number FMCSA has, for an applicant who left it out. */
+function mcFromSafer(saferData?: string | null): string | undefined {
+  try {
+    const mc = (JSON.parse(saferData ?? "null") as SaferResult | null)?.carrier?.mcNumber;
+    return hasMcNumber(mc) ? mc : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function SaferPanel({ saferData, onRefresh, refreshing }: { saferData?: string | null; onRefresh: () => void; refreshing: boolean }) {
@@ -346,14 +357,17 @@ export default function AdminRequestDetail() {
     onError: () => toast({ title: "Failed to update company", variant: "destructive" }),
   });
 
+  const refreshCompany = () => {
+    qc.invalidateQueries({ queryKey: ["/api/admin/companies", app?.companyId] });
+    qc.invalidateQueries({ queryKey: ["/api/admin/audit/company", app?.companyId] });
+  };
+
+  // The submission on this screen; the server refuses it when a file changed since.
   const reviewDocsMut = useMutation({
-    mutationFn: () => apiRequest("POST", `/api/admin/companies/${app?.companyId}/documents/review`, {}),
-    onSuccess: () => {
-      toast({ title: "Documents marked reviewed" });
-      qc.invalidateQueries({ queryKey: ["/api/admin/companies", app?.companyId] });
-      qc.invalidateQueries({ queryKey: ["/api/admin/audit/company", app?.companyId] });
-    },
-    onError: () => toast({ title: "Failed to mark reviewed", variant: "destructive" }),
+    mutationFn: () => apiRequest("POST", `/api/admin/companies/${app?.companyId}/documents/review`, { docsSubmittedAt: companyProfile?.company.docsSubmittedAt }),
+    onSuccess: () => toast({ title: "Documents marked reviewed" }),
+    onError: (err: unknown) => toast({ title: "Not marked reviewed", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+    onSettled: refreshCompany,
   });
 
   type CompanyAuditLog = { id: string; actionType: string; description: string; createdAt: string; isAdminEntry: boolean; actorName: string };
@@ -665,9 +679,9 @@ export default function AdminRequestDetail() {
           {app.documents.length > 0 && (
             <Panel title="Attached to the Application">
               <p className="mb-3 text-sm">
-                Approving the application moves these to the renter's company. With both certificates there, they are ready to review at once.
+                Approving the application moves these to the renter's company. When every certificate we need is there, they are ready to review at once. Needed: {docList(requiredDocs(app))}{hasMcNumber(app.mcNumber) ? "." : " (no MC number given)."}
               </p>
-              <div className="space-y-2">{app.documents.map((doc) => <DocumentRow key={doc.id} doc={doc} />)}</div>
+              <div className="space-y-2">{app.documents.map((doc) => <DocumentRow key={doc.id} doc={doc} onRemoved={invalidate} />)}</div>
             </Panel>
           )}
 
@@ -831,12 +845,28 @@ export default function AdminRequestDetail() {
                         Submitted {formatDate(companyProfile.company.docsSubmittedAt)}
                       </p>
                     )}
+                    {(() => {
+                      const { company, documents } = companyProfile;
+                      const missing = missingDocs(documents.filter((d) => !d.isAdminOnly).map((d) => d.type), company);
+                      const saferMc = mcFromSafer(app.saferData);
+                      return (
+                        <p className="mb-2 text-sm">
+                          Needed: {docList(requiredDocs(company))}{hasMcNumber(company.mcNumber) ? "" : " (no MC number on the profile)"}.{" "}
+                          {missing.length > 0 && <span className="font-semibold text-warning">Missing: {docList(missing)}.</span>}
+                          {!hasMcNumber(company.mcNumber) && saferMc && (
+                            <span className="mt-1 block font-semibold text-warning">
+                              FMCSA lists MC {saferMc} for this carrier. If they haul for hire, add it to the profile; the certificate of authority is then needed too.
+                            </span>
+                          )}
+                        </p>
+                      );
+                    })()}
                     {companyProfile.documents.length === 0 ? (
                       <p className="text-sm text-muted-foreground">No documents uploaded yet.</p>
                     ) : (
                       <div className="space-y-2">
                         {companyProfile.documents.map(doc => (
-                          <DocumentRow key={doc.id} doc={doc} />
+                          <DocumentRow key={doc.id} doc={doc} onRemoved={refreshCompany} />
                         ))}
                       </div>
                     )}

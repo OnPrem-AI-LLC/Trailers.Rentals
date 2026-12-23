@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { emailLogs, users, marketingSuppressions, type Trailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
-import { docLabel, docList, missingDocs } from "@shared/documents";
+import { invitePath } from "@shared/account-rules";
+import { docLabel, docList, missingDocs, requiredDocs } from "@shared/documents";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, FIRST_PERIOD_RULE, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
 import { LATE_FEE_RULE, RESERVE_CREDIT_LABEL, RESERVE_RULE, SERVICE_PLAN, firstPaymentDueCents, firstPaymentLines, formatCents, refundRule, reserveCreditCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
 import type { RefundResult } from "./refunds";
@@ -19,9 +20,10 @@ const FROM = process.env.EMAIL_FROM?.trim() || "noreply@getonprem.com";
 const REPLY_TO = process.env.EMAIL_REPLY_TO?.trim() || undefined;
 // These alerts carry applicants' phone, DOT and CDL numbers, so the last
 // fallback must be a mailbox the business controls. deluxelogistics.com is not.
-const ADMIN_EMAIL = process.env.ADMIN_NOTIFY_EMAIL?.trim() || process.env.ADMIN_EMAIL?.trim() || COMPANY.email;
+export const ADMIN_NOTICE_ADDRESS = process.env.ADMIN_NOTIFY_EMAIL?.trim() || process.env.ADMIN_EMAIL?.trim() || COMPANY.email;
 
-function isConfigured(): boolean {
+/** Without a key every email is skipped and logged as skipped. */
+export function emailConfigured(): boolean {
   return !!process.env.RESEND_API_KEY;
 }
 
@@ -81,7 +83,7 @@ async function sendTracked(
   const sender = msg.from;
   const subject = msg.subject;
 
-  if (!isConfigured()) {
+  if (!emailConfigured()) {
     console.log(`[email] Resend not configured — skipping ${opts.template}`);
     await logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "skipped" });
     return;
@@ -196,6 +198,8 @@ function domain(): string {
   return process.env.APP_URL?.replace(/\/$/, "") || "https://trailers.rentals";
 }
 
+/** The page that opens an invited account. */
+export const inviteUrl = (role: string, token: string) => `${domain()}${invitePath(role, token)}`;
 const dashboardUrl = () => `${domain()}/dashboard`;
 const adminRentalUrl = (rentalId: string) => `${domain()}/admin/rentals/${rentalId}`;
 
@@ -308,7 +312,7 @@ export interface NewApplicationData extends ApplicationData, TrailerFields {
 const applicationMeta = (template: string, id: string): SendMeta => ({ template, entityType: "rental_application", entityId: id });
 
 export async function sendAdminApplicationAlert(app: NewApplicationData): Promise<void> {
-  await sendLetter(ADMIN_EMAIL, `[Application] ${app.companyName}, DOT ${app.dotNumber}`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Application] ${app.companyName}, DOT ${app.dotNumber}`, {
     title: "New Rental Application",
     blocks: [
       { rows: [
@@ -334,7 +338,8 @@ export async function sendAdminApplicationAlert(app: NewApplicationData): Promis
 }
 
 export async function sendRenterAcknowledgment(app: NewApplicationData): Promise<void> {
-  const missing = missingDocs(app.documents);
+  const missing = missingDocs(app.documents, app);
+  const required = requiredDocs(app);
   await sendToRenter(app.email, "Your Deluxe Logistics rental application has been received", {
     title: "Application Received",
     name: app.ownerName,
@@ -349,7 +354,7 @@ export async function sendRenterAcknowledgment(app: NewApplicationData): Promise
       app.documentsFailed.length > 0 && `We could not save your ${docList(app.documentsFailed)}. You can upload ${app.documentsFailed.length > 1 ? "them" : "it"} from your dashboard after you are approved.`,
       { heading: "What happens next:", list: [
         "We review your application and DOT/MC information. We typically answer by email within 24 hours.",
-        missing.length ? `Once you are approved we need your ${docList(missing)}. Having ${missing.length > 1 ? "them" : "it"} ready saves time.` : "We have your certificates, so you do not need to upload them again.",
+        missing.length ? `Once you are approved we need your ${docList(missing)}. Having ${missing.length > 1 ? "them" : "it"} ready saves time.` : `We have your ${docList(required)}, so you do not need to upload ${required.length > 1 ? "them" : "it"} again.`,
         "After that you sign the rental agreement online and make your first payment. Nothing is charged before then.",
       ] },
     ],
@@ -398,30 +403,36 @@ export async function sendMoreInfoRequest(app: ApplicationData, questions: strin
   }, applicationMeta("more_info_request", app.id));
 }
 
-/** After approval. `received`: document types already on file, so the renter is not asked for them again. */
+/** `received`: document types already on file, so the renter is not asked for them again. */
 export async function sendInviteEmail(
   email: string, ownerName: string, inviteToken: string,
   opts: {
+    /** False: an admin made the account and there is no application yet. */
+    approved?: boolean;
     applicationId?: string;
     received?: string[];
+    /** The company's. With one, the certificate of authority is needed too. */
+    mcNumber?: string | null;
     /** The approval closed a sign-up with this address that was never confirmed, password included. */
     replacesSignUp?: boolean;
     /** Omitted: 48 hours from now. */
     expiresAt?: Date;
   } = {},
 ): Promise<void> {
-  const missing = missingDocs(opts.received ?? []);
-  await sendToRenter(email, "Your Deluxe Logistics rental application is approved: create your account", {
-    title: "Your Application Has Been Approved",
+  const { approved = true } = opts;
+  const required = requiredDocs(opts);
+  const missing = approved ? missingDocs(opts.received ?? [], opts) : [];
+  await sendToRenter(email, approved ? "Your Deluxe Logistics rental application is approved: create your account" : "Create your Deluxe Logistics account", {
+    title: approved ? "Your Application Has Been Approved" : "Create Your Account",
     name: ownerName,
     blocks: [
-      "Your rental application has been approved. Create your account to continue with your rental.",
+      approved ? "Your rental application has been approved. Create your account to continue with your rental." : "Deluxe Logistics has invited you to create an account. With it you can apply for a trailer and follow your rental online.",
       !!opts.replacesSignUp && "An account was already created with this email address, but the address was never confirmed, so that account and its password no longer work. Use the button below to set your password.",
       { heading: "What to have ready:", list: ["A password for your account", "Your driver's license number", ...missing.map(docLabel)] },
-      missing.length === 0 && "We already have your insurance and authority certificates. You do not need to upload them again.",
+      approved && missing.length === 0 && `We already have your ${docList(required)}. You do not need to upload ${required.length > 1 ? "them" : "it"} again.`,
       { strong: opts.expiresAt ? `This link expires ${yardTime(opts.expiresAt)}.` : "This link expires in 48 hours." },
     ],
-    button: { label: "Create Your Account", url: `${domain()}/register/${inviteToken}` },
+    button: { label: "Create Your Account", url: inviteUrl("renter", inviteToken) },
   }, { template: "invite_email", ...(opts.applicationId ? { entityType: "rental_application", entityId: opts.applicationId } : {}) });
 }
 
@@ -453,7 +464,7 @@ const documentRows = (docs: DocumentsSubmittedData["documents"]): Block => ({ ro
 
 export async function sendDocumentsSubmittedAdminEmail(data: DocumentsSubmittedData): Promise<void> {
   const did = data.resubmission ? "re-submitted" : "submitted";
-  await sendLetter(ADMIN_EMAIL, `[Documents] ${data.companyName} ${did} documents for review`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Documents] ${data.companyName} ${did} documents for review`, {
     title: data.resubmission ? "Documents Re-submitted" : "Documents Submitted for Review",
     blocks: [`${data.companyName} ${did} documents for review.`, documentRows(data.documents)],
     button: { label: "Review Documents", url: `${domain()}/admin/requests${data.applicationId ? `/${data.applicationId}` : ""}` },
@@ -550,7 +561,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
         ? { label: "Go to Your Dashboard", url: dashboardUrl() }
         : { label: "Make Your First Payment", url: paymentUrl(data.rentalId) },
     }, rentalMeta("agreement_signed_renter", data)),
-    sendLetter(ADMIN_EMAIL, amendment ? `Updated agreement signed: ${data.companyName}` : `Agreement signed: ${data.companyName}, awaiting payment`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, amendment ? `Updated agreement signed: ${data.companyName}` : `Agreement signed: ${data.companyName}, awaiting payment`, {
       title: amendment ? "Updated Agreement Signed" : "Agreement Signed",
       blocks: [
         amendment
@@ -625,7 +636,7 @@ export async function sendReservedEmails(data: RentalEmail & TrailerFields & Pri
       ],
       button: { label: "Pay the Rest", url: paymentUrl(data.rentalId) },
     }, rentalMeta("trailer_reserved", data)),
-    sendLetter(ADMIN_EMAIL, `[Reserved] ${data.companyName}: ${data.trailerName} until ${until}`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Reserved] ${data.companyName}: ${data.trailerName} until ${until}`, {
       title: "Trailer Reserved",
       blocks: [
         `The renter paid the ${fee} reserve fee. If the rest is not paid by ${until}, the rental is cancelled by itself, the trailer is released and the fee is kept. You can extend the hold on the rental page.`,
@@ -685,7 +696,7 @@ export async function sendHoldLapsedEmails(data: RentalEmail & TrailerFields & {
         `If you still want a trailer, write to us at ${COMPANY.email}.`,
       ],
     }, rentalMeta("reserve_lapsed", data)),
-    sendLetter(ADMIN_EMAIL, `[Reservation ended] ${data.companyName}: ${data.trailerName} released`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Reservation ended] ${data.companyName}: ${data.trailerName} released`, {
       title: "Reservation Ended Unpaid",
       blocks: [
         `The rest of the first payment was not made by ${until}. The rental is cancelled, the trailer is free again and the ${fee} reserve fee is kept. No action is needed.`,
@@ -702,7 +713,7 @@ export async function sendDepositReceivedAdminEmail(data: TrailerFields & Priced
   paymentIntentId?: string;
   offlineMethod?: string; // how it was paid when an admin recorded it outside Stripe
 }): Promise<void> {
-  await sendLetter(ADMIN_EMAIL, `[First payment] ${data.companyName}: ${data.trailerName} paid, awaiting pickup`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[First payment] ${data.companyName}: ${data.trailerName} paid, awaiting pickup`, {
     title: "First Payment Received",
     accent: "#22c55e",
     blocks: [
@@ -846,7 +857,7 @@ export async function sendPaymentFailedEmail(data: PaymentFailedData & RentalEma
 
 export async function sendPaymentOverdueAdminEmail(data: PaymentFailedData & { attempt: number }): Promise<void> {
   const amount = formatCents(data.amount);
-  await sendLetter(ADMIN_EMAIL, `[Overdue] ${data.companyName}: ${amount} not paid, ${data.trailerName}`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Overdue] ${data.companyName}: ${amount} not paid, ${data.trailerName}`, {
     title: "Payment Overdue",
     accent: "#b91c1c",
     blocks: [
@@ -892,7 +903,7 @@ export async function sendSubscriptionCancelRequestedEmails(data: SubscriptionCa
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("subscription_cancel_requested", data)),
-    sendLetter(ADMIN_EMAIL, `[Cancellation] ${data.companyName}: ${data.trailerName}, billing ends ${end}`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Cancellation] ${data.companyName}: ${data.trailerName}, billing ends ${end}`, {
       title: "Renter Requested Cancellation",
       accent: "#f59e0b",
       blocks: [
@@ -909,7 +920,7 @@ export async function sendSubscriptionCancelRequestedEmails(data: SubscriptionCa
 // ── Alerts to the admin about a rental's money ──────────────────────────────
 
 export async function sendSubscriptionBlockedNoConsentAdminEmail(data: TrailerFields & PricedRental & { rentalId: string; companyName: string }): Promise<void> {
-  await sendLetter(ADMIN_EMAIL, `[Action] ${data.companyName}: first payment in, no renewal consent, subscription not started`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Action] ${data.companyName}: first payment in, no renewal consent, subscription not started`, {
     title: "Subscription Not Started: No Renewal Consent",
     accent: "#f59e0b",
     blocks: [
@@ -924,7 +935,7 @@ export async function sendSubscriptionBlockedNoConsentAdminEmail(data: TrailerFi
 /** Something about a rental's money needs a person. */
 export async function sendActionRequiredAdminEmail(data: { rentalId: string; title: string; message: string; forInformation?: boolean }): Promise<void> {
   const what = `Rental #${data.rentalId.slice(-8).toUpperCase()}: ${data.title}`;
-  await sendLetter(ADMIN_EMAIL, `[${data.forInformation ? "Notice" : "Action"}] ${what}`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[${data.forInformation ? "Notice" : "Action"}] ${what}`, {
     title: data.forInformation ? "For Your Information" : "Action Required",
     accent: "#f59e0b",
     blocks: [{ strong: what }, data.message],
@@ -939,7 +950,7 @@ export async function sendDuplicateSubscriptionAdminEmail(data: {
   keptSubscriptionId: string;
   duplicateSubscriptionId: string;
 }): Promise<void> {
-  await sendLetter(ADMIN_EMAIL, `[Action] ${data.companyName}: duplicate Stripe subscription ${data.duplicateSubscriptionId}`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Action] ${data.companyName}: duplicate Stripe subscription ${data.duplicateSubscriptionId}`, {
     title: "Duplicate Subscription Needs Attention",
     accent: "#b91c1c",
     blocks: [
@@ -1053,7 +1064,7 @@ export async function sendPickupConfirmedEmails(data: QREventData & PricedRental
         ? { label: "Open the Registration", url: data.registrationUrl }
         : { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("pickup_confirmed_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Pickup] ${data.companyName} confirmed pickup via QR`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Pickup] ${data.companyName} confirmed pickup via QR`, {
       title: "Pickup Confirmed via QR Scan",
       accent: "#22c55e",
       blocks: [
@@ -1080,7 +1091,7 @@ export async function sendReturnReportedEmails(data: RentalEmail & TrailerFields
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("return_reported_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Action] ${data.companyName} says the ${data.trailerName} is back: confirm at the yard`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Action] ${data.companyName} says the ${data.trailerName} is back: confirm at the yard`, {
       title: "Renter Says the Trailer Is Back",
       accent: "#f59e0b",
       blocks: [
@@ -1114,7 +1125,7 @@ export async function sendCancelRequestEmails(data: RentalEmail & TrailerFields 
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("cancel_request_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Action] ${data.companyName} asks to cancel the ${data.trailerName} before pickup`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Action] ${data.companyName} asks to cancel the ${data.trailerName} before pickup`, {
       title: "Renter Asked to Cancel",
       accent: "#f59e0b",
       blocks: [
@@ -1147,7 +1158,7 @@ export async function sendNoticeReceivedEmails(data: RentalEmail & TrailerFields
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("notice_received_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Notice] ${data.companyName} is ending the rental of the ${data.trailerName}`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Notice] ${data.companyName} is ending the rental of the ${data.trailerName}`, {
       title: "Renter Gave Notice",
       accent: "#f59e0b",
       blocks: [
@@ -1174,7 +1185,7 @@ export async function sendReturnConfirmedEmails(data: QREventData & { wasCancell
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("return_confirmed_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Return] ${data.companyName}: trailer back at the yard`, {
+    sendLetter(ADMIN_NOTICE_ADDRESS, `[Return] ${data.companyName}: trailer back at the yard`, {
       title: "Return Confirmed",
       accent: "#3b82f6",
       blocks: [
@@ -1215,7 +1226,7 @@ export async function sendEngineHoursReceivedAdmin(data: TrailerFields & {
   calculatedCharge: number | null;
 }): Promise<void> {
   const charge = data.calculatedCharge ? formatCents(data.calculatedCharge) : null;
-  await sendLetter(ADMIN_EMAIL, `[Engine Hours] ${data.companyName} submitted a reading${charge ? `: ${charge} to bill` : ""}`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[Engine Hours] ${data.companyName} submitted a reading${charge ? `: ${charge} to bill` : ""}`, {
     title: "Engine Hours Submitted",
     blocks: [
       `${data.companyName} submitted an engine hour reading.`,
@@ -1276,7 +1287,7 @@ export async function sendDriverApplicationConfirmation(data: DriverApplicationE
 }
 
 export async function sendDriverApplicationAdmin(data: DriverApplicationEmailData): Promise<void> {
-  await sendLetter(ADMIN_EMAIL, `[New Driver Application] ${data.fullName}, Class ${data.cdlClass} CDL, ${data.yearsExperience} yrs exp`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[New Driver Application] ${data.fullName}, Class ${data.cdlClass} CDL, ${data.yearsExperience} yrs exp`, {
     title: "New Driver Application",
     blocks: [
       `${data.fullName} submitted a driver application.`,
@@ -1289,15 +1300,15 @@ export async function sendDriverApplicationAdmin(data: DriverApplicationEmailDat
 
 // ── Accounts ────────────────────────────────────────────────────────────────
 
-export async function sendAdminSetupEmail(data: { email: string; firstName: string; lastName: string; inviteToken: string }): Promise<void> {
+export async function sendAdminSetupEmail(data: { email: string; firstName: string; inviteToken: string; expiresAt?: Date }): Promise<void> {
   await sendLetter(data.email, "You've been invited to join the Deluxe Logistics admin team", {
     title: "Admin Account Setup",
     name: data.firstName,
     blocks: [
       "You've been invited to join the Deluxe Logistics admin team. Set your password to activate your account.",
-      { strong: "This link expires in 7 days." },
+      { strong: data.expiresAt ? `This link expires ${yardTime(data.expiresAt)}.` : "This link expires in 7 days." },
     ],
-    button: { label: "Set Up Your Admin Account", url: `${domain()}/register/admin/${data.inviteToken}` },
+    button: { label: "Set Up Your Admin Account", url: inviteUrl("admin", data.inviteToken) },
   }, { template: "admin_setup_email" });
 }
 
@@ -1333,5 +1344,5 @@ export async function sendContactFormEmail(data: { name: string; email: string; 
     ],
     after: [{ small: "Reply directly to this email to answer." }],
   });
-  await sendTracked({ to: ADMIN_EMAIL, from: FROM, replyTo: data.email, subject: `Contact form: ${data.subject}, from ${data.name}`, ...letter }, { template: "contact_form" });
+  await sendTracked({ to: ADMIN_NOTICE_ADDRESS, from: FROM, replyTo: data.email, subject: `Contact form: ${data.subject}, from ${data.name}`, ...letter }, { template: "contact_form" });
 }
