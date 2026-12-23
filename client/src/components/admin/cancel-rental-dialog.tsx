@@ -12,7 +12,7 @@ import type { Rental } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 import { refundDue } from "@shared/refund-rules";
-import { beforePickup, isLive, trailerIsOut } from "@shared/rental-rules";
+import { beforePickup, isLive, pickupUnrecorded, trailerIsOut } from "@shared/rental-rules";
 
 type When = "now" | "period_end";
 interface Refund { state: "sent" | "by_hand"; amount: number | null }
@@ -70,6 +70,7 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
             ? `The trailer was not picked up, so ${due != null ? formatCents(due) : "the whole first payment"} is refunded to the renter's card now: first month's rent, deposit and any ${SERVICE_PLAN.name}. This cannot be undone.`
             : `The trailer was not picked up. The first payment was not made by card here, so refund ${due != null ? formatCents(due) : "it"} the way it was paid and record it on this page.`]
           : rental.depositPaid ? [`The security deposit${rental.depositAmount != null ? ` of ${formatCents(rental.depositAmount)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`] : []),
+        ...(pickupUnrecorded(rental) ? ["No pickup is on file. If the trailer never left the yard, close this and follow the note on the rental page first: the whole first payment is due back then."] : []),
         ...(fee ? [refundFee ? `The ${fee} reserve fee is refunded too.` : `The ${fee} reserve fee is kept.`] : []),
         unheard ? "The renter was never sent this agreement, so they get no email." : "The renter is emailed.",
       ]

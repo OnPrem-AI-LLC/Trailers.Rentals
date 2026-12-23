@@ -1,7 +1,7 @@
 // npx tsx --test shared/account-rules.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UNCONFIRMED_ACCOUNT_DAYS, invitePath, isExpiredSignUp, isReplaceableSignUp, neverRegistered } from "./account-rules";
+import { SIGN_UPS_REPLACED_PER_DAY, SIGN_UP_KEPT_MINUTES, UNCONFIRMED_ACCOUNT_DAYS, invitePath, isExpiredSignUp, isReplaceableSignUp, mayReplaceSignUpNow, neverRegistered } from "./account-rules";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-23T12:00:00Z");
@@ -22,6 +22,17 @@ test("no other account can be replaced or expires", () => {
     assert.equal(isReplaceableSignUp(signUp, { ...none, [key]: 1 }), false, key);
     assert.equal(isExpiredSignUp(signUp, { ...none, [key]: 1 }, NOW), false, key);
   }
+});
+
+test("a sign-up is left alone at first, and replaced only so often in a day", () => {
+  const minutesAgo = (n: number) => new Date(NOW.getTime() - n * 60 * 1000);
+  assert.equal(mayReplaceSignUpNow({ createdAt: minutesAgo(SIGN_UP_KEPT_MINUTES - 1) }, [], NOW), false);
+  const old = { createdAt: minutesAgo(SIGN_UP_KEPT_MINUTES) };
+  assert.equal(mayReplaceSignUpNow(old, [], NOW), true);
+  const times = (n: number, at: Date) => Array.from({ length: n }, () => at);
+  assert.equal(mayReplaceSignUpNow(old, times(SIGN_UPS_REPLACED_PER_DAY - 1, minutesAgo(60)), NOW), true);
+  assert.equal(mayReplaceSignUpNow(old, times(SIGN_UPS_REPLACED_PER_DAY, minutesAgo(60)), NOW), false);
+  assert.equal(mayReplaceSignUpNow(old, times(SIGN_UPS_REPLACED_PER_DAY, minutesAgo(25 * 60)), NOW), true, "yesterday's do not count");
 });
 
 test("a sign-up expires some days after its last link ran out, and never when it was sent none", () => {

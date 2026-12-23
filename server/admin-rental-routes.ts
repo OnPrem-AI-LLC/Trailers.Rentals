@@ -250,9 +250,10 @@ export function registerAdminRentalRoutes(app: Express): void {
 
   // After the refund of a cancellation before pickup failed.
   app.post("/api/admin/rentals/:id/retry-refund", requireAdmin, handle(async (req, res) => {
-    const { rental, refund } = await retryCancelRefund(req.params.id, actorOf(req));
-    if (refund.state !== "sent") throw new RefusedError(502, "Stripe did not make the refund. Refund it in the Stripe dashboard, or the way it was paid, and mark it settled here.");
-    res.json({ rental: presentRental(rental), refund });
+    const { rental, refund, reserveFeeRefund } = await retryCancelRefund(req.params.id, actorOf(req));
+    if (refund && refund.state !== "sent") throw new RefusedError(502, `Stripe did not refund the first payment.${reserveFeeRefund?.state === "sent" ? " The reserve fee was refunded." : ""} Refund it in the Stripe dashboard, or the way it was paid, and mark it settled here.`);
+    if (reserveFeeRefund && reserveFeeRefund.state !== "sent") throw new RefusedError(502, `Stripe did not refund the reserve fee.${refund ? " The first payment was refunded." : ""} Refund it in the Stripe dashboard; this page then clears by itself.`);
+    res.json({ rental: presentRental(rental), refund, reserveFeeRefund });
   }));
 
   app.post("/api/admin/rentals/:id/clear-cancel-request", requireAdmin, handle(async (req, res) => {

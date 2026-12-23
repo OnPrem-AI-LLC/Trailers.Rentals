@@ -177,6 +177,7 @@ export const rentals = pgTable("rentals", {
   reserveReminderSentAt: timestamp("reserve_reminder_sent_at"),
   reserveLapsedAt: timestamp("reserve_lapsed_at"), // the hold ran out unpaid, which cancelled the rental; the fee is kept
   reserveIntentId: text("reserve_intent_id"), // its Stripe payment, open or paid
+  reserveFeeRefundDueAt: timestamp("reserve_fee_refund_due_at"), // an admin cancelled and chose to give the fee back; cleared once it went back
   // An invoice Stripe could not collect (server/payment-overdue.ts). Cleared when it is paid or voided.
   paymentOverdueSince: timestamp("payment_overdue_since"),
   overdueInvoiceId: text("overdue_invoice_id"),

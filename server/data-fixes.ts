@@ -7,11 +7,14 @@
 import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { adminNotes, auditLogs, companies, documents, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
+import { raiseActionRequired } from "./action-required";
 import { storage } from "./storage";
 import { migratePrivateFiles } from "./private-files-migration";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
 import { YARD } from "@shared/constants";
 import { LIST_PRICE_CENTS, REEFER_UNIT } from "@shared/pricing";
+import { ADMIN_DOMAINS_TEXT, isAllowedAdminEmail } from "@shared/admin-email";
+import { neverRegistered } from "@shared/account-rules";
 
 interface DataFix {
   key: string;
@@ -317,6 +320,13 @@ async function agreementsSent() {
 // touched, and neither is their billing. This only writes down when they paid
 // and that the trailer has been picked up, which the refund rule asks. A rental
 // whose trailer was swapped lost its pickup time; it counts as picked up.
+//
+// A paid rental without any trace of a pickup is asked about, one by one: the
+// yard often did not record it, and whether it left decides what a cancellation
+// refunds. Until somebody says so it counts as started (pickupUnrecorded).
+//
+// One an admin activated unpaid got that day as its start date. Nothing was paid
+// or billed from it, so its 30 days start at the pickup like any other's.
 
 async function periodStartsAtPickup() {
   const paid = await db.update(rentals).set({ firstPaymentAt: rentals.startDate })
@@ -331,10 +341,21 @@ async function periodStartsAtPickup() {
       and(isNotNull(rentals.trailerSwappedAt), isNotNull(rentals.startDate)),
       inArray(rentals.id, scanned),
     ))).returning({ id: rentals.id });
-  // Paid, never picked up: these keep counting from the payment.
+  const dateCleared = await db.update(rentals).set({ startDate: null })
+    .where(and(eq(rentals.status, "active"), eq(rentals.depositPaid, false), isNull(rentals.pickedUpAt), isNull(rentals.stripeSubscriptionId), isNotNull(rentals.startDate))).returning({ id: rentals.id });
+  // These keep counting from the payment.
   const waiting = await db.select({ id: rentals.id }).from(rentals)
     .where(and(eq(rentals.status, "active"), eq(rentals.depositPaid, true), isNull(rentals.pickedUpAt), isNotNull(rentals.startDate)));
-  return { paid: paid.length, pickedUp: pickedUp.length, keepPaymentDate: waiting.map((r) => r.id) };
+  for (const { id } of waiting) {
+    await raiseActionRequired({
+      rentalId: id,
+      actionType: "pickup_unrecorded",
+      title: "is this trailer out?",
+      message: "This rental is paid and active, but no pickup was recorded. If the renter has the trailer, set the status to In Use. If it is still at the yard, stop the monthly billing if there is any and clear the start date under Edit: the 30 days then start at the pickup, and cancelling refunds everything.",
+      dedupeKey: "pickup_unrecorded",
+    });
+  }
+  return { paid: paid.length, pickedUp: pickedUp.length, dateCleared: dateCleared.map((r) => r.id), pickupUnrecorded: waiting.map((r) => r.id) };
 }
 
 // ── 2026-12-23: which files staff have already reviewed ────────────────────
@@ -355,6 +376,26 @@ async function reviewedDocuments() {
   return { byLog: byLog.length, byAdmin: byAdmin.length, byStatus: byStatus.length };
 }
 
+// ── 2026-12-23: admin invites to addresses the business does not control ─────
+//
+// Such an invite can no longer be made, resent or used. Cancelled here so the
+// Users page says so as well.
+
+async function outsideAdminInvites() {
+  const cancelled: string[] = [];
+  for (const u of await storage.listUsers("admin")) {
+    if (!u.inviteToken || !neverRegistered(u) || isAllowedAdminEmail(u.username)) continue;
+    await storage.updateUser(u.id, { inviteToken: null, inviteExpiry: null });
+    await storage.createAuditLog({
+      userId: null, actionType: "admin_invite_cancelled", entityType: "user", entityId: u.id,
+      description: `Admin invite of ${u.username} cancelled: its address is not at ${ADMIN_DOMAINS_TEXT}. The link no longer works`,
+      metadata: JSON.stringify({ targetEmail: u.username, inviteExpiry: u.inviteExpiry }), isAdminEntry: true, ipAddress: null,
+    });
+    cancelled.push(u.id);
+  }
+  return { cancelled };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -368,6 +409,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-agreements-sent", run: agreementsSent },
   { key: "datafix:2026-12-23-period-starts-at-pickup", run: periodStartsAtPickup },
   { key: "datafix:2026-12-23-reviewed-documents", run: reviewedDocuments },
+  { key: "datafix:2026-12-23-outside-admin-invites", run: outsideAdminInvites },
 ];
 
 async function applyOnce(fix: DataFix): Promise<void> {

@@ -16,7 +16,7 @@ import {
 import { RESERVE_REMINDER_HOURS, SERVICE_PLAN, firstPaymentDueCents, formatCents, reservedUntilFrom } from "@shared/pricing";
 import {
   CLOSED_STATUSES, DELETABLE_APPLICATION_STATUSES, NO_PENDING_PRICE, beforePickup, canBeSigned, hasPendingPrice, holdHasLapsed, isClosed, isLive, needsNewSignature, neverPickedUp,
-  noticeAt, raisesPrice, rateNeedsReason, reserveReminderDue, reserveState, returnScan, termsEffect, termsToSign, trailerIsOut,
+  noticeAt, pickupUnrecorded, raisesPrice, rateNeedsReason, reserveReminderDue, reserveState, returnScan, startedByPickup, termsEffect, termsToSign, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
 import { refundDue } from "@shared/refund-rules";
@@ -412,6 +412,8 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   if (change.startDate === null && trailerIsOut(rental)) {
     throw new RefusedError(400, "The start date cannot be removed: the first payment covers 30 days from it, and monthly billing starts after them.");
   }
+  // An older rental whose trailer turns out to be at the yard starts over: billing that was stopped for it begins with the pickup.
+  if (change.startDate === null && pickupUnrecorded(rental)) Object.assign(change, { subscriptionEndsAt: null, subscriptionCancelRequestedAt: null } satisfies UpdateRental);
   if (start && end && end < start) throw new RefusedError(400, "The return date is before the start date.");
 
   const newTrailer = change.trailerId ? await requireFreeTrailer(change.trailerId) : undefined;
@@ -643,6 +645,11 @@ export async function cancelRental(id: string, opts: CancelOptions, actor: Actor
       eq(rentals.depositPaid, rental.depositPaid), rental.pickedUpAt ? undefined : isNull(rentals.pickedUpAt),
       opts.holdLapsed ? lte(rentals.reservedUntil, opts.holdLapsed) : undefined,
     )).returning();
+    // In the same step, so the choice is not lost when the refund below fails. A fee paid in the last second counts.
+    if (row && opts.refundReserveFee && row.reserveFeeAmount != null && neverPickedUp(row)) {
+      await tx.update(rentals).set({ reserveFeeRefundDueAt: now }).where(eq(rentals.id, id));
+      row.reserveFeeRefundDueAt = now;
+    }
     // A trailer is marked rented once a rental is active; before that only the
     // open rental holds it, and closing that is enough. One the renter still has stays "rented" until its return is confirmed.
     if (row && isLive(rental) && !out) {
@@ -677,7 +684,7 @@ export async function cancelRental(id: string, opts: CancelOptions, actor: Actor
     });
   }
   // Money leaves only when a person cancels. A cancellation that was scheduled is flagged.
-  const refunds = actor.isAdminEntry ? await refundCancelled(cancelled, { reserveFee: opts.refundReserveFee }, actor) : null;
+  const refunds = actor.isAdminEntry ? await refundCancelled(cancelled, actor) : null;
   const refund = refunds?.firstPayment ?? null, reserveFeeRefund = refunds?.reserveFee ?? null;
   if (!refund) await flagDepositRefund(cancelled, actor);
 
@@ -701,12 +708,12 @@ export async function cancelRental(id: string, opts: CancelOptions, actor: Actor
   return { rental: (await storage.getRental(id)) ?? cancelled, emailSent, refund, reserveFeeRefund };
 }
 
-/** The refund of a cancellation before pickup did not go through; try it again. */
-export async function retryCancelRefund(id: string, actor: Actor): Promise<{ rental: Rental; refund: RefundResult }> {
+/** A refund of a cancellation before pickup did not go through; try again whatever is still owed. */
+export async function retryCancelRefund(id: string, actor: Actor): Promise<{ rental: Rental; refund: RefundResult | null; reserveFeeRefund: RefundResult | null }> {
   const rental = await requireRental(id);
-  const { firstPayment } = await refundCancelled(rental, {}, actor);
-  if (!firstPayment) throw new RefusedError(409, "There is nothing to refund on this rental.");
-  return { rental: (await storage.getRental(id)) ?? rental, refund: firstPayment };
+  const { firstPayment, reserveFee } = await refundCancelled(rental, actor);
+  if (!firstPayment && !reserveFee) throw new RefusedError(409, "There is nothing to refund on this rental.");
+  return { rental: (await storage.getRental(id)) ?? rental, refund: firstPayment, reserveFeeRefund: reserveFee };
 }
 
 // ── The renter asks to cancel before the pickup ─────────────────────────────
@@ -714,7 +721,7 @@ export async function retryCancelRefund(id: string, actor: Actor): Promise<{ ren
 /** Recorded, and the yard is told. Nothing else changes until an admin cancels. Safe to repeat. */
 export async function requestCancellation(rental: Rental, note: string | null, renter: { username: string }, actor: Actor): Promise<{ requestedAt: Date; repeated: boolean }> {
   if (!beforePickup(rental)) {
-    throw new RefusedError(409, isClosed(rental) ? `This rental is already ${rental.status}.` : "You have picked up the trailer, so the rental ends with 30 days' notice. Give notice from your dashboard.");
+    throw new RefusedError(409, isClosed(rental) ? `This rental is already ${rental.status}.` : "This rental has started, so it ends with 30 days' notice. Give notice from your dashboard.");
   }
   if (rental.cancelRequestedAt) return { requestedAt: rental.cancelRequestedAt, repeated: true };
   const now = new Date();
@@ -918,8 +925,8 @@ export async function undoPickup(rental: Rental, actor: Actor): Promise<UpdateRe
     throw new RefusedError(409, "The first 30 days of this rental are over, so its pickup cannot be taken back. Confirm the return of the trailer, or cancel the rental.");
   }
   const undone: UpdateRental = { pickupConfirmedAt: null, pickedUpAt: null };
-  // Dates and billing from before 2026-12-23 count from the payment, whatever the pickup.
-  if (rental.stripeSubscriptionId && startDate?.getTime() !== pickupConfirmedAt?.getTime()) return undone;
+  // Dates and billing from before 2026-12-23 count from the payment, whatever the pickup, and a date an admin entered stands.
+  if (!startedByPickup(rental)) return undone;
   try {
     await stopBilling(rental, "pickup taken back by an admin", actor);
   } catch (err) {

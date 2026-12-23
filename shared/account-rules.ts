@@ -23,6 +23,22 @@ export function isReplaceableSignUp(user: SignUp, activity: AccountActivity): bo
     && activity.rentals === 0 && activity.applications === 0 && activity.documents === 0;
 }
 
+/** How long a new sign-up is left alone, and how often one address can be signed up anew in a day. */
+export const SIGN_UP_KEPT_MINUTES = 30;
+export const SIGN_UPS_REPLACED_PER_DAY = 5;
+
+/**
+ * Anybody can type somebody else's address, so taking the place of an
+ * unconfirmed sign-up must not become a way to keep its owner out: not while
+ * they may still be opening their link, and not over and over. `replacedAt`:
+ * when it happened to this account before.
+ */
+export function mayReplaceSignUpNow(user: Pick<User, "createdAt">, replacedAt: Date[], now: Date): boolean {
+  const dayAgo = now.getTime() - 24 * 60 * 60 * 1000;
+  return now.getTime() - user.createdAt.getTime() >= SIGN_UP_KEPT_MINUTES * 60 * 1000
+    && replacedAt.filter((at) => at.getTime() > dayAgo).length < SIGN_UPS_REPLACED_PER_DAY;
+}
+
 /** Links that ran out before this are old enough to remove the account. */
 export function signUpExpiryCutoff(now: Date): Date {
   return new Date(now.getTime() - UNCONFIRMED_ACCOUNT_DAYS * 24 * 60 * 60 * 1000);

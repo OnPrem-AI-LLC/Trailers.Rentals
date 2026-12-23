@@ -22,7 +22,7 @@ export const STATUS_MOVES: Record<string, readonly string[]> = {
 };
 
 /** Those open to this rental. One that never left the yard is cancelled, not completed: everything paid goes back. */
-export function statusMoves(r: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">): readonly string[] {
+export function statusMoves(r: PickupRecord): readonly string[] {
   return (STATUS_MOVES[r.status] ?? []).filter((to) => to !== "completed" || !neverPickedUp(r));
 }
 
@@ -150,15 +150,29 @@ export function returnScan(isAdmin: boolean, r: Pick<Rental, "status" | "pickupC
 /** When the renter gave notice, however it was recorded. */
 export const noticeAt = (r: Pick<Rental, "noticeGivenAt" | "subscriptionCancelRequestedAt">) => r.subscriptionCancelRequestedAt ?? r.noticeGivenAt;
 
+export type PickupRecord = Pick<Rental, "status" | "depositPaid" | "startDate" | "pickedUpAt" | "pickupConfirmedAt">;
+
+const noPickupOnFile = (r: PickupRecord) => !r.pickedUpAt && !r.pickupConfirmedAt && r.status !== "active_in_use";
+
+/**
+ * Paid and started, with no pickup on file. Only a rental from before
+ * 2026-12-23 can be like this: its 30 days and its billing run from the payment,
+ * and the pickup was often not recorded. Nobody but the yard knows whether the
+ * trailer is out, so it counts as started and nothing is refunded by itself.
+ */
+export const pickupUnrecorded = (r: PickupRecord): boolean => noPickupOnFile(r) && r.depositPaid && !!r.startDate;
+
 /** The renter never had a trailer on this rental, so cancelling it refunds everything. */
-export function neverPickedUp(r: Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt">): boolean {
-  return !r.pickedUpAt && !r.pickupConfirmedAt && r.status !== "active_in_use";
-}
+export const neverPickedUp = (r: PickupRecord): boolean => noPickupOnFile(r) && !pickupUnrecorded(r);
+
+/** The paid 30 days were started by the pickup on file, and not by the payment or by an admin. Taking that pickup back takes the date back too. */
+export const startedByPickup = (r: Pick<Rental, "startDate" | "pickupConfirmedAt">): boolean =>
+  r.startDate?.getTime() === r.pickupConfirmedAt?.getTime();
 
 /** Still open, and no trailer has left the yard: the renter may ask to cancel, and an admin refunds in full. */
-export const beforePickup = (r: Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt">) => !isClosed(r) && neverPickedUp(r);
+export const beforePickup = (r: PickupRecord) => !isClosed(r) && neverPickedUp(r);
 
-export const awaitingPickup = (r: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">) =>
+export const awaitingPickup = (r: PickupRecord) =>
   r.status === "active" && r.depositPaid && neverPickedUp(r);
 
 export const AWAITING_PICKUP_LABEL = "Paid, awaiting pickup";

@@ -94,6 +94,7 @@ export async function recordRefunds(stripe: Stripe, chargeId: string): Promise<v
   const back = returnedCents(rows);
   const unpaid = first && unpaidByRefund(rental, charge, back);
   for (const row of rows) await announceRefund(rental, charge, row);
+  if (rental.reserveFeeRefundDueAt && rental.reserveIntentId === idOf(charge.payment_intent) && back >= charge.amount) await storage.updateRental(rental.id, { reserveFeeRefundDueAt: null });
   if (unpaid) await setUnpaid(rental, charge, back);
   else if (rental.reserveIntentId === idOf(charge.payment_intent) && back >= charge.amount) await setUnreserved(rental);
   else if (first) {
@@ -126,7 +127,9 @@ async function announceRefund(rental: Rental, charge: Stripe.Charge, row: Rental
     metadata: { refundId: row.stripeId, chargeId: charge.id, amount: row.amount, part: row.part, status: row.status },
   });
   // It was settled by this refund, and the money is owed again.
-  if (failed && news && isClosed(rental) && rental.depositSettledAt && isFirstPayment(rental, charge)) await storage.updateRental(rental.id, { depositSettledAt: null });
+  if (!failed || !news || !isClosed(rental)) return;
+  if (rental.depositSettledAt && isFirstPayment(rental, charge)) await storage.updateRental(rental.id, { depositSettledAt: null });
+  if (rental.reserveIntentId === idOf(charge.payment_intent)) await storage.updateRental(rental.id, { reserveFeeRefundDueAt: new Date() });
 }
 
 /**
@@ -210,10 +213,11 @@ async function refundRest(rental: Rental, intentId: string | null, part: RefundP
 
 /**
  * Refund a rental that was just cancelled before its pickup: the first payment,
- * and the reserve fee only when asked (we are the ones cancelling). Called again
- * by the admin after a failure; what already went back is not sent twice.
+ * and the reserve fee only when the admin chose to give it back (we are the ones
+ * cancelling), which the rental remembers until it is done. Called again by the
+ * admin after a failure; what already went back is not sent twice.
  */
-export async function refundCancelled(rental: Rental, opts: { reserveFee?: boolean }, actor: Actor): Promise<{ firstPayment: RefundResult | null; reserveFee: RefundResult | null }> {
+export async function refundCancelled(rental: Rental, actor: Actor): Promise<{ firstPayment: RefundResult | null; reserveFee: RefundResult | null }> {
   if (rental.status !== "cancelled" || !neverPickedUp(rental)) return { firstPayment: null, reserveFee: null };
   const send = async (intentId: string | null, part: RefundPart, owed: number | null): Promise<RefundResult> => {
     const what = REFUND_PART_LABELS[part].toLowerCase();
@@ -254,7 +258,8 @@ export async function refundCancelled(rental: Rental, opts: { reserveFee?: boole
       });
     }
   }
-  const reserveFee = opts.reserveFee && rental.reserveFeeAmount != null ? await send(rental.reserveIntentId, "reserve_fee", rental.reserveFeeAmount) : null;
+  const reserveFee = rental.reserveFeeRefundDueAt ? await send(rental.reserveIntentId, "reserve_fee", rental.reserveFeeAmount) : null;
+  if (reserveFee?.state === "sent") await storage.updateRental(rental.id, { reserveFeeRefundDueAt: null });
   return { firstPayment, reserveFee };
 }
 

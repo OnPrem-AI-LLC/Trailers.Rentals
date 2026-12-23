@@ -6,7 +6,7 @@
 import type { Rental } from "@shared/schema";
 import { formatCents } from "@shared/pricing";
 import { refundDue, returnedCents } from "@shared/refund-rules";
-import { isClosed, neverPickedUp } from "@shared/rental-rules";
+import { isClosed, neverPickedUp, pickupUnrecorded } from "@shared/rental-rules";
 import { cancelSubscriptionNow, expireOpenCheckoutSessions, findLiveSubscriptionForRental } from "./subscription-service";
 import { getUncachableStripeClient } from "./stripeClient";
 import { storage } from "./storage";
@@ -79,10 +79,11 @@ export function depositRefundMessage(rental: Rental): string {
     const due = refundDue(rental);
     return `The trailer was never picked up, so refund the whole first payment${due != null ? ` of ${formatCents(due)}` : ""}.${rental.reserveFeeAmount ? ` That leaves out the reserve fee of ${formatCents(rental.reserveFeeAmount)}, which is not refundable.` : ""}${payment}`;
   }
+  const unsure = pickupUnrecorded(rental) ? " No pickup was ever recorded for this rental: if the trailer never left the yard, refund the whole first payment instead." : "";
   if (rental.depositAmount == null) {
-    return `Refund the security deposit. The refundable amount was not recorded for this rental; check the signed agreement.${payment}`;
+    return `Refund the security deposit. The refundable amount was not recorded for this rental; check the signed agreement.${unsure}${payment}`;
   }
-  return `Refund the security deposit of ${formatCents(rental.depositAmount)} after inspection. The first month's rent and any Service Plan charge are not refundable.${payment}`;
+  return `Refund the security deposit of ${formatCents(rental.depositAmount)} after inspection. The first month's rent and any Service Plan charge are not refundable.${unsure}${payment}`;
 }
 
 /** What Stripe has sent back of the recorded first payment. */

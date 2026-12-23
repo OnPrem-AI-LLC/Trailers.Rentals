@@ -9,7 +9,7 @@ export interface QueueGroup {
   key: string;
   title: string;
   dateLabel: "since" | "ends";
-  items: { id: string; label: string; detail: string; href: string; date: string | null }[];
+  items: { id: string; label: string; detail: string; href: string; cancelHref?: string; date: string | null }[];
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: COMPANY.timeZone });
@@ -17,7 +17,8 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: 
 function when(group: QueueGroup, date: string | null): string {
   if (!date) return "";
   if (group.dateLabel === "ends") return `${new Date(date) < new Date() ? "ended" : "ends"} ${day(date)}`;
-  return `since ${day(date)}`;
+  const days = Math.floor((Date.now() - new Date(date).getTime()) / (24 * 60 * 60 * 1000));
+  return `since ${day(date)}${days > 0 ? `, ${days} day${days === 1 ? "" : "s"}` : ""}`;
 }
 
 export default function WaitingQueue() {
@@ -39,15 +40,22 @@ export default function WaitingQueue() {
               <h3 className="mb-0.5 text-[0.9375rem]">{g.title} ({g.items.length})</h3>
               <ul className="divide-y divide-border border-y border-border">
                 {g.items.map((item) => (
-                  <li key={item.id}>
-                    <Link href={item.href} className="group flex min-h-11 items-center gap-2 px-1 py-1.5 text-sm hover:bg-secondary focus-visible:-outline-offset-2 md:min-h-9">
-                      <span className="min-w-0 flex-1">
-                        <span className="font-bold underline-offset-2 group-hover:underline">{item.label}</span>
-                        <span className="text-muted-foreground"> · {item.detail}</span>
+                  <li key={item.id} className="flex items-stretch">
+                    <Link href={item.href} className="group flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1 py-1.5 text-sm hover:bg-secondary focus-visible:-outline-offset-2 md:min-h-9">
+                      <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+                        <span className="block min-w-0 flex-1">
+                          <span className="font-bold underline-offset-2 group-hover:underline">{item.label}</span>
+                          <span className="text-muted-foreground"> · {item.detail}</span>
+                        </span>
+                        <span className="block shrink-0 text-[0.8125rem] font-semibold text-muted-foreground">{when(g, item.date)}</span>
                       </span>
-                      <span className="shrink-0 text-[0.8125rem] font-semibold text-muted-foreground">{when(g, item.date)}</span>
                       <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
                     </Link>
+                    {item.cancelHref && (
+                      <Link href={item.cancelHref} aria-label={`Cancel the rental of ${item.label}`} className="flex min-h-11 items-center border-l border-border px-3 text-sm font-bold text-primary underline underline-offset-4 hover:bg-secondary focus-visible:-outline-offset-2 md:min-h-9">
+                        Cancel
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

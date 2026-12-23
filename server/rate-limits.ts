@@ -20,16 +20,18 @@ const HOUR = 60 * MINUTE;
 const byIp = (req: Request) => ipKeyGenerator(req.ip ?? "");
 const byUser = (req: Request) => req.session?.userId ?? byIp(req);
 
-/** The account a request is about: its email address, or the link that stands for it. */
-export function accountIdentifier(body: unknown): string {
-  const { username, email, token } = (body ?? {}) as Record<string, unknown>;
-  const id = [username, email, token].find((v) => typeof v === "string");
+/** The field in which a route names the account: its email address, or the link that stands for it. */
+type AccountField = "username" | "email" | "token";
+
+/** Read from the route's own field only. Any other in the body is ignored by the route, and must not buy a new count here. */
+export function accountIdentifier(body: unknown, field: AccountField): string {
+  const id = ((body ?? {}) as Record<string, unknown>)[field];
   return typeof id === "string" ? id.trim().toLowerCase() : "";
 }
 
 /** Hashed, so a long or secret value is not kept. */
-export const byIpAndAccount = (req: Request) =>
-  `${byIp(req)}|${createHash("sha256").update(accountIdentifier(req.body)).digest("hex").slice(0, 32)}`;
+export const byIpAndAccount = (field: AccountField) => (req: Request) =>
+  `${byIp(req)}|${createHash("sha256").update(accountIdentifier(req.body, field)).digest("hex").slice(0, 32)}`;
 
 function limiter(windowMs: number, max: number, message: string | { message: string }, keyGenerator = byIp, skipSuccessfulRequests = false) {
   return rateLimit({
@@ -51,10 +53,10 @@ export function applyRateLimits(app: Express): void {
   // Passwords. Each has its own counts: the IP's first, then the account's from
   // that IP. There is no limit for an account alone: with one, anybody could
   // lock somebody else out. Signing in counts only the failures.
-  app.use("/api/auth/login", limiter(15 * MINUTE, 100, ATTEMPTS, byIp, true), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount, true));
-  app.use("/api/auth/signup", limiter(HOUR, 30, ATTEMPTS), limiter(HOUR, 5, ATTEMPTS, byIpAndAccount));
-  app.use("/api/auth/forgot-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 5, ATTEMPTS, byIpAndAccount));
-  app.use("/api/auth/reset-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount));
+  app.use("/api/auth/login", limiter(15 * MINUTE, 100, ATTEMPTS, byIp, true), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount("username"), true));
+  app.use("/api/auth/signup", limiter(HOUR, 30, ATTEMPTS), limiter(HOUR, 5, ATTEMPTS, byIpAndAccount("username")));
+  app.use("/api/auth/forgot-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 5, ATTEMPTS, byIpAndAccount("email")));
+  app.use("/api/auth/reset-password", limiter(15 * MINUTE, 30, ATTEMPTS), limiter(15 * MINUTE, 10, ATTEMPTS, byIpAndAccount("token")));
   // Invite links, and the accounts they open.
   app.use(
     ["/api/invite", "/api/admin-invite", "/api/auth/register-invite", "/api/auth/admin-activate"],

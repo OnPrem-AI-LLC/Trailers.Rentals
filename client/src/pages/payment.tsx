@@ -318,6 +318,8 @@ export default function PaymentPage() {
   // One create-deposit-intent request at a time: tick / untick / tick before
   // the first response would otherwise create a second PaymentIntent.
   const creatingIntent = useRef(false);
+  // The same, for the page: the other way to start cannot be chosen meanwhile, or this one's answer would land under it.
+  const [preparing, setPreparing] = useState(false);
 
   // Redirect if not authenticated
   useEffect(() => {
@@ -365,7 +367,6 @@ export default function PaymentPage() {
   // the request so the server records them before the intent exists.
   useEffect(() => {
     if (!stripePromise || !rentalId || !user) return;
-    if (intentData) return; // already have a live PaymentIntent, don't create another
     if (rental && rental.depositPaid) {
       setResult("active");
       return;
@@ -374,6 +375,7 @@ export default function PaymentPage() {
       setIntentError("Your reservation has ended, so this rental was cancelled and the trailer was released. Contact us if you still want a trailer.");
       return;
     }
+    if (intentData) return; // already have a live PaymentIntent, don't create another
     if (rental && !owesFirstPayment(rental)) {
       setIntentError(`This rental is not waiting for its first payment. Your dashboard shows the next step.`);
       return;
@@ -388,6 +390,7 @@ export default function PaymentPage() {
     if (creatingIntent.current) return;
 
     creatingIntent.current = true;
+    setPreparing(true);
     (async () => {
       try {
         const res = way === "reserve"
@@ -403,6 +406,7 @@ export default function PaymentPage() {
         setIntentError(serverMessage(err, "Failed to initialize payment. Please refresh the page."));
       } finally {
         creatingIntent.current = false;
+        setPreparing(false);
       }
     })();
   }, [stripePromise, rentalId, user, rental, intentData, agreed, way]);
@@ -507,7 +511,7 @@ export default function PaymentPage() {
                 <HoldNotice rental={rental} until={rental.reservedUntil} serverNow={rental.serverNow} className="mb-6"
                   onEnd={() => queryClient.invalidateQueries({ queryKey: ["/api/rentals", rentalId, "payment-status"] })} />
               )}
-              {canReserve({ ...rental, reservePaidAt: rental.reservePaidAt ? new Date(rental.reservePaidAt) : null }) && <ChooseWay rental={rental} way={way} onChange={choose} disabled={agreed && !intentData} />}
+              {canReserve({ ...rental, reservePaidAt: rental.reservePaidAt ? new Date(rental.reservePaidAt) : null }) && <ChooseWay rental={rental} way={way} onChange={choose} disabled={preparing || (agreed && !intentData)} />}
               {!intentData ? (
                 <PreConsentForm terms={terms} total={way === "reserve" ? RESERVE_FEE_CENTS : firstPaymentDueCents(rental)} preparing={agreed} />
               ) : (

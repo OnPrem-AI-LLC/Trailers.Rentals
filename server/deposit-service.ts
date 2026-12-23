@@ -28,6 +28,7 @@ import { findIntent, paymentProblem, type PaymentProblem } from './first-payment
 import { createMonthlySubscription } from './subscription-service';
 import { raiseActionRequired } from './action-required';
 import { formatCents } from '@shared/pricing';
+import { neverPickedUp } from '@shared/rental-rules';
 import { subscriptionTrialEnd } from '@shared/renewal';
 
 export interface FinalizeDepositOptions {
@@ -127,9 +128,10 @@ async function recordPayment(rental: Rental, opts: FinalizeDepositOptions): Prom
       // A rental an admin activated earlier keeps its status.
       ...(activating ? { status: 'active' } : {}),
       firstPaymentAt: now,
-      // The paid 30 days start at pickup (pickupChange), not now. A date typed in
-      // before the payment was a plan, and gives way to the pickup.
-      ...(activating && !rental.pickupConfirmedAt ? { startDate: null } : {}),
+      // The paid 30 days start at pickup (pickupChange), not now. A date from
+      // before the payment was a plan, or the day an admin activated the rental
+      // unpaid, and gives way to the pickup, unless billing already runs from it.
+      ...(neverPickedUp(rental) && !rental.stripeSubscriptionId ? { startDate: null } : {}),
       ...(!rental.startDate && rental.pickupConfirmedAt ? { startDate: rental.pickupConfirmedAt } : {}),
       ...(opts.stripeCustomerId && !rental.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
       ...(!rental.pickupToken ? { pickupToken: randomBytes(32).toString('hex') } : {}),
@@ -314,7 +316,7 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
       reserveFeeAmount: rental.reserveFeeAmount,
     };
     const results = await Promise.allSettled([
-      sendDepositReceivedAdminEmail({ ...common, paymentIntentId: opts.paymentIntentId, offlineMethod: opts.offline?.method }),
+      sendDepositReceivedAdminEmail({ ...common, paymentIntentId: opts.paymentIntentId, offlineMethod: opts.offline?.method, pickedUp: !!rental.startDate, nextChargeAt: rental.stripeSubscriptionId ? subscriptionTrialEnd(rental.startDate) : null }),
       sendDepositConfirmedEmail({
         ...common,
         renterEmail: company.email,

@@ -2,7 +2,7 @@
 // with these rules and the admin pages show them.
 
 import type { Rental, RentalAdjustment } from "./schema";
-import { isLive, neverPickedUp, trailerIsOut } from "./rental-rules";
+import { isLive, neverPickedUp, trailerIsOut, type PickupRecord } from "./rental-rules";
 
 export type RefundPart = "deposit" | "first_payment" | "monthly" | "reserve_fee" | "other";
 
@@ -14,7 +14,7 @@ export const REFUND_PART_LABELS: Record<string, string> = {
   other: "Other payment",
 };
 
-type PickupState = Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt" | "returnConfirmedAt">;
+type PickupState = PickupRecord & Pick<Rental, "returnConfirmedAt">;
 
 /**
  * Which part of the first payment a refund returns. Stripe knows one payment,
@@ -28,7 +28,7 @@ export function firstPaymentPart(r: PickupState & Pick<Rental, "depositAmount">,
 }
 
 /** The first payment went back in full and the trailer never left: the rental is unpaid again. */
-export function unpaidByRefund(r: PickupState & Pick<Rental, "depositPaid">, charge: { amount: number }, refunded: number): boolean {
+export function unpaidByRefund(r: PickupState, charge: { amount: number }, refunded: number): boolean {
   return r.depositPaid && isLive(r) && neverPickedUp(r) && !trailerIsOut(r) && refunded >= charge.amount;
 }
 

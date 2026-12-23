@@ -92,7 +92,8 @@ function reservedText(until: When): string {
 
 export function rentalStage(rental: ProgressRental): Stage {
   if (rental.cancelRequestedAt && beforePickup(rental as Rental)) {
-    return { step: null, text: "You asked us to cancel this rental. We will cancel it and confirm by email.", action: null };
+    const step = rental.status === "pending_agreement" ? 3 : rental.status === "pending_payment" ? 4 : 5;
+    return { step, text: "You asked us to cancel this rental. We will cancel it and confirm by email.", action: null };
   }
   if (needsNewSignature(rental as Rental)) {
     return { step: null, text: "The terms of your rental changed. Your rental carries on while you sign the updated agreement.", action: { label: "Sign the updated agreement", to: `/agreement/${rental.id}` } };

@@ -12,6 +12,7 @@ import { seedAdminUser } from "./seed-admin";
 import { runDataFixes, runPrivateFilesMigration } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
 import { applyRateLimits } from "./rate-limits";
+import { WEBHOOK_PATH, warnAboutWebhookEvents } from "./webhook-events";
 import { WebhookBusyError, WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
 
 const PgSession = connectPgSimple(session);
@@ -52,7 +53,7 @@ app.use(
 // ── Stripe webhook MUST be registered BEFORE express.json() ─────────────
 // Webhook needs raw Buffer, not parsed JSON
 app.post(
-  "/api/stripe/webhook",
+  WEBHOOK_PATH,
   express.raw({ type: "application/json" }),
   async (req: Request, res: Response) => {
     const signature = req.headers["stripe-signature"];
@@ -103,7 +104,7 @@ applyRateLimits(app);
 app.use((req, res, next) => {
   if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && req.path.startsWith("/api/")) {
     // Skip webhook (raw body) and file uploads (multipart)
-    if (req.path === "/api/stripe/webhook") return next();
+    if (req.path === WEBHOOK_PATH) return next();
     if (req.is("multipart/form-data")) return next();
     // Logout has no body — allow empty requests
     if (req.path === "/api/auth/logout") return next();
@@ -150,8 +151,10 @@ app.use((req, res, next) => {
 async function initStripe() {
   try {
     const { getStripeClient } = await import("./stripeClient");
-    getStripeClient(); // validate keys are set
+    const stripe = getStripeClient(); // validate keys are set
     log("Stripe client ready");
+    // Not waited for: the site starts whether or not Stripe answers.
+    void warnAboutWebhookEvents(stripe, process.env.APP_URL || (process.env.NODE_ENV === "production" ? "https://trailers.rentals" : ""));
   } catch (err: any) {
     log(`WARNING: Stripe initialization failed: ${err.message}`);
     // Non-fatal — app continues without Stripe

@@ -18,6 +18,8 @@ export interface QueueItem {
   label: string;
   detail: string;
   href: string;
+  /** Opens the rental with its Cancel dialog: the renter holds the trailer and has not paid. */
+  cancelHref?: string;
   /** ISO time it has been waiting since, or for `ending` and `reserved` the date it ends. */
   date: string | null;
 }
@@ -36,17 +38,23 @@ const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
   { key: "return_reported", title: "Renter says trailer is back: confirm at the yard" },
   { key: "notice", title: "Renter gave notice" },
   { key: "agreement_not_sent", title: "Agreement not sent yet" },
+  { key: "unsigned", title: "Agreement sent, not signed" },
   { key: "unpaid", title: "Signed, first payment not made" },
   { key: "reserved", title: "Reserved, rest of the first payment not made" },
   { key: "reserve_ended", title: "Reservation ended, still open" },
   { key: "active_unpaid", title: "Active, first payment not made" },
   { key: "pickup", title: AWAITING_PICKUP_LABEL },
+  { key: "pickup_unrecorded", title: "Paid and started, no pickup on file: is the trailer out?" },
   { key: "ending", title: "Rentals ending soon" },
   { key: "not_returned", title: "Cancelled, trailer not returned" },
   { key: "deposit", title: "Deposits to settle" },
+  { key: "reserve_fee_refund", title: "Reserve fees to refund" },
   { key: "no_billing", title: "Active without monthly billing" },
   { key: "resign", title: "Changed agreement not signed" },
 ];
+
+/** These hold a trailer off the site with nothing paid for it, or nothing any more, until an admin cancels. */
+const FREE_HOLDS: readonly RentalReason[] = ["unsigned", "unpaid", "reserve_ended"];
 
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
@@ -79,7 +87,9 @@ export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
   });
   groups.push({ key: "disputes", title: "Disputed payments to answer in Stripe", dateLabel: "since", items: oldestFirst(disputes) });
   for (const { key, title } of RENTAL_GROUPS) {
-    const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => rentalItem(r, date)));
+    const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => ({
+      ...rentalItem(r, date), ...(FREE_HOLDS.includes(key) ? { cancelHref: `/admin/rentals/${r.id}?cancel` } : {}),
+    })));
     groups.push({ key, title, dateLabel: key === "ending" || key === "reserved" ? "ends" : "since", items: oldestFirst(items) });
   }
   return groups;

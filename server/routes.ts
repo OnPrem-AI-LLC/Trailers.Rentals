@@ -66,11 +66,11 @@ import { AGREEMENT_TERMS_VERSION, agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
 import { CERTIFICATES, DOC_MAX_BYTES, docLabel, docList, hasMcNumber, missingDocs, renterMayDelete, type Certificate } from "@shared/documents";
 import { ADMIN_DOMAINS_TEXT, isAllowedAdminEmail } from "@shared/admin-email";
-import { isReplaceableSignUp, neverRegistered } from "@shared/account-rules";
+import { isReplaceableSignUp, mayReplaceSignUpNow, neverRegistered } from "@shared/account-rules";
 import { isEditableContentKey } from "@shared/site-content";
 import {
   SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents,
-  agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary,
+  agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary, RESERVE_CLAUSE, RESERVE_FEE_CENTS, RESERVE_HOLD_HOURS,
 } from "@shared/pricing";
 import { engineHoursIncluded, formatTypeLabel, formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
@@ -259,18 +259,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const EXISTS = "An account with this email already exists. Sign in, or reset your password.";
       if (existing && !isReplaceableSignUp(existing, await storage.getAccountActivity(existing))) return res.status(409).json({ message: EXISTS });
-      if (existing && !(await mayEmail(existing.username, "email_verification", 2))) {
-        return res.status(429).json({ message: `We sent a link to ${existing.username} to confirm it a short while ago. Try again in a few minutes, or reset your password: that confirms the address too.` });
+      if (existing) {
+        const replaced = (await storage.getAuditLogs("user", existing.id)).filter((l) => l.actionType === "signup_replaced").map((l) => l.createdAt);
+        if (!mayReplaceSignUpNow(existing, replaced, new Date()) || !(await mayEmail(existing.username, "email_verification", 2))) {
+          return res.status(429).json({ message: `Somebody signed up with ${existing.username} a short while ago. If it was you, use the link we sent to confirm it, or reset your password: that confirms the address too. Otherwise try again later.` });
+        }
       }
       const hashed = await bcrypt.hash(password, 10);
       // ageConfirmed validated as literal true above; record when they attested
       const details = { password: hashed, firstName, lastName, ageConfirmedAt: new Date() };
       // An address nobody confirmed belongs to nobody yet, so a mistyped or
-      // borrowed one does not stay taken. The earlier password, links and
-      // sessions stop working; only the mailbox decides whose account it is.
+      // borrowed one does not stay taken. The earlier password, confirmation link
+      // and sessions stop working; only the mailbox decides whose account it is.
+      // So a password reset that was asked for goes on: only the mailbox has it.
       const user = existing
         ? await storage.replaceUnconfirmedSignUp(existing.id, {
-            ...details, createdAt: new Date(), passwordResetToken: null, passwordResetExpiry: null, emailVerificationToken: null, emailVerificationExpiry: null,
+            ...details, createdAt: new Date(), emailVerificationToken: null, emailVerificationExpiry: null,
           })
         : await storage.createUser({ ...details, username, role: "renter", isActive: true });
       if (!user) return res.status(409).json({ message: EXISTS });
@@ -1700,6 +1704,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.role !== "admin") {
         return res.status(403).json({ message: "This link is not for an admin invite." });
       }
+      if (!isAllowedAdminEmail(user.username)) return res.status(403).json({ message: ADMIN_ADDRESS_REFUSED });
       return res.json({ email: user.username, firstName: user.firstName, lastName: user.lastName });
     } catch (err: unknown) {
       console.error(err);
@@ -1727,6 +1732,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.role !== "admin") {
         return res.status(403).json({ message: "This link is not for an admin invite." });
       }
+      // An invite from before this rule. Whoever reads that mailbox must not become an admin.
+      if (!isAllowedAdminEmail(user.username)) return res.status(403).json({ message: ADMIN_ADDRESS_REFUSED });
 
       const hashed = await bcrypt.hash(password, 10);
       const updated = await storage.updateUser(user.id, {
@@ -2753,6 +2760,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(req.session.userId!);
       if (!user || user.companyId !== rental.companyId) return res.status(403).json({ message: "Access denied" });
       if (!canReserve(rental)) return res.status(409).json({ message: "This trailer cannot be reserved now. Your dashboard shows the next step." });
+
+      // Before anything can be paid: that they agreed the fee is kept, and to which wording.
+      await storage.createAuditLog({
+        userId: user.id, actionType: "reserve_fee_consent", entityType: "rental", entityId: rentalId,
+        description: `Renter agreed that the reserve fee of ${formatCents(RESERVE_FEE_CENTS)} is not refunded, whether they cancel or do not pay the rest in time`,
+        metadata: JSON.stringify({ termsVersion: AGREEMENT_TERMS_VERSION, reserveFee: RESERVE_FEE_CENTS, holdHours: RESERVE_HOLD_HOURS, clause: RESERVE_CLAUSE }),
+        isAdminEntry: false, ipAddress: req.ip ?? null,
+      });
 
       const stripe = await getUncachableStripeClient();
       // One of the two is paid, not both.
@@ -4138,6 +4153,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const NEUTRAL = { message: "If that email is registered, you will receive a reset link." };
       if (!user || !user.isActive) return res.json(NEUTRAL);
       if (!mayResetByEmail(user)) {
+        // Anybody can ask, as often as they like. One entry an hour says it.
+        const hourAgo = Date.now() - 60 * 60 * 1000;
+        if ((await storage.getAuditLogs("user", user.id)).some((l) => l.actionType === "admin_reset_refused" && l.createdAt.getTime() > hourAgo)) return res.json(NEUTRAL);
         const refused = `Password reset by email refused for the admin account ${user.username}: its address is not at ${ADMIN_DOMAINS_TEXT}`;
         console.error(`[security] ${refused}. See ADMIN_PASSWORD_RESET in .env.example.`);
         await logAuditEvent({ req, actionType: "admin_reset_refused", entityType: "user", entityId: user.id, description: refused, isAdminEntry: true });

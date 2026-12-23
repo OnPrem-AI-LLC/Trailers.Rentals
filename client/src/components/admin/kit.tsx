@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { COMPANY } from "@shared/constants";
-import { AWAITING_PICKUP_LABEL, awaitingPickup } from "@shared/rental-rules";
+import { AWAITING_PICKUP_LABEL, awaitingPickup, type PickupRecord } from "@shared/rental-rules";
 import type { Rental } from "@shared/schema";
 import { BackLink, PageTitle, UnitTag } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
@@ -119,7 +119,7 @@ const RENTAL_STATUS_VARIANT: Record<string, StatusVariant> = {
   cancelled: "destructive",
 };
 
-export function RentalStatusBadge({ rental, suffix = "", large }: { rental: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">; suffix?: string; large?: boolean }) {
+export function RentalStatusBadge({ rental, suffix = "", large }: { rental: PickupRecord; suffix?: string; large?: boolean }) {
   const { status } = rental;
   const waiting = awaitingPickup(rental);
   return (

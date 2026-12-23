@@ -95,6 +95,9 @@ test("a paid rental says it waits for pickup and when the 30 days start", () => 
 test("a request to cancel leaves nothing for the renter to do", () => {
   const asked = { cancelRequestedAt: "2026-12-22T00:00:00Z" };
   assert.deepEqual(at(state({ rentals: [rental({ status: "active", depositPaid: true, ...asked })] })), [5, null, []]);
+  // It keeps the step it was on: nothing unsigned or unpaid is shown as done.
+  assert.deepEqual(at(state({ rentals: [rental({ status: "pending_payment", ...asked })] })), [4, null, []]);
+  assert.deepEqual(at(state({ rentals: [rental(asked)] })), [3, null, []]);
   // After a pickup an old request means nothing.
   assert.equal(at(state({ rentals: [rental({ status: "pending_payment", ...asked, pickedUpAt: "2026-12-22T00:00:00Z" })] }))[1], "/dashboard/payment/r1");
 });

@@ -712,12 +712,16 @@ export async function sendDepositReceivedAdminEmail(data: TrailerFields & Priced
   companyName: string;
   paymentIntentId?: string;
   offlineMethod?: string; // how it was paid when an admin recorded it outside Stripe
+  pickedUp: boolean; // the renter had the trailer before the payment came in
+  nextChargeAt: Date | null; // the first monthly charge, once billing is set up
 }): Promise<void> {
-  await sendLetter(ADMIN_NOTICE_ADDRESS, `[First payment] ${data.companyName}: ${data.trailerName} paid, awaiting pickup`, {
+  await sendLetter(ADMIN_NOTICE_ADDRESS, `[First payment] ${data.companyName}: ${data.trailerName} ${data.pickedUp ? "paid, already picked up" : "paid, awaiting pickup"}`, {
     title: "First Payment Received",
     accent: "#22c55e",
     blocks: [
-      "The first payment is in and the rental is waiting for pickup. Its 30 days start when the pickup is confirmed.",
+      data.pickedUp
+        ? `The first payment is in. The rental had already started, so its 30 days count from then.${data.nextChargeAt ? ` The first monthly charge is on ${billingDay(data.nextChargeAt)}.` : ""}`
+        : "The first payment is in and the rental is waiting for pickup. Its 30 days start when the pickup is confirmed.",
       { rows: [
         ["Company", data.companyName],
         ...trailerRows(data),

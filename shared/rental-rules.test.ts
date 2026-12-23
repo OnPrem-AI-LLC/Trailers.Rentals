@@ -5,7 +5,7 @@ import type { Rental } from "./schema";
 import { agreementPaymentRows, agreementPaymentTerms, firstPaymentTerms, monthlyTotalCents, reservedUntilFrom } from "./pricing";
 import { rentalReasons } from "./rental-queue";
 import {
-  awaitingPickup, beforePickup, canBeSigned, canReserve, doubleBookings, holdHasLapsed, reserveReminderDue, reserveState, statusMoves, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
+  awaitingPickup, beforePickup, canBeSigned, canReserve, doubleBookings, holdHasLapsed, reserveReminderDue, reserveState, statusMoves, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, pickupUnrecorded, raisesPrice, rateNeedsReason, renterMayOpen, returnScan, startedByPickup,
   termsEffect, termsToSign, trailerIsOut,
 } from "./rental-rules";
 
@@ -62,7 +62,7 @@ test("a cancelled rental keeps its trailer out until the return", () => {
 
 test("the queue lists what waits, and nothing else", () => {
   assert.deepEqual(reasons(rental({})), ["agreement_not_sent"]);
-  assert.deepEqual(reasons(rental({ agreementSentAt: NOW })), []);
+  assert.deepEqual(reasons(rental({ agreementSentAt: NOW })), ["unsigned"]);
   assert.deepEqual(reasons(rental({ status: "pending_payment" })), ["unpaid"]);
   assert.deepEqual(reasons(active()), []);
   assert.deepEqual(reasons(active({ endDate: daysFromNow(14) })), ["ending"]);
@@ -149,7 +149,7 @@ test("once a trailer was picked up the rental stays picked up, whatever happens 
   assert.equal(neverPickedUp({ ...unused, pickupConfirmedAt: NOW }), false);
   assert.equal(neverPickedUp({ ...unused, status: "active_in_use" }), false, "set by hand");
   assert.equal(neverPickedUp(active({ pickupConfirmedAt: null, trailerSwappedAt: NOW })), false, "swapped after a pickup");
-  assert.equal(neverPickedUp({ ...unused, trailerSwappedAt: NOW, startDate: NOW }), true, "swapped before any pickup, also with an old start date");
+  assert.equal(neverPickedUp({ ...unused, trailerSwappedAt: NOW }), true, "swapped before any pickup");
   assert.equal(beforePickup(unused), true);
   assert.equal(beforePickup(rental({ status: "pending_payment" })), true);
   assert.equal(beforePickup({ ...unused, status: "cancelled" }), false, "closed");
@@ -157,11 +157,40 @@ test("once a trailer was picked up the rental stays picked up, whatever happens 
 });
 
 test("a rental that never left the yard is cancelled, not completed or returned", () => {
-  const unused = active({ pickedUpAt: null });
+  const unused = active({ pickedUpAt: null, startDate: null });
   assert.deepEqual(statusMoves(unused), ["active_in_use"]);
   assert.deepEqual(statusMoves(active()), ["active_in_use", "completed"]);
   assert.deepEqual(statusMoves(active({ status: "active_in_use" })), ["active", "completed"]);
   assert.equal(returnScan(true, unused), "refused");
+});
+
+test("a rental from before pickups were recorded counts as started, and somebody is asked", () => {
+  const legacy = active({ pickedUpAt: null });
+  assert.equal(pickupUnrecorded(legacy), true);
+  assert.equal(neverPickedUp(legacy), false, "nothing is refunded by itself");
+  assert.equal(beforePickup(legacy), false, "so the renter can give notice");
+  assert.equal(awaitingPickup(legacy), false);
+  assert.deepEqual(statusMoves(legacy), ["active_in_use", "completed"]);
+  assert.deepEqual(reasons(legacy), ["pickup_unrecorded"]);
+  assert.equal(neverPickedUp({ ...legacy, status: "cancelled" }), false, "also once it is closed");
+  // Either answer settles it.
+  assert.equal(pickupUnrecorded({ ...legacy, status: "active_in_use", pickupConfirmedAt: NOW, pickedUpAt: NOW }), false);
+  assert.equal(neverPickedUp({ ...legacy, startDate: null }), true);
+  // A date from before the first payment says nothing about a pickup.
+  assert.equal(neverPickedUp({ ...legacy, depositPaid: false }), true);
+  assert.equal(pickupUnrecorded({ ...legacy, depositPaid: false }), false);
+});
+
+test("taking a pickup back takes back only the date it set, with or without a subscription", () => {
+  assert.equal(startedByPickup({ startDate: NOW, pickupConfirmedAt: new Date(NOW) }), true);
+  assert.equal(startedByPickup({ startDate: daysFromNow(-13), pickupConfirmedAt: NOW }), false, "it ran from the payment");
+  assert.equal(startedByPickup({ startDate: daysFromNow(-13), pickupConfirmedAt: null }), false);
+});
+
+test("a reserve fee to give back stays on the list until it went back", () => {
+  assert.deepEqual(reasons(rental({ status: "cancelled", reserveFeeAmount: 10000, reserveFeeRefundDueAt: NOW })), ["reserve_fee_refund"]);
+  assert.deepEqual(reasons(rental({ status: "cancelled", depositPaid: true, depositSettledAt: NOW, reserveFeeAmount: 10000, reserveFeeRefundDueAt: NOW })), ["reserve_fee_refund"]);
+  assert.deepEqual(reasons(rental({ status: "cancelled", reserveFeeAmount: 10000 })), []);
 });
 
 test("a renter opens their own signed agreements but no other internal document", () => {

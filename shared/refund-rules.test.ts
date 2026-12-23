@@ -8,6 +8,12 @@ const rental = (over: Partial<Rental> = {}) => ({
   status: "active", depositPaid: true, depositAmount: 139000, firstPaymentAmount: 303000,
   pickupConfirmedAt: null, returnConfirmedAt: null, startDate: null, pickedUpAt: null, ...over,
 }) as Rental;
+test("without a pickup on file a rental that started owes the deposit, and a full refund does not reopen it", () => {
+  const legacy = rental({ startDate: new Date("2026-12-10T12:00:00Z") });
+  assert.equal(refundDue({ ...legacy, status: "cancelled" }), 139000);
+  assert.equal(unpaidByRefund(legacy, { amount: 303000 }, 303000), false);
+});
+
 const day = new Date("2026-12-22T12:00:00Z");
 const pickedUp = { pickupConfirmedAt: day, pickedUpAt: day, startDate: day };
 const returned = rental({ ...pickedUp, status: "completed", returnConfirmedAt: day });

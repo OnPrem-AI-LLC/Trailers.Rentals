@@ -17,7 +17,7 @@ import type { Rental, RentalAdjustment, Trailer, Document, AuditLog, Company, En
 import { SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY, yardClock } from "@shared/constants";
 import { noticeEndsAt } from "@shared/renewal";
-import { AWAITING_PICKUP_LABEL, awaitingPickup, beforePickup, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, reserveState, statusMoves, termsToSign, trailerIsOut } from "@shared/rental-rules";
+import { AWAITING_PICKUP_LABEL, awaitingPickup, beforePickup, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, pickupUnrecorded, reserveState, statusMoves, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { REFUND_PART_LABELS, adjustmentStatus, disputeNeedsAnswer, refundDue, returnedCents } from "@shared/refund-rules";
 import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import FirstPaymentLines from "@/components/first-payment-lines";
@@ -107,7 +107,8 @@ export default function AdminRentalDetail() {
   // One per opened form: the server sends one invoice for it, however often the button is pressed.
   const [invoiceRequestId, setInvoiceRequestId] = useState("");
   const [editOpen, setEditOpen] = useState(false);
-  const [cancelOpen, setCancelOpen] = useState(false);
+  // "?cancel" comes from the waiting list on the admin home page.
+  const [cancelOpen, setCancelOpen] = useState(() => new URLSearchParams(window.location.search).has("cancel"));
   const [settleNote, setSettleNote] = useState("");
   const [cancelSubConfirm, setCancelSubConfirm] = useState(false);
   const [showManualHoursForm, setShowManualHoursForm] = useState(false);
@@ -446,6 +447,11 @@ export default function AdminRentalDetail() {
                   </Notice>
                 )}
                 {["held", "ended"].includes(reserveState(rental)) && <ReservationPanel rental={rental} onCancel={() => setCancelOpen(true)} />}
+                {rental.status === "active" && pickupUnrecorded(rental) && (
+                  <Notice tone="warning" className="mt-4" title="No pickup is on file: is the trailer out?">
+                    This rental was paid before pickups started the 30 days, so it counts as started. If the renter has the trailer, set the status to In Use. If it is still at the yard, stop the monthly billing if there is any and clear the start date under Edit: the 30 days then start at the pickup, and cancelling refunds everything.
+                  </Notice>
+                )}
                 {rental.cancelRequestedAt && beforePickup(rental) && (
                   <Notice tone="warning" className="mt-4" title="Renter asked to cancel before pickup">
                     <p>Asked on {yardClock(rental.cancelRequestedAt)}.{rental.cancelRequestNote ? ` Their note: "${rental.cancelRequestNote}"` : ""}</p>
@@ -636,6 +642,16 @@ export default function AdminRentalDetail() {
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {rental.status === "cancelled" && rental.reserveFeeRefundDueAt && (
+                  <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm">
+                    <p>The reserve fee{rental.reserveFeeAmount != null ? ` of ${formatCents(rental.reserveFeeAmount)}` : ""} was to be refunded with the cancellation, and Stripe has not done it. Try again here, or refund it in Stripe{stripeLinks?.reserveFee && <> (<a href={stripeLinks.reserveFee} target="_blank" rel="noreferrer" className="font-bold text-primary underline underline-offset-4">open the payment</a>)</>}. This clears by itself when it went through.</p>
+                    <Button size="sm" disabled={actionMut.isPending}
+                      onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/retry-refund`, done: "Refunded in Stripe" })}>
+                      <RotateCcw /> Refund the Reserve Fee Now
+                    </Button>
                   </div>
                 )}
 
@@ -1375,7 +1391,12 @@ export default function AdminRentalDetail() {
           </div>
         )}
       {rental && editOpen && <EditRentalDialog rental={rental} onClose={() => setEditOpen(false)} />}
-      {rental && cancelOpen && <CancelRentalDialog rental={rental} onClose={() => setCancelOpen(false)} />}
+      {rental && !isClosed(rental) && cancelOpen && (
+        <CancelRentalDialog rental={rental} onClose={() => {
+          setCancelOpen(false);
+          window.history.replaceState(null, "", window.location.pathname);
+        }} />
+      )}
     </AdminPage>
   );
 }
