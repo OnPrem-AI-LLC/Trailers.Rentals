@@ -41,6 +41,22 @@ export function formatTrailerName(t: TrailerNameParts): string {
   return parts.length ? `${parts.join(" ")} ${typeName}` : `${typeName} Trailer`;
 }
 
+/** The unit as the renter would look for it in the yard: "2014 Wabash Dry Van, unit 5221". */
+export function formatUnitLabel(t: (TrailerNameParts & { unitNumber?: string | null }) | null | undefined): string {
+  if (!t) return "Trailer";
+  return `${formatTrailerName(t)}${t.unitNumber ? `, unit ${t.unitNumber}` : ""}`;
+}
+
+/** Only a reefer has an engine, and so engine hours to read. */
+export function hasEngineHours(t: { type: string } | null | undefined): boolean {
+  return t?.type === "reefer";
+}
+
+/** A reefer with no hourly rate of its own: its engine hours come with the rent. */
+export function engineHoursIncluded(t: { type: string; engineHourRate?: number | null } | null | undefined): boolean {
+  return hasEngineHours(t) && !t?.engineHourRate;
+}
+
 // Image alt text that says what the picture is for a reader who can't see it
 // and for an image index: "2020 Utility 3000R Reefer trailer for rent in Inwood, WV".
 export function formatTrailerAlt(t: TrailerNameParts & { location?: string | null }, suffix?: string): string {

@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Truck, Thermometer, ArrowRight, CheckCircle2 } from "lucide-react";
-import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, servicePlanWork } from "@shared/pricing";
 import { LANDINGS, SERVICES_TITLE } from "@shared/seo";
 import { usePageTitle } from "@/hooks/use-page-title";
 
@@ -54,7 +54,7 @@ const WHY_LIST = [
   `Flat monthly rates: reefers ${REEFER_RATE}, dry vans ${DRY_VAN_RATE}. Reefer engine hours and unlimited miles included`,
   "No mileage fees, no hour meter, no fuel surcharges, no admin fees",
   "Month to month with 30 days' notice. No multi-year lease, no fleet minimum",
-  `Optional ${SERVICE_PLAN.name}, ${formatCents(SERVICE_PLAN.monthlyCents)}/month: ${SERVICE_PLAN.summary.toLowerCase()}`,
+  `Optional ${SERVICE_PLAN.name}, ${formatCents(SERVICE_PLAN.monthlyCents)}/month: ${servicePlanWork()}`,
   `${REEFER_UNIT} units on every reefer`,
   "Apply online in about ten minutes; most applications answered within 24 hours",
   "Pick up in Inwood, WV, right off I-81 at exit 5",

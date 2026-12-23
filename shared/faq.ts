@@ -4,7 +4,7 @@
 // ("how much does it cost to rent a reefer trailer"), because that is the
 // query a page has to match.
 import { YARD } from "./constants";
-import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, RENTER_PAYS, SERVICE_PLAN, formatCents } from "./pricing";
+import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, renterPays, servicePlanWork } from "./pricing";
 import { BRAND, MARKET } from "./seo";
 
 export interface FaqEntry {
@@ -58,12 +58,12 @@ const ALL_FAQ: FaqEntry[] = [
   {
     id: "service-plan",
     q: `What does the ${PLAN_PRICE}/month ${SERVICE_PLAN.name} cover?`,
-    a: `Regular maintenance on your rental: tires, brakes and reefer engine oil changes, for normal wear. It's optional. Add it when you apply and it's billed with your rent. Without it, routine maintenance is yours, as under any trailer lease. ${SERVICE_PLAN.scope}`,
+    a: `Regular maintenance on your rental: ${servicePlanWork()}, for normal wear. It's optional. Add it when you apply and it's billed with your rent. Without it, routine maintenance is yours, as under any trailer lease. ${SERVICE_PLAN.scope}`,
   },
   {
     id: "still-pay",
     q: "What do I still pay for?",
-    a: RENTER_PAYS,
+    a: renterPays(),
   },
   {
     id: "reefer-units",

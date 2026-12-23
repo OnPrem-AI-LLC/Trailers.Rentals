@@ -8,7 +8,7 @@
 // Inwood, WV, five miles north of the state line at I-81 exit 5.
 
 import { YARD } from "./constants";
-import { FIRST_PAYMENT_RULE, firstPaymentBreakdown, LIST_PRICE_CENTS, RENTER_PAYS, REEFER_UNIT, SERVICE_PLAN, formatCents } from "./pricing";
+import { FIRST_PAYMENT_RULE, firstPaymentBreakdown, LIST_PRICE_CENTS, REEFER_UNIT, SERVICE_PLAN, formatCents, renterPays, servicePlanWork } from "./pricing";
 import { BRAND } from "./seo";
 
 export interface GuideSection {
@@ -69,7 +69,7 @@ export const VIRGINIA_GUIDE: Guide = {
     {
       heading: "What a Virginia carrier pays",
       paragraphs: [
-        `${RATE} a month for the trailer. That number is the invoice: no mileage charge, no reefer engine-hour charge, no setup or admin fee, no fuel surcharge. ${FIRST_PAYMENT_RULE} If you want tires, brakes and reefer engine oil changes handled, the optional ${SERVICE_PLAN.name} is ${PLAN} a month.`,
+        `${RATE} a month for the trailer. That number is the invoice: no mileage charge, no reefer engine-hour charge, no setup or admin fee, no fuel surcharge. ${FIRST_PAYMENT_RULE} If you want ${servicePlanWork("reefer")} handled, the optional ${SERVICE_PLAN.name} is ${PLAN} a month.`,
         "It is month to month with 30 days' notice to end, and there is no fleet minimum. One truck is enough.",
       ],
     },
@@ -113,7 +113,7 @@ export const COST_GUIDE: Guide = {
           ["Setup, origination or admin fees", "None"],
           ["Fuel surcharge", "None"],
           ["Security deposit", `One month's rent, ${DEPOSIT}, refundable`],
-          [`${SERVICE_PLAN.name}, optional`, `${PLAN} a month: tires, brakes, reefer engine oil changes`],
+          [`${SERVICE_PLAN.name}, optional`, `${PLAN} a month: ${servicePlanWork("reefer")}`],
           ["Term", "Month to month, 30 days' notice to end"],
         ],
       },
@@ -141,7 +141,7 @@ export const COST_GUIDE: Guide = {
       heading: "A year, worked out",
       paragraphs: [
         `Twelve months at ${RATE} is ${YEAR}. With the ${SERVICE_PLAN.name} it is ${YEAR_WITH_PLAN}. Neither figure moves with the hour meter or the odometer, so you can price a lane before you run it.`,
-        `What you still pay: ${RENTER_PAYS}`,
+        `What you still pay: ${renterPays("reefer")}`,
       ],
     },
   ],

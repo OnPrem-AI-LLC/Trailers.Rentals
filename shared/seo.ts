@@ -8,7 +8,7 @@
 // so copy names both, and the I-81 corridor towns renters drive in from.
 
 import { YARD } from "./constants";
-import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents } from "./pricing";
+import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, servicePlanWork } from "./pricing";
 import type { ListedRate, RentableType } from "./pricing";
 import { formatPrice } from "./trailer-format";
 
@@ -209,7 +209,7 @@ export const LANDINGS: Record<RentableType, Landing> = {
       "Roll-up or swing rear doors",
       "Unlimited miles, no mileage fees",
     ],
-    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: tires, brakes and reefer engine oil changes, on us. Add it when you apply; it's billed with the rent.`,
+    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: ${servicePlanWork("reefer")}. Add it when you apply; it's billed with the rent.`,
     faq: ["rates", "reefer-cost", "month-to-month", "engine-hours", "reefer-units", "service-plan", "upfront", "where"],
   },
   dry_van: {
@@ -239,7 +239,7 @@ export const LANDINGS: Record<RentableType, Landing> = {
       "Swing rear doors",
       "Unlimited miles, no mileage fees",
     ],
-    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: tires and brakes, on us (a dry van has no reefer, so the oil-change part doesn't apply). Add it when you apply; it's billed with the rent.`,
+    plan: `Optional ${SERVICE_PLAN.name}, ${PLAN_RATE}/month: ${servicePlanWork("dry_van")}. Add it when you apply; it's billed with the rent.`,
     faq: ["rates", "dry-vans", "month-to-month", "mileage", "service-plan", "upfront", "where"],
   },
 };

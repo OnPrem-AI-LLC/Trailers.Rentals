@@ -74,13 +74,26 @@ export const REEFER_UNIT_NOTE = "Thermo King's current trailer platform, EPA Tie
 export const SERVICE_PLAN = {
   name: "Service Plan",
   monthlyCents: 25000, // $250/month
-  covers: ["Tires", "Brakes", "Reefer engine oil changes"],
-  // One line for cards, rows and emails.
-  summary: "Tires, brakes and reefer engine oil changes, on us.",
+  covers: ["Tires", "Brakes", "Engine oil changes on reefers"],
   // Where the plan stops, stated wherever it is offered.
   scope:
     "Regular maintenance for normal wear. Damage from accidents, road hazards or misuse is repaired at the renter's cost, as under any rental.",
 } as const;
+
+/**
+ * What the plan covers on this type of trailer, as a phrase for mid-sentence.
+ * Only a reefer has an engine. Without a type (copy for both), it says so.
+ */
+export function servicePlanWork(type?: string | null): string {
+  if (!type) return "tires and brakes, plus engine oil changes on reefers";
+  return type === "reefer" ? "tires, brakes and reefer engine oil changes" : "tires and brakes";
+}
+
+/** The same as one line for cards, rows and emails. */
+export function servicePlanSummary(type?: string | null): string {
+  const work = servicePlanWork(type);
+  return `${work.charAt(0).toUpperCase()}${work.slice(1)}.`;
+}
 
 // What the flat rate covers, in the order the site lists it.
 export const RATE_INCLUDES = [
@@ -101,9 +114,12 @@ export const NEVER_BILLED = [
 ] as const;
 
 // The whole list of what a renter still pays, so "no surprise fees" is a
-// promise and not a slogan. Mirrors the rental agreement.
-export const RENTER_PAYS =
-  "Reefer fuel, your own insurance, damage beyond normal wear, and a 5% late fee on a payment more than 10 days late. That is the whole list.";
+// promise and not a slogan. Mirrors the rental agreement. A page about dry
+// vans leaves the fuel out: there is nothing on one that burns any.
+export function renterPays(type?: string | null): string {
+  const yours = !type || type === "reefer" ? "Reefer fuel, your own insurance" : "Your own insurance";
+  return `${yours}, damage beyond normal wear, and a 5% late fee on a payment more than 10 days late. That is the whole list.`;
+}
 
 export interface PricedRental {
   monthlyRate: number;

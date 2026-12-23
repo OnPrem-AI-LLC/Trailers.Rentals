@@ -15,7 +15,7 @@ import { HEAD_ONLY_PAGES, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WH
 import type { Landing, PageHead } from "@shared/seo";
 import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import type { Guide } from "@shared/guides";
-import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
+import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, formatCents, listedRates, ratesPhrase, renterPays, servicePlanSummary, servicePlanWork } from "@shared/pricing";
 import {
   formatTrailerAlt,
   formatTrailerName,
@@ -30,7 +30,7 @@ const SITE = COMPANY.siteUrl;
 const BRAND = COMPANY.name;
 const DEPOSIT = FIRST_PAYMENT_RULE;
 const REVIEW = "Applications are typically reviewed within 24 hours.";
-const PLAN = `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers tires, brakes and reefer engine oil changes.`;
+const PLAN = `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers ${servicePlanWork()}.`;
 
 // "reefers $1,790/month and dry vans $1,390/month", read from listed inventory;
 // null when nothing is listed or prices are mixed, and the copy goes generic.
@@ -174,7 +174,7 @@ function businessLd(trailers: PublicTrailer[]) {
       {
         "@type": "Offer",
         name: `${SERVICE_PLAN.name} (optional add-on to any rental)`,
-        description: `${SERVICE_PLAN.summary} ${SERVICE_PLAN.scope}`,
+        description: `${servicePlanSummary()} ${SERVICE_PLAN.scope}`,
         priceCurrency: "USD",
         price: (SERVICE_PLAN.monthlyCents / 100).toFixed(2),
         priceSpecification: {
@@ -310,7 +310,7 @@ function unitLine(t: PublicTrailer): string {
 }
 
 function contactLines(): string {
-  return `<p class="muted">${escapeHtml(BRAND)} · Yard: ${escapeHtml(YARD.fullAddress)}, ${escapeHtml(YARD.landmark)} · ${escapeHtml(COMPANY.hours)} · <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> · Mail: ${escapeHtml(COMPANY.fullAddress)}</p>
+  return `<p class="muted">${escapeHtml(BRAND)} · Yard: ${escapeHtml(YARD.fullAddress)}, ${escapeHtml(YARD.landmark)} · ${escapeHtml(COMPANY.hours)} · <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> · Mailing address: ${escapeHtml(COMPANY.fullAddress)}</p>
 <p class="muted">For agents and developers: JSON inventory at <a href="/api/trailers">/api/trailers</a>, <a href="/sitemap.xml">sitemap.xml</a>, <a href="/llms.txt">llms.txt</a>.</p>`;
 }
 
@@ -331,9 +331,9 @@ ${units}
 <ul>
 ${RATE_INCLUDES.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 </ul>
-<p>What you still pay: ${escapeHtml(RENTER_PAYS)}</p>
+<p>What you still pay: ${escapeHtml(renterPays())}</p>
 <h2>Optional ${escapeHtml(SERVICE_PLAN.name)}: ${escapeHtml(formatCents(SERVICE_PLAN.monthlyCents))}/month</h2>
-<p>${escapeHtml(SERVICE_PLAN.summary)} ${escapeHtml(SERVICE_PLAN.scope)} Add it on the application; it is billed with the rent.</p>
+<p>${escapeHtml(servicePlanSummary())} ${escapeHtml(SERVICE_PLAN.scope)} Add it on the application; it is billed with the rent.</p>
 <h2>Reefer units</h2>
 <p>Every refrigerated trailer runs a ${escapeHtml(REEFER_UNIT)} unit. ${escapeHtml(REEFER_UNIT_NOTE)} Engine hours are included in the rate.</p>
 <h2>Trailer rentals for the I-81 corridor</h2>
@@ -451,7 +451,7 @@ ${unitsHtml}
 <ul>
 ${includes.map(li).join("\n")}
 </ul>
-<p>What you still pay: ${escapeHtml(RENTER_PAYS)}</p>
+<p>What you still pay: ${escapeHtml(renterPays(page.type))}</p>
 <p>${escapeHtml(page.plan)}</p>
 ${page.body.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n")}
 <h2>On the lot</h2>
@@ -624,8 +624,8 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 - Mileage fees: none
 - Reefer engine hours: included in the monthly rate (an hourly rate would be shown on the unit if one were ever set)
 - ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; monthly billing starts 30 days later
-- Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month, chosen on the application and billed with the rent. ${SERVICE_PLAN.summary} ${SERVICE_PLAN.scope}
-- What the renter still pays: ${RENTER_PAYS}
+- Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month, chosen on the application and billed with the rent. ${servicePlanSummary()} ${SERVICE_PLAN.scope}
+- What the renter still pays: ${renterPays()}
 - Term: month to month, 30 days' notice to end. No fleet minimum
 - Application fee: none
 - Reefer units: every refrigerated trailer runs a ${REEFER_UNIT} unit (${REEFER_UNIT_NOTE.replace(/\.$/, "")})

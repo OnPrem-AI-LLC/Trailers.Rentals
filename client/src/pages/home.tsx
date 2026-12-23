@@ -21,7 +21,7 @@ import { formatTypeLabel, formatPrice } from "@/lib/trailer-utils";
 import type { PublicTrailer, Testimonial } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { FAQ } from "@shared/faq";
-import { SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, NEVER_BILLED, RENTER_PAYS, formatCents, listedRates } from "@shared/pricing";
+import { SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, NEVER_BILLED, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
 import type { ListedRate } from "@shared/pricing";
 import { LANDING_LIST, MARKET, SERVICE_AREA, homeTitle } from "@shared/seo";
 import { usePageTitle } from "@/hooks/use-page-title";
@@ -351,7 +351,7 @@ export default function Home() {
                 ))}
               </ul>
               <p className="text-xs text-muted-foreground mt-5 leading-relaxed border-t border-border pt-4">
-                <span className="font-semibold text-foreground">What you still pay:</span> {RENTER_PAYS}
+                <span className="font-semibold text-foreground">What you still pay:</span> {renterPays()}
               </p>
             </div>
 
@@ -364,7 +364,7 @@ export default function Home() {
                 <span className="text-3xl font-black">{formatCents(SERVICE_PLAN.monthlyCents)}</span>
                 <span className="text-muted-foreground text-sm">/month</span>
               </div>
-              <p className="text-sm text-foreground mb-3">{SERVICE_PLAN.summary}</p>
+              <p className="text-sm text-foreground mb-3">{servicePlanSummary()}</p>
               <p className="text-sm text-muted-foreground leading-relaxed mb-4">
                 Tires and brakes are the two biggest surprise bills on a trailer. For {formatCents(SERVICE_PLAN.monthlyCents)} a month they stop being surprises.
               </p>

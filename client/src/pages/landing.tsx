@@ -11,7 +11,7 @@ import { ArrowRight, Check, CheckCircle2, MapPin, Snowflake, Truck, Users, Wrenc
 import type { PublicTrailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { faqById } from "@shared/faq";
-import { LIST_PRICE_CENTS, RATE_INCLUDES, RENTER_PAYS, SERVICE_PLAN, formatCents, listedRates } from "@shared/pricing";
+import { LIST_PRICE_CENTS, RATE_INCLUDES, SERVICE_PLAN, formatCents, listedRates, renterPays } from "@shared/pricing";
 import type { RentableType } from "@shared/pricing";
 import { LANDINGS, LANDING_LIST, MARKET, SERVICE_AREA } from "@shared/seo";
 import { usePageTitle } from "@/hooks/use-page-title";
@@ -155,7 +155,7 @@ export default function LandingPage({ type }: { type: RentableType }) {
                 ))}
               </ul>
               <p className="text-xs text-muted-foreground mt-5 leading-relaxed border-t border-border pt-4">
-                <span className="font-semibold text-foreground">What you still pay:</span> {RENTER_PAYS}
+                <span className="font-semibold text-foreground">What you still pay:</span> {renterPays(type)}
               </p>
             </div>
 
