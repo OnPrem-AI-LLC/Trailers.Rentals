@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { Switch, Route, useLocation } from "wouter";
 import { staticTitleForPath } from "@shared/seo";
 import { queryClient } from "./lib/queryClient";
@@ -63,6 +63,22 @@ function Router() {
     // Guide pages title themselves.
     const title = guideForPath(location) ? null : staticTitleForPath(location);
     if (title) document.title = title;
+  }, [location]);
+
+  // A new page opens at its top, not at the scroll position of the link that
+  // led there. Back and forward keep the browser's own position.
+  const viaHistory = useRef(false);
+  const lastPath = useRef(location);
+  useEffect(() => {
+    // A jump to a section fires popstate too; only a change of page counts.
+    const onPop = () => { viaHistory.current = window.location.pathname !== lastPath.current; };
+    window.addEventListener("popstate", onPop, true);
+    return () => window.removeEventListener("popstate", onPop, true);
+  }, []);
+  useEffect(() => {
+    if (!viaHistory.current && !window.location.hash) window.scrollTo({ top: 0, behavior: "instant" });
+    viaHistory.current = false;
+    lastPath.current = location;
   }, [location]);
 
   return (

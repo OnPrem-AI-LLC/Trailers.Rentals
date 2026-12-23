@@ -1,177 +1,158 @@
+import { Fragment, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/components/ui/button";
-import { LogOut, LayoutDashboard, Settings, Truck, Menu, X } from "lucide-react";
+import { LogOut, Menu, X } from "lucide-react";
+import { COMPANY, YARD } from "@shared/constants";
 import { LANDING_LIST } from "@shared/seo";
-import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
-import { useState } from "react";
+import { LogoPlate, PinstripeRule, RentButton, SectionLink } from "@/components/brand";
+import { cn } from "@/lib/utils";
+
+const NAV = [
+  { href: "/#trailers", label: "Trailers" },
+  ...LANDING_LIST.map((l) => ({ href: l.path, label: l.nav })),
+  { href: "/services", label: "Services" },
+  { href: "/jobs", label: "Hiring" },
+];
+
+const navLink =
+  "inline-flex min-h-11 items-center whitespace-nowrap text-cream underline-offset-[6px] hover:text-gilt hover:underline";
+
+const menuLink =
+  "flex min-h-12 w-full items-center border-b border-brass/50 font-label text-2xl uppercase tracking-wider text-cream hover:text-gilt";
+
+function Dot() {
+  return <i aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-gilt" />;
+}
+
+/** Nav items with a gold dot between them. */
+function Dotted({ items }: { items: ReactNode[] }) {
+  return (
+    <>
+      {items.map((item, i) => (
+        <Fragment key={i}>
+          {i > 0 && <Dot />}
+          {item}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 export default function Header() {
   const { user, isAdmin, logout } = useAuth();
   const [, navigate] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const closeMenu = () => setMobileOpen(false);
 
   const handleLogout = async () => {
     await logout();
     navigate("/");
   };
 
+  const account = user
+    ? { href: isAdmin ? "/admin" : "/dashboard", label: isAdmin ? "Admin Portal" : "Dashboard" }
+    : null;
+
+  // The name row scrolls away and the nav row stays: the negative top offset
+  // is the height of the name row, so keep the two in step.
   return (
-    <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur-sm">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          {/* Logo */}
-          <Link href="/" className="flex items-center gap-3 group">
-            <img
-              src={logoPath}
-              alt="Deluxe Logistics"
-              className="logo-eagle"
-            />
-            <div>
-              <div className="text-lg font-black tracking-widest text-foreground group-hover:text-primary transition-colors">
-                DELUXE
-              </div>
-              <div className="text-[10px] font-semibold tracking-[0.2em] text-muted-foreground -mt-0.5">
-                LOGISTICS INC.
-              </div>
-            </div>
+    <header className="band sticky -top-[84px] z-50 md:-top-[96px]">
+      <div className="mx-auto max-w-[1200px] px-4 sm:px-5">
+        <div className="flex h-[84px] items-center justify-between gap-4 md:h-[96px]">
+          <Link href="/" className="flex min-w-0 items-center gap-3 text-cream sm:gap-3.5">
+            <LogoPlate className="w-[78px] border-2 border-brass p-1 md:w-[96px]" />
+            <span className="min-w-0">
+              <span className="block font-display text-[clamp(1.0625rem,2.75vw,2.0625rem)] uppercase leading-[1.1]">{COMPANY.name}</span>
+              <span className="mt-1 block font-label text-[clamp(1.1875rem,2vw,1.5625rem)] uppercase leading-[1.1] tracking-[0.09em] text-gilt">
+                {YARD.cityState} · I-81 Exit 5
+              </span>
+            </span>
           </Link>
+          <RentButton href="/#trailers" tone="gold" className="hidden px-6 md:inline-flex">
+            Rent a trailer
+          </RentButton>
+        </div>
 
-          {/* Desktop Nav */}
-          <nav className="hidden md:flex items-center gap-1">
-            <Link href="/#trailers">
-              <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-2">
-                <Truck className="w-4 h-4" />
-                Trailers
-              </Button>
-            </Link>
-            {LANDING_LIST.map((l) => (
-              <Link key={l.path} href={l.path}>
-                <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                  {l.nav}
-                </Button>
-              </Link>
-            ))}
-            <Link href="/services">
-              <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                Services
-              </Button>
-            </Link>
-            <Link href="/jobs">
-              <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                Hiring
-              </Button>
-            </Link>
-
-            <div className="w-px h-5 bg-border mx-2" />
-
-            {user ? (
-              <>
-                {isAdmin ? (
-                  <Link href="/admin">
-                    <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-2">
-                      <Settings className="w-4 h-4" />
-                      Admin Portal
-                    </Button>
-                  </Link>
-                ) : (
-                  <Link href="/dashboard">
-                    <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-2">
-                      <LayoutDashboard className="w-4 h-4" />
-                      Dashboard
-                    </Button>
-                  </Link>
-                )}
-                <div className="flex items-center gap-2 ml-2">
-                  <span className="text-xs text-muted-foreground">
-                    {user.firstName}
+        <div className="flex items-center justify-between gap-3 border-t border-brass py-1.5 md:py-0">
+          {/* Desktop nav */}
+          <nav
+            aria-label="Main"
+            className="hidden w-full items-center gap-2.5 font-label text-xl uppercase tracking-[0.07em] md:flex lg:gap-4 lg:text-[1.4375rem]"
+          >
+            <Dotted
+              items={NAV.map((n) => (
+                <SectionLink key={n.href} href={n.href} className={navLink}>{n.label}</SectionLink>
+              ))}
+            />
+            <span className="ml-auto flex items-center gap-2.5 lg:gap-4">
+              {account ? (
+                <>
+                  <Link href={account.href} className={navLink}>{account.label}</Link>
+                  <span className="hidden max-w-[10rem] truncate font-sans text-sm normal-case tracking-normal text-muted-foreground lg:inline">
+                    {user!.firstName}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
+                  <button
+                    type="button"
                     onClick={handleLogout}
-                    className="text-muted-foreground hover:text-destructive h-8 w-8"
+                    className="grid h-11 w-11 place-items-center text-cream hover:text-gilt"
                     title="Sign out"
                     aria-label="Sign out"
                   >
-                    <LogOut className="w-4 h-4" />
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Link href="/signup">
-                  <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
-                    Create Account
-                  </Button>
-                </Link>
-                <Link href="/login">
-                  <Button size="sm" className="bg-primary hover:bg-primary/90 text-white">
-                    Sign In
-                  </Button>
-                </Link>
-              </>
-            )}
+                    <LogOut className="h-5 w-5" />
+                  </button>
+                </>
+              ) : (
+                <Dotted
+                  items={[
+                    <Link key="signup" href="/signup" className={navLink}>Create Account</Link>,
+                    <Link key="login" href="/login" className={navLink}>Sign In</Link>,
+                  ]}
+                />
+              )}
+            </span>
           </nav>
 
-          {/* Mobile menu toggle */}
+          {/* Phone: menu on the left, rent on the right */}
           <button
-            className="md:hidden text-muted-foreground"
+            type="button"
+            className="-ml-1 inline-flex min-h-11 items-center gap-2 px-1 font-label text-2xl uppercase tracking-wider text-cream md:hidden"
             onClick={() => setMobileOpen(!mobileOpen)}
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-menu"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
           >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+            Menu
           </button>
+          <RentButton href="/#trailers" tone="gold" onClick={closeMenu} className="h-12 px-5 text-2xl md:hidden">
+            Rent a trailer
+          </RentButton>
         </div>
 
-        {/* Mobile Nav */}
+        {/* Mobile nav */}
         {mobileOpen && (
-          <div className="md:hidden py-3 border-t border-border space-y-1">
-            <Link href="/#trailers" onClick={() => setMobileOpen(false)}>
-              <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
-                <Truck className="w-4 h-4" /> Trailers
-              </div>
-            </Link>
-            {LANDING_LIST.map((l) => (
-              <Link key={l.path} href={l.path} onClick={() => setMobileOpen(false)}>
-                <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">{l.nav}</div>
-              </Link>
+          <nav id="mobile-menu" aria-label="Menu" className="max-h-[calc(100dvh-9.5rem)] overflow-y-auto border-t border-brass pb-3 md:hidden">
+            {NAV.map((n) => (
+              <SectionLink key={n.href} href={n.href} onClick={closeMenu} className={menuLink}>{n.label}</SectionLink>
             ))}
-            <Link href="/services" onClick={() => setMobileOpen(false)}>
-              <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">Services</div>
-            </Link>
-            <Link href="/jobs" onClick={() => setMobileOpen(false)}>
-              <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">Hiring</div>
-            </Link>
-            {user ? (
+            {account ? (
               <>
-                <Link href={isAdmin ? "/admin" : "/dashboard"} onClick={() => setMobileOpen(false)}>
-                  <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
-                    {isAdmin ? "Admin Portal" : "Dashboard"}
-                  </div>
-                </Link>
-                <button
-                  onClick={() => { handleLogout(); setMobileOpen(false); }}
-                  className="w-full text-left px-3 py-2 text-sm text-destructive hover:text-destructive/80"
-                >
+                <Link href={account.href} onClick={closeMenu} className={menuLink}>{account.label}</Link>
+                <button type="button" onClick={() => { handleLogout(); closeMenu(); }} className={cn(menuLink, "text-gilt")}>
                   Sign Out
                 </button>
               </>
             ) : (
               <>
-                <Link href="/signup" onClick={() => setMobileOpen(false)}>
-                  <div className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
-                    Create Account
-                  </div>
-                </Link>
-                <Link href="/login" onClick={() => setMobileOpen(false)}>
-                  <div className="px-3 py-2 text-sm font-medium text-primary">Sign In</div>
-                </Link>
+                <Link href="/signup" onClick={closeMenu} className={menuLink}>Create Account</Link>
+                <Link href="/login" onClick={closeMenu} className={cn(menuLink, "text-gilt")}>Sign In</Link>
               </>
             )}
-          </div>
+          </nav>
         )}
       </div>
+      <PinstripeRule />
     </header>
   );
 }

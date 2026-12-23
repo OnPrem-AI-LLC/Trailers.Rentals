@@ -9,7 +9,7 @@ interface TrailerGalleryProps {
   type: string;
 }
 
-// Main image with arrows, dots and thumbnails. Shared by the unit page and
+// Main image with arrows, a count and thumbnails. Shared by the unit page and
 // the quick-view dialog on the home page.
 export default function TrailerGallery({ photos, name, type }: TrailerGalleryProps) {
   const [activeIdx, setActiveIdx] = useState(0);
@@ -24,17 +24,13 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
 
   return (
     <div className="space-y-3">
-      <div className="relative aspect-[4/3] bg-card border border-border rounded-xl overflow-hidden group">
+      <div className="relative aspect-[4/3] border-4 border-maroon bg-secondary overflow-hidden group">
         {active ? (
-          <img src={active.url} alt={name} className="w-full h-full object-cover transition-all duration-300" />
+          <img src={active.url} alt={name} className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-muted-foreground">
-            {type === "reefer" ? (
-              <Thermometer className="w-16 h-16 opacity-20" />
-            ) : (
-              <Package className="w-16 h-16 opacity-20" />
-            )}
-            <span className="text-xs">Photos coming soon</span>
+            {type === "reefer" ? <Thermometer className="w-12 h-12" /> : <Package className="w-12 h-12" />}
+            <span className="lettering text-2xl">Photos coming soon</span>
           </div>
         )}
         {sorted.length > 1 && (
@@ -42,36 +38,28 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
             <button
               type="button"
               onClick={prev}
-              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              className="absolute left-0 top-1/2 grid h-12 w-11 -translate-y-1/2 place-items-center bg-maroon text-cream hover:text-gilt"
               aria-label="Previous photo"
             >
-              <ChevronLeft className="w-5 h-5" />
+              <ChevronLeft className="w-6 h-6" />
             </button>
             <button
               type="button"
               onClick={next}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              className="absolute right-0 top-1/2 grid h-12 w-11 -translate-y-1/2 place-items-center bg-maroon text-cream hover:text-gilt"
               aria-label="Next photo"
             >
-              <ChevronRight className="w-5 h-5" />
+              <ChevronRight className="w-6 h-6" />
             </button>
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1.5">
-              {sorted.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setActiveIdx(i)}
-                  className={`w-1.5 h-1.5 rounded-full transition-colors ${i === activeIdx ? "bg-white" : "bg-white/40"}`}
-                  aria-label={`Photo ${i + 1}`}
-                />
-              ))}
-            </div>
+            <span className="absolute bottom-0 right-0 bg-maroon px-2.5 py-1.5 font-label text-lg leading-none tracking-wider text-cream" aria-live="polite">
+              {activeIdx + 1} of {sorted.length}
+            </span>
           </>
         )}
       </div>
 
       {active && isRepresentativePhoto(active.url) && (
-        <p className="text-xs text-muted-foreground leading-snug">{REPRESENTATIVE_PHOTO_NOTE}</p>
+        <p className="text-sm text-muted-foreground leading-snug">{REPRESENTATIVE_PHOTO_NOTE}</p>
       )}
 
       {sorted.length > 1 && (
@@ -81,8 +69,9 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
               key={photo.id}
               type="button"
               onClick={() => setActiveIdx(i)}
-              className={`aspect-square rounded-lg overflow-hidden border-2 transition-colors ${
-                i === activeIdx ? "border-primary" : "border-border hover:border-primary/50"
+              aria-current={i === activeIdx}
+              className={`aspect-square overflow-hidden border-[3px] ${
+                i === activeIdx ? "border-primary" : "border-border hover:border-brass"
               }`}
             >
               <img src={photo.url} alt={`${name}, view ${i + 1}`} className="w-full h-full object-cover" />

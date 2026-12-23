@@ -5,25 +5,33 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-label font-normal uppercase leading-none tracking-wider transition-colors disabled:pointer-events-none disabled:opacity-60 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "bg-primary text-primary-foreground hover:bg-primary/85",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+          "bg-destructive text-destructive-foreground hover:bg-destructive/85",
         outline:
-          "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
+          "border-2 border-primary bg-transparent text-primary hover:bg-accent hover:text-accent-foreground",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+          "border border-input bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground",
+        ghost: "text-primary hover:bg-accent hover:text-accent-foreground",
+        link: "text-primary underline underline-offset-4 hover:decoration-2",
+        // The strongest button on the page: solid, with an engraved line inside
+        // the edge. Maroon on paper; turns gold by itself inside a Band.
+        rent: "keyline bg-primary text-primary-foreground hover:brightness-125",
+        // The same in gold, wherever it is placed.
+        "rent-gold":
+          "keyline bg-gold text-ink [--keyline-ground:hsl(var(--gold))] [--keyline:var(--ink)] hover:brightness-110",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        sm: "h-9 rounded-md px-3",
-        lg: "h-11 rounded-md px-8",
-        icon: "h-10 w-10",
+        default: "h-11 px-4 text-xl",
+        sm: "h-11 px-3 text-lg md:h-9",
+        lg: "h-14 px-8 text-[1.75rem]",
+        // Full-size rent button: "Rent this trailer".
+        xl: "min-h-[58px] px-6 py-1.5 text-[1.9375rem]",
+        icon: "h-11 w-11",
       },
     },
     defaultVariants: {

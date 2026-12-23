@@ -1,6 +1,6 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
+import type { ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,9 +11,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
+import { Band, Panel, PinstripeRule, PricePlate, RateLine, RentButton, SectionHeading } from "@/components/brand";
 import TrailerCard from "@/components/trailer-card";
 import TrailerQuickView from "@/components/trailer-quick-view";
-import { ArrowDown, ArrowRight, Zap, DollarSign, Truck, Star, Send, CheckCircle2, Clock, Mail, MapPin, Filter, Check, X, Wrench, Snowflake, CalendarDays } from "lucide-react";
+import { Star } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -21,28 +22,27 @@ import { formatTypeLabel, formatPrice } from "@/lib/trailer-utils";
 import type { PublicTrailer, Testimonial } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { FAQ } from "@shared/faq";
-import { SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, NEVER_BILLED, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
-import type { ListedRate } from "@shared/pricing";
-import { LANDING_LIST, MARKET, SERVICE_AREA, homeTitle } from "@shared/seo";
+import { FIRST_PAYMENT_RULE, NEVER_BILLED, RATE_INCLUDES, RATE_LABELS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
+import type { RentableType } from "@shared/pricing";
+import { HOME, LANDINGS, LANDING_LIST, SERVICE_AREA, homeTitle } from "@shared/seo";
+import { scrollToHash } from "@/lib/scroll-to-hash";
 import { usePageTitle } from "@/hooks/use-page-title";
 
-// The hero pills. The rates come from live inventory, so the numbers can never go stale.
-const PRICE_PILL = {
-  reefer: { icon: DollarSign, detail: "Flat, engine hours included" },
-  dry_van: { icon: Truck, detail: "Flat, unlimited miles" },
-} as const;
+// Under the price on each plate. The rates come from live inventory, so the numbers can never go stale.
+const PLATE_NOTE: Record<RentableType, [string, string]> = {
+  reefer: ["Reefer engine hours included.", `${REEFER_UNIT} on every one.`],
+  dry_van: ["Unlimited miles.", "Month to month, 30 days' notice."],
+};
 
-function valueProps(rates: ListedRate[]) {
-  const prices = rates.length
-    ? rates.map((r) => ({ icon: PRICE_PILL[r.type].icon, label: `${r.plural} ${formatPrice(r.cents)}/mo`, detail: PRICE_PILL[r.type].detail }))
-    : [{ icon: DollarSign, label: "One flat rate per trailer", detail: "Reefer engine hours included" }];
-  return [
-    ...prices,
-    // With both rates on show, unlimited miles is already said under the dry van.
-    ...(prices.length < 2 ? [{ icon: Zap, label: "No mileage fees", detail: "Unlimited miles" }] : []),
-    { icon: CalendarDays, label: "Month to month", detail: "No long lease, no fleet minimum" },
-    { icon: Snowflake, label: REEFER_UNIT, detail: "On every reefer" },
-  ];
+/** "9 available now: 7 reefers and 2 dry vans." */
+function availabilityLine(units: PublicTrailer[]): string {
+  const counts = RATE_LABELS.map((l) => ({ ...l, n: units.filter((u) => u.type === l.type).length })).filter((c) => c.n > 0);
+  const listed = counts.reduce((sum, c) => sum + c.n, 0);
+  const split =
+    counts.length > 1 && listed === units.length
+      ? `: ${counts.map((c) => `${c.n} ${(c.n === 1 ? c.singular : c.plural).toLowerCase()}`).join(" and ")}`
+      : "";
+  return `${units.length} available now${split}.`;
 }
 
 const contactSchema = z.object({
@@ -60,12 +60,64 @@ function StarRating({ rating = 5 }: { rating?: number | null }) {
       {Array.from({ length: 5 }).map((_, i) => (
         <Star
           key={i}
-          className={`w-3.5 h-3.5 ${i < (rating ?? 5) ? "fill-primary text-primary" : "fill-muted text-muted"}`}
+          className={`w-5 h-5 ${i < (rating ?? 5) ? "fill-brass text-brass" : "fill-transparent text-brass"}`}
         />
       ))}
     </div>
   );
 }
+
+const LETTERED = { fontFamily: "var(--font-display)", fontSize: 82 };
+
+/** The painted sign: slab capitals with a brass drop shade, "for" in script. Drawn as SVG so it fills its column at any width. */
+function LetteredSign() {
+  const words = (dx: number, dy: number) => (
+    <>
+      <text x={dx} y={65 + dy} textLength={376} lengthAdjust="spacingAndGlyphs">TRAILERS</text>
+      <text x={483 + dx} y={65 + dy} textLength={207} lengthAdjust="spacingAndGlyphs">RENT</text>
+    </>
+  );
+  return (
+    <svg viewBox="0 0 694 76" aria-hidden="true" className="block h-auto w-full overflow-visible">
+      <g style={LETTERED} className="fill-brass">{words(5, 4)}</g>
+      <g style={LETTERED} className="fill-maroon stroke-background" strokeWidth={4} paintOrder="stroke">{words(0, 0)}</g>
+      <text x={386} y={58} textLength={86} lengthAdjust="spacingAndGlyphs" style={{ fontFamily: "var(--font-script)", fontSize: 68 }} className="fill-maroon">for</text>
+    </svg>
+  );
+}
+
+function PaintedStar() {
+  return (
+    <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" className="shrink-0 fill-rule">
+      <path d="M12 1l3.2 7.4 8 .7-6.1 5.3 1.9 7.8L12 18l-7 4.2 1.9-7.8L.8 9.1l8-.7z" />
+    </svg>
+  );
+}
+
+/** A column of the rate sheet: lettered head over a heavy rule. */
+function SheetColumn({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <h3 className="lettering border-b-[3px] border-maroon pb-1.5 text-[1.8125rem]">{title}</h3>
+      <div className="mt-1.5 text-[1.0625rem]">{children}</div>
+    </div>
+  );
+}
+
+function DashList({ items }: { items: readonly string[] }) {
+  return (
+    <ul>
+      {items.map((line) => (
+        <li key={line} className="flex gap-2.5 py-1.5 leading-snug">
+          <span aria-hidden="true" className="mt-2.5 h-[3px] w-[18px] shrink-0 bg-rule" />
+          {line}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const column = "mx-auto max-w-[1200px] px-5";
 
 export default function Home() {
   const { toast } = useToast();
@@ -120,6 +172,14 @@ export default function Home() {
     });
   }, [allAvailable, filterType, filterLocation]);
 
+  // Arriving from another page at /#trailers: the section exists only now.
+  useEffect(() => {
+    scrollToHash();
+  }, [isLoading]);
+
+  const filtered = filterType !== "all" || filterLocation !== "all";
+  const rateOf = (type: RentableType) => rates.find((r) => r.type === type);
+
   const form = useForm<ContactForm>({
     resolver: zodResolver(contactSchema),
     defaultValues: { name: "", email: "", phone: "", subject: "", message: "" },
@@ -137,89 +197,81 @@ export default function Home() {
   });
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-screen flex flex-col">
       <Header />
 
-      {/* ── Hero ──────────────────────────────────────────────────── */}
-      <section className="relative px-4 sm:px-6 lg:px-8 pt-16 pb-20 overflow-hidden">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 80% 60% at 50% -10%, hsl(352 65% 20% / 0.35), transparent)",
-          }}
-        />
-
-        <div className="max-w-7xl mx-auto relative">
-          <div className="flex items-center gap-2 mb-6">
-            <div className="w-8 h-px bg-primary" />
-            <span className="text-xs font-bold uppercase tracking-[0.25em] text-primary">
-              Reefer &amp; dry van trailer rentals · {MARKET.cityState}
+      <main className="flex-1">
+      {/* ── Hero: the sign, the two rates, the trailer ───────────── */}
+      <section className={`${column} grid gap-x-8 gap-y-3.5 pb-6 pt-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]`}>
+        <div className="min-w-0">
+          <PinstripeRule />
+          <h1 className="mb-0 mt-2.5">
+            <span className="sr-only">{HOME.sign}. </span>
+            <LetteredSign />
+            <span className="mt-2 flex items-center justify-center gap-2 sm:gap-2.5">
+              <PinstripeRule className="min-w-2 flex-1 max-sm:hidden" />
+              <PaintedStar />
+              <span className="lettering text-center text-[clamp(1.25rem,2.3vw,1.8125rem)] max-sm:!tracking-[0.02em] !leading-[1.1] text-foreground">{HOME.line}</span>
+              <PaintedStar />
+              <PinstripeRule className="min-w-2 flex-1 max-sm:hidden" />
             </span>
-          </div>
-
-          <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black leading-none tracking-tight mb-6 max-w-3xl">
-            Rent a reefer or dry van.{" "}
-            <span className="text-primary">No BS.</span>
           </h1>
-
-          <p className="text-lg text-muted-foreground max-w-xl mb-10 leading-relaxed">
-            Reefer trailer and dry van rentals from our yard in Inwood, WV, just off I-81 south of Martinsburg.
-            Flat monthly rate, reefer engine hours included, unlimited miles. The price on the listing is the price on the invoice.
-          </p>
-
-          <div className="flex flex-wrap gap-3 mb-10">
-            {valueProps(rates).map(({ icon: Icon, label, detail }) => (
-              <div key={label} className="value-pill gap-3">
-                <div className="w-7 h-7 rounded-full bg-primary/15 flex items-center justify-center flex-shrink-0">
-                  <Icon className="w-3.5 h-3.5 text-primary" />
-                </div>
-                <div>
-                  <div className="font-bold text-foreground text-xs">{label}</div>
-                  <div className="text-[11px] text-muted-foreground">{detail}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <a href="#trailers">
-              <Button size="lg" className="bg-primary hover:bg-primary/90 text-white font-bold gap-2 h-12 px-8">
-                <Truck className="w-5 h-5" />
-                Browse Available Trailers
-              </Button>
-            </a>
-            <a href="#trailers" className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors">
-              <ArrowDown className="w-4 h-4" />
-              {available.length > 0 ? `${available.length} unit${available.length !== 1 ? "s" : ""} available now` : "See availability"}
-            </a>
-          </div>
+          <p className="mt-2.5 text-balance text-center font-semibold">{HOME.lead}</p>
         </div>
+
+        <div className={`grid gap-3 ${isLoading || rates.length > 1 ? "grid-cols-2" : ""}`}>
+          {isLoading
+            ? RATE_LABELS.map((l) => <PricePlate key={l.type} label={l.plural} price={<Skeleton className="mx-auto my-2 h-10 w-3/4" />} className="min-h-[178px] sm:min-h-[310px]" />)
+            : rates.length > 0
+              ? rates.map((r) => (
+                  <PricePlate
+                    key={r.type}
+                    label={r.plural}
+                    price={formatPrice(r.cents)}
+                    per="a month, flat"
+                    note={<>{PLATE_NOTE[r.type][0]}<br />{PLATE_NOTE[r.type][1]}</>}
+                    action={
+                      <RentButton href={LANDINGS[r.type].path} className="w-full px-1 text-[1.4375rem] tracking-[0.03em] sm:text-[1.8125rem] sm:tracking-wider">{LANDINGS[r.type].cta}</RentButton>
+                    }
+                  />
+                ))
+              : (
+                  <PricePlate
+                    label="One flat rate per trailer"
+                    note={<>Reefer engine hours included.<br />Unlimited miles, month to month.</>}
+                    action={<RentButton href="/#trailers" className="w-full">Rent a trailer</RentButton>}
+                  />
+                )}
+        </div>
+
+        <figure className="bg-maroon p-1.5 sm:p-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:flex-col">
+          <div className="bg-cream p-1 sm:p-[7px] lg:relative lg:min-h-0 lg:flex-1">
+            <img
+              src="/attached_assets/5213/5213-1.jpg"
+              alt="Reefer 5213 in the yard, Deluxe Logistics Inc. lettered on its side"
+              className="block aspect-video w-full sm:aspect-[21/9] object-cover object-[50%_32%] lg:absolute lg:inset-[7px] lg:aspect-auto lg:h-[calc(100%-14px)] lg:w-[calc(100%-14px)]"
+            />
+          </div>
+          <figcaption className="lettering hidden px-1 pb-1 pt-2.5 text-center text-[1.375rem] text-cream sm:block">
+            Reefer 5213, at the yard in {YARD.city}
+          </figcaption>
+        </figure>
       </section>
 
-      <div className="h-px bg-border mx-4 sm:mx-8 lg:mx-16" />
+      {/* ── Trailer inventory ─────────────────────────────────────── */}
+      <section id="trailers" className="border-t-[5px] border-maroon bg-secondary">
+        <div className={`${column} pb-10 pt-5`}>
+          <SectionHeading
+            title={HOME.headings.units}
+            lead={allAvailable.length > 0 ? `${availabilityLine(allAvailable)} The price on the listing is the price on the invoice.` : undefined}
+          />
 
-      {/* ── Trailer Inventory ─────────────────────────────────────── */}
-      <section id="trailers" className="py-16 px-4 sm:px-6 lg:px-8 flex-1">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-            <div>
-              <h2 className="text-3xl font-black tracking-tight">Available Now</h2>
-              <p className="text-muted-foreground text-sm mt-1">
-                Ready to rent — apply online and get on the road fast
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {(types.length > 1 || locations.length > 1) && (
-                <span className="text-xs text-muted-foreground mr-1">
-                  <Filter className="w-3 h-3 inline mr-1" />
-                  Filter:
-                </span>
-              )}
+          {(types.length > 1 || locations.length > 1) && (
+            <div className="-mt-1 mb-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
+              <span className="lettering text-[1.375rem] text-heading">Show</span>
               {types.length > 1 && (
                 <Select value={filterType} onValueChange={setFilterType}>
-                  <SelectTrigger className="h-8 w-36 text-xs">
+                  <SelectTrigger className="w-40" aria-label="Trailer type">
                     <SelectValue placeholder="All types" />
                   </SelectTrigger>
                   <SelectContent>
@@ -232,7 +284,7 @@ export default function Home() {
               )}
               {locations.length > 1 && (
                 <Select value={filterLocation} onValueChange={setFilterLocation}>
-                  <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectTrigger className="w-48" aria-label="Location">
                     <SelectValue placeholder="All locations" />
                   </SelectTrigger>
                   <SelectContent>
@@ -243,52 +295,40 @@ export default function Home() {
                   </SelectContent>
                 </Select>
               )}
-              {allAvailable.length > 0 && (
-                <span className="text-xs text-muted-foreground">
-                  {available.length} of {allAvailable.length} unit{allAvailable.length !== 1 ? "s" : ""}
-                </span>
-              )}
+              <span className="text-[0.9375rem] font-semibold" aria-live="polite">
+                {available.length} of {allAvailable.length} unit{allAvailable.length !== 1 ? "s" : ""}
+              </span>
             </div>
-          </div>
+          )}
 
           {isLoading ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
               {[1, 2, 3].map((i) => (
-                <div key={i} className="bg-card border border-border rounded-xl overflow-hidden">
-                  <Skeleton className="h-48 w-full rounded-none" />
-                  <div className="p-5 space-y-3">
-                    <Skeleton className="h-5 w-2/3" />
-                    <Skeleton className="h-4 w-1/2" />
-                    <Skeleton className="h-8 w-full" />
-                  </div>
+                <div key={i} className="space-y-3">
+                  <Skeleton className="aspect-[3/2] w-full border-4 border-maroon sm:aspect-[6/5]" />
+                  <Skeleton className="h-8 w-2/3" />
+                  <Skeleton className="h-[58px] w-full" />
                 </div>
               ))}
             </div>
           ) : available.length === 0 ? (
-            <div className="text-center py-20 border border-dashed border-border rounded-xl">
-              <Truck className="w-12 h-12 text-muted-foreground/30 mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-muted-foreground mb-1">
-                {filterType !== "all" || filterLocation !== "all"
-                  ? "No trailers match your filters"
-                  : "No trailers available right now"}
+            <Panel className="mx-auto max-w-2xl text-center">
+              <h3 className="lettering mb-2 text-[1.8125rem]">
+                {filtered ? "No trailers match your filters" : "No trailers available right now"}
               </h3>
-              <p className="text-sm text-muted-foreground/70 mb-6">
-                {filterType !== "all" || filterLocation !== "all"
-                  ? "Try changing your filter selections."
-                  : "Check back soon or reach out to discuss your needs."}
+              <p className="mb-5">
+                {filtered ? "Try changing your filter selections." : "Check back soon or reach out to discuss your needs."}
               </p>
-              {filterType !== "all" || filterLocation !== "all" ? (
-                <Button variant="outline" size="sm" onClick={() => { setFilterType("all"); setFilterLocation("all"); }}>
+              {filtered ? (
+                <Button variant="outline" onClick={() => { setFilterType("all"); setFilterLocation("all"); }}>
                   Clear Filters
                 </Button>
               ) : (
-                <a href="#contact">
-                  <Button variant="outline" size="sm">Contact Us</Button>
-                </a>
+                <Button asChild><a href="#contact">Contact Us</a></Button>
               )}
-            </div>
+            </Panel>
           ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
               {available.map((trailer) => (
                 <TrailerCard key={trailer.id} trailer={trailer} onQuickView={setQuickView} />
               ))}
@@ -297,182 +337,98 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── The whole bill ───────────────────────────────────────── */}
-      <section id="pricing" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="mb-10 max-w-2xl">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-6 h-px bg-primary" />
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Pricing</span>
-            </div>
-            <h2 className="text-3xl font-black tracking-tight mb-3">
-              {rates.length
-                ? `${rates.map((r, i) => `${r.plural} ${formatPrice(r.cents)}${i === 0 ? " a month" : ""}.`).join(" ")} That's the whole bill.`
-                : "One flat rate per trailer. That's the whole bill."}
-            </h2>
-            <p className="text-muted-foreground leading-relaxed">
-              Trailer leases have a habit of billing the rent, then metering the rest: miles, reefer hours, fees.
-              Ours doesn't. The price on the listing is the price on the invoice.
-            </p>
-            <div className="flex flex-wrap gap-5 mt-4">
-              {LANDING_LIST.map((l) => (
-                <Link key={l.path} href={l.path} className="inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline">
-                  {l.cta} <ArrowRight className="w-4 h-4" />
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid lg:grid-cols-3 gap-6">
-            <div className="bg-card border border-border rounded-xl p-6">
-              <h3 className="font-bold mb-4 flex items-center gap-2">
-                <Check className="w-4 h-4 text-primary" /> Included in the rate
-              </h3>
-              <ul className="space-y-2.5">
-                {RATE_INCLUDES.map((line) => (
-                  <li key={line} className="flex items-start gap-2.5 text-sm">
-                    <Check className="w-4 h-4 text-primary mt-0.5 flex-shrink-0" />
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="bg-card border border-border rounded-xl p-6">
-              <h3 className="font-bold mb-4 flex items-center gap-2">
-                <X className="w-4 h-4 text-primary" /> Never on your invoice
-              </h3>
-              <ul className="space-y-2.5">
-                {NEVER_BILLED.map((line) => (
-                  <li key={line} className="flex items-start gap-2.5 text-sm">
-                    <X className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-                    {line}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-muted-foreground mt-5 leading-relaxed border-t border-border pt-4">
-                <span className="font-semibold text-foreground">What you still pay:</span> {renterPays()}
-              </p>
-            </div>
-
-            <div className="bg-card border border-primary/50 rounded-xl p-6 relative">
-              <span className="absolute top-4 right-4 text-[10px] font-bold uppercase tracking-[0.2em] text-primary">Optional</span>
-              <h3 className="font-bold mb-1 flex items-center gap-2">
-                <Wrench className="w-4 h-4 text-primary" /> {SERVICE_PLAN.name}
-              </h3>
-              <div className="flex items-baseline gap-1 mb-3">
-                <span className="text-3xl font-black">{formatCents(SERVICE_PLAN.monthlyCents)}</span>
-                <span className="text-muted-foreground text-sm">/month</span>
+      {/* ── How renting works ─────────────────────────────────────── */}
+      <Band>
+        <SectionHeading title={HOME.headings.how} />
+        <ol className="grid gap-x-8 gap-y-5 md:grid-cols-3">
+          {HOME.steps.map(({ title, detail }, i) => (
+            <li key={title} className="flex gap-4 border-t border-gilt pt-3.5">
+              <span aria-hidden="true" className="shrink-0 font-display text-[4.125rem] leading-[0.95] text-gilt">{i + 1}</span>
+              <div>
+                <h3 className="font-label text-[1.9375rem] font-normal uppercase leading-[1.1] tracking-[0.03em] text-foreground">{title}</h3>
+                <p className="mt-1 text-[1.0625rem] font-semibold leading-snug">{detail}</p>
               </div>
-              <p className="text-sm text-foreground mb-3">{servicePlanSummary()}</p>
-              <p className="text-sm text-muted-foreground leading-relaxed mb-4">
-                Tires and brakes are the two biggest surprise bills on a trailer. For {formatCents(SERVICE_PLAN.monthlyCents)} a month they stop being surprises.
-              </p>
-              <ul className="space-y-1.5 mb-4">
-                {SERVICE_PLAN.covers.map((item) => (
-                  <li key={item} className="flex items-center gap-2 text-sm">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                {SERVICE_PLAN.scope} Add it when you apply; it's billed with your rent.
-              </p>
-            </div>
-          </div>
+            </li>
+          ))}
+        </ol>
+        <RentButton href="/#trailers" size="xl" className="mx-auto mt-7 flex w-full max-w-[380px]">Rent a trailer</RentButton>
+      </Band>
 
-          <div className="mt-6 bg-card border border-border rounded-xl p-6 flex flex-col sm:flex-row sm:items-center gap-4">
-            <div className="w-10 h-10 rounded-lg bg-primary/15 flex items-center justify-center flex-shrink-0">
-              <Snowflake className="w-5 h-5 text-primary" />
-            </div>
-            <div>
-              <h3 className="font-bold">{REEFER_UNIT} on every reefer</h3>
-              <p className="text-sm text-muted-foreground">
-                {REEFER_UNIT_NOTE} The hours are included, so run it the way the load needs.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* ── The rate sheet ────────────────────────────────────────── */}
+      <section id="pricing" className={`${column} pb-9 pt-7`}>
+        <SectionHeading title={HOME.headings.rate} lead={FIRST_PAYMENT_RULE} />
 
-      {/* ── How It Works ─────────────────────────────────────────── */}
-      <section className="border-t border-border py-16 px-4 sm:px-6 lg:px-8 bg-card">
-        <div className="max-w-7xl mx-auto">
-          <h2 className="text-2xl font-black tracking-tight mb-10">How it works</h2>
-          <div className="grid sm:grid-cols-3 gap-8">
-            {[
-              {
-                step: "01",
-                title: "Pick your trailer",
-                detail: "Browse available inventory above. Select the unit that fits your operation.",
-              },
-              {
-                step: "02",
-                title: "Submit an application",
-                detail: "Fill out a quick form. We'll review your MC/DOT and get back to you fast.",
-              },
-              {
-                step: "03",
-                title: "Sign & get rolling",
-                detail: "Sign the agreement and make your first payment online, then pick up your trailer at our yard.",
-              },
-            ].map(({ step, title, detail }) => (
-              <div key={step} className="flex gap-4">
-                <div className="text-4xl font-black text-primary/20 leading-none select-none">{step}</div>
-                <div>
-                  <h3 className="font-bold text-foreground mb-1.5">{title}</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">{detail}</p>
-                </div>
-              </div>
+        {rates.length > 0 && (
+          <dl className="mx-auto mb-6 max-w-2xl text-xl font-semibold">
+            {rates.map((r) => (
+              <RateLine key={r.type} label={r.plural}>
+                <span className="font-display text-2xl font-normal text-foreground">{formatPrice(r.cents)}</span> a month
+              </RateLine>
             ))}
+          </dl>
+        )}
+
+        <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
+          <SheetColumn title="In the monthly rate">
+            <DashList items={RATE_INCLUDES} />
+          </SheetColumn>
+          <SheetColumn title="Never on your invoice">
+            <DashList items={NEVER_BILLED} />
+          </SheetColumn>
+        </div>
+
+        <p className="mt-5 border-t border-maroon pt-3.5 text-[1.0625rem]">
+          <strong className="font-bold text-primary">What you still pay:</strong> {renterPays()}
+        </p>
+        <p className="mt-2 text-[1.0625rem]">
+          <strong className="font-bold text-primary">{REEFER_UNIT} on every reefer:</strong> {REEFER_UNIT_NOTE} The hours are included, so run it the way the load needs.
+        </p>
+
+        <div className="mt-5 grid items-center gap-x-8 gap-y-4 border-b border-t-[3px] border-maroon py-4 md:grid-cols-[1fr_auto]">
+          <div>
+            <h3 className="lettering text-[1.8125rem] !leading-[1.1]">
+              Optional {SERVICE_PLAN.name}, {formatCents(SERVICE_PLAN.monthlyCents)} a month
+            </h3>
+            <p className="mt-1 text-[1.0625rem] font-semibold">{servicePlanSummary()}</p>
+            <p className="mt-1">
+              Tires and brakes are the two biggest surprise bills on a trailer. For {formatCents(SERVICE_PLAN.monthlyCents)} a month they stop being surprises.
+            </p>
+            <p className="mt-1 text-[0.9375rem] text-muted-foreground">
+              {SERVICE_PLAN.scope} Add it when you apply; it's billed with your rent.
+            </p>
           </div>
+          <RentButton href="/#trailers" className="w-full md:w-[320px]">Rent a trailer</RentButton>
         </div>
       </section>
 
       {/* ── Areas served ─────────────────────────────────────────── */}
-      <section id="areas" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-10 items-start">
-          <div>
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-6 h-px bg-primary" />
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Areas served</span>
-            </div>
-            <h2 className="text-2xl font-black tracking-tight mb-3">Trailer rentals for the I-81 corridor</h2>
-            <p className="text-muted-foreground leading-relaxed mb-6">{SERVICE_AREA.summary}</p>
-            <div className="flex flex-wrap gap-5">
-              {LANDING_LIST.map((l) => (
-                <Link key={l.path} href={l.path} className="inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline">
-                  {l.cta} <ArrowRight className="w-4 h-4" />
-                </Link>
-              ))}
-            </div>
-          </div>
-          <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Carriers drive in from</h3>
-            <ul className="flex flex-wrap gap-2">
-              {SERVICE_AREA.towns.map((t) => (
-                <li key={`${t.name}-${t.state}`} className="inline-flex items-center gap-1.5 text-sm bg-card border border-border rounded-full px-3 py-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-primary" /> {t.name}, {t.state}
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-muted-foreground mt-4">
-              Serving carriers across {SERVICE_AREA.states.map((s) => s.name).join(", ")}. Unlimited miles once you're on the road.
-            </p>
-          </div>
+      <section id="areas" className="border-t-[5px] border-maroon bg-secondary">
+        <div className={`${column} pb-9 pt-6`}>
+          <SectionHeading title={HOME.headings.areas} />
+          <p className="mx-auto max-w-3xl text-center text-[1.0625rem]">{SERVICE_AREA.summary}</p>
+          <h3 className="lettering mb-3 mt-6 text-center text-[1.625rem]">Carriers drive in from</h3>
+          <ul className="grid grid-cols-2 border-l border-t border-maroon bg-card sm:grid-cols-3 lg:grid-cols-6">
+            {SERVICE_AREA.towns.map((t) => (
+              <li key={`${t.name}-${t.state}`} className="border-b border-r border-maroon px-2 py-2.5 text-center font-label text-[1.375rem] leading-tight tracking-[0.03em]">
+                {t.name}, {t.state}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 text-center font-semibold">
+            Serving carriers across {SERVICE_AREA.states.map((s) => s.name).join(", ")}. Unlimited miles once you're on the road.
+          </p>
         </div>
       </section>
 
       {/* ── FAQ (the server emits this same list as FAQPage JSON-LD) ── */}
-      <section id="faq" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto">
-          <h2 className="text-2xl font-black tracking-tight mb-10">Frequently asked questions</h2>
-          <dl className="grid md:grid-cols-2 gap-x-12 gap-y-8">
+      <section id="faq" className="border-t-[5px] border-maroon">
+        <div className={`${column} pb-9 pt-6`}>
+          <SectionHeading title={HOME.headings.faq} />
+          <dl className="gap-x-12 md:columns-2">
             {FAQ.map(({ id, q, a }) => (
-              <div key={id}>
-                <dt className="font-bold text-foreground mb-1.5">{q}</dt>
-                <dd className="text-sm text-muted-foreground leading-relaxed">{a}</dd>
+              <div key={id} className="break-inside-avoid border-t border-maroon pb-5 pt-3">
+                <dt className="font-label text-2xl leading-tight tracking-[0.02em] text-heading">{q}</dt>
+                <dd className="mt-1 leading-relaxed">{a}</dd>
               </div>
             ))}
           </dl>
@@ -481,29 +437,19 @@ export default function Home() {
 
       {/* ── Testimonials ─────────────────────────────────────────── */}
       {testimonials.length > 0 && (
-        <section className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-7xl mx-auto">
-            <div className="mb-10">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="w-6 h-px bg-primary" />
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">What carriers say</span>
-              </div>
-              <h2 className="text-2xl font-black tracking-tight">Trusted by operators</h2>
-            </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <section className="border-t-[5px] border-maroon">
+          <div className={`${column} pb-9 pt-6`}>
+            <SectionHeading title="What carriers say" />
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
               {testimonials.map((t) => (
-                <div key={t.id} className="bg-card border border-border rounded-xl p-6 flex flex-col gap-4">
+                <figure key={t.id} className="flex flex-col gap-3 border-2 border-maroon bg-card p-5">
                   <StarRating rating={t.rating} />
-                  <blockquote className="text-sm text-foreground leading-relaxed flex-1">
-                    &ldquo;{t.quote}&rdquo;
-                  </blockquote>
-                  <div className="pt-2 border-t border-border">
-                    <p className="font-bold text-sm">{t.customerName}</p>
-                    {t.companyName && (
-                      <p className="text-xs text-muted-foreground">{t.companyName}</p>
-                    )}
-                  </div>
-                </div>
+                  <blockquote className="flex-1 leading-relaxed">&ldquo;{t.quote}&rdquo;</blockquote>
+                  <figcaption className="border-t border-brass pt-2.5">
+                    <p className="font-bold">{t.customerName}</p>
+                    {t.companyName && <p className="text-[0.9375rem] text-muted-foreground">{t.companyName}</p>}
+                  </figcaption>
+                </figure>
               ))}
             </div>
           </div>
@@ -511,155 +457,159 @@ export default function Home() {
       )}
 
       {/* ── Contact ──────────────────────────────────────────────── */}
-      <section id="contact" className="border-t border-border py-16 px-4 sm:px-6 lg:px-8 bg-card">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid lg:grid-cols-2 gap-12">
-            {/* Left: info */}
+      <section id="contact" className="border-t-[5px] border-maroon bg-secondary">
+        <div className={`${column} pb-10 pt-6`}>
+          <SectionHeading title="Questions? We'll get back to you fast." />
+          <div className="grid items-start gap-x-12 gap-y-7 lg:grid-cols-2">
             <div>
-              <div className="flex items-center gap-2 mb-4">
-                <div className="w-6 h-px bg-primary" />
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Get in touch</span>
-              </div>
-              <h2 className="text-3xl font-black tracking-tight mb-4">
-                Questions? We'll get back to you fast.
-              </h2>
-              <p className="text-muted-foreground text-sm leading-relaxed mb-8">
+              <p className="text-[1.0625rem]">
                 Not sure what trailer fits your operation? Want to know more about our rates or availability?
                 Drop us a message and we'll respond within one business day.
               </p>
-              <div className="space-y-4">
-                <div className="flex items-center gap-3 text-sm">
-                  <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <Mail className="w-4 h-4 text-primary" />
-                  </div>
-                  <a href={`mailto:${COMPANY.email}`} className="hover:text-primary transition-colors">
-                    {COMPANY.email}
-                  </a>
+              <dl className="mt-5 text-[1.0625rem]">
+                <div className="border-t border-maroon py-3">
+                  <dt className="lettering text-[1.375rem] text-heading">Email</dt>
+                  <dd>
+                    <a href={`mailto:${COMPANY.email}`} className="inline-flex min-h-11 items-center font-bold text-primary underline underline-offset-4 hover:decoration-2">
+                      {COMPANY.email}
+                    </a>
+                  </dd>
                 </div>
                 {/* Phone line goes here once the business number is confirmed (COMPANY.phone). */}
-                <div className="flex items-center gap-3 text-sm">
-                  <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <Clock className="w-4 h-4 text-primary" />
-                  </div>
-                  <span className="text-muted-foreground">{COMPANY.hours}</span>
+                <div className="border-t border-maroon py-3">
+                  <dt className="lettering mb-1 text-[1.375rem] text-heading">Hours</dt>
+                  <dd>{COMPANY.hours}</dd>
                 </div>
-                <div className="flex items-center gap-3 text-sm">
-                  <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <MapPin className="w-4 h-4 text-primary" />
-                  </div>
-                  <span className="text-muted-foreground">{YARD.fullAddress}, {YARD.landmark}</span>
+                <div className="border-y border-maroon py-3">
+                  <dt className="lettering mb-1 text-[1.375rem] text-heading">The yard</dt>
+                  <dd>{YARD.fullAddress}, {YARD.landmark}</dd>
                 </div>
-              </div>
+              </dl>
             </div>
 
-            {/* Right: form */}
-            <div className="bg-background border border-border rounded-xl p-6">
+            <Panel>
               {contactSent ? (
-                <div className="flex flex-col items-center justify-center py-10 text-center gap-3">
-                  <CheckCircle2 className="w-12 h-12 text-primary" />
-                  <h3 className="text-lg font-bold">Message sent!</h3>
-                  <p className="text-sm text-muted-foreground">
-                    We'll get back to you within one business day.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => setContactSent(false)} className="mt-2">
-                    Send another message
-                  </Button>
+                <div className="py-8 text-center" role="status">
+                  <h3 className="font-display text-3xl font-normal">Message sent!</h3>
+                  <p className="mb-5 mt-2">We'll get back to you within one business day.</p>
+                  <Button variant="outline" onClick={() => setContactSent(false)}>Send another message</Button>
                 </div>
               ) : (
-                <Form {...form}>
-                  <form onSubmit={form.handleSubmit((d) => contactMut.mutate(d))} className="space-y-4">
-                    <div className="grid sm:grid-cols-2 gap-4">
-                      <FormField
-                        control={form.control}
-                        name="name"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Full Name</FormLabel>
-                            <FormControl>
-                              <Input placeholder="John Smith" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="email"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Email</FormLabel>
-                            <FormControl>
-                              <Input placeholder="john@example.com" type="email" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-                    <div className="grid sm:grid-cols-2 gap-4">
-                      <FormField
-                        control={form.control}
-                        name="phone"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Phone (optional)</FormLabel>
-                            <FormControl>
-                              <Input placeholder="(555) 000-0000" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="subject"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs">Subject</FormLabel>
-                            <FormControl>
-                              <Input placeholder="Trailer availability" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-                    <FormField
-                      control={form.control}
-                      name="message"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className="text-xs">Message</FormLabel>
-                          <FormControl>
-                            <Textarea
-                              placeholder="Tell us what you're looking for..."
-                              rows={4}
-                              {...field}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <Button
-                      type="submit"
-                      disabled={contactMut.isPending}
-                      className="w-full bg-primary hover:bg-primary/90 text-white gap-2"
-                    >
-                      <Send className="w-4 h-4" />
-                      {contactMut.isPending ? "Sending..." : "Send Message"}
-                    </Button>
-                  </form>
-                </Form>
+            <Form {...form}>
+              <form onSubmit={form.handleSubmit((d) => contactMut.mutate(d))} className="space-y-4">
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="name"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Full Name</FormLabel>
+                        <FormControl>
+                          <Input placeholder="John Smith" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="email"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Email</FormLabel>
+                        <FormControl>
+                          <Input placeholder="john@example.com" type="email" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="phone"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Phone (optional)</FormLabel>
+                        <FormControl>
+                          <Input placeholder="(555) 000-0000" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="subject"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Subject</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Trailer availability" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={form.control}
+                  name="message"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Message</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          placeholder="Tell us what you're looking for..."
+                          rows={4}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <Button type="submit" size="lg" disabled={contactMut.isPending} className="w-full">
+                  {contactMut.isPending ? "Sending..." : "Send Message"}
+                </Button>
+              </form>
+            </Form>
               )}
-            </div>
+            </Panel>
           </div>
         </div>
       </section>
 
+      {/* ── Closing: rent ─────────────────────────────────────────── */}
+      <Band>
+        <SectionHeading title={<span className="text-foreground">Ready to hook up?</span>} />
+        <div className="grid gap-x-7 gap-y-5 md:grid-cols-2">
+          {LANDING_LIST.map((l) => {
+            const rate = rateOf(l.type);
+            return (
+              <div key={l.path}>
+                <p className="mb-2 text-center font-label text-[clamp(1.375rem,2.4vw,1.6875rem)] leading-tight tracking-[0.03em]">
+                  <span className="uppercase">{l.nav}</span>
+                  {rate ? <> <span className="font-display tracking-normal">{formatPrice(rate.cents)}</span> a month, </> : ", "}
+                  {l.type === "reefer" ? "hours included" : "unlimited miles"}
+                </p>
+                <RentButton href={l.path} size="xl" className="min-h-[66px] w-full text-[2.125rem]">{l.cta}</RentButton>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-6 border-t border-brass pt-4 text-center text-[1.0625rem]">
+          <span className="font-label text-2xl uppercase tracking-[0.05em] text-gilt">The yard: {YARD.cityState}</span>
+          <br />
+          {YARD.landmark.charAt(0).toUpperCase() + YARD.landmark.slice(1)}. {COMPANY.hours}.
+        </p>
+      </Band>
+      </main>
+
       <TrailerQuickView trailer={quickView} onClose={() => setQuickView(null)} />
 
-      <Footer />
+      <Footer rule={false} />
     </div>
   );
 }

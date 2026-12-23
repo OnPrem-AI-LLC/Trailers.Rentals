@@ -2,7 +2,7 @@ import { Link } from "wouter";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import TrailerGallery from "@/components/trailer-gallery";
-import { ArrowRight, Clock, ExternalLink, CheckCircle } from "lucide-react";
+import { RateLine, RentButton, UnitTag } from "@/components/brand";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
 import { formatTrailerAlt } from "@shared/trailer-format";
@@ -55,77 +55,63 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
   ];
 
   return (
-    <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto p-0 gap-0">
-      <div className="grid md:grid-cols-[1.1fr_1fr]">
-        <div className="p-4 md:p-5 bg-muted/20 border-b md:border-b-0 md:border-r border-border">
+    <DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-4xl gap-0 overflow-y-auto p-0">
+      <div className="grid min-w-0 md:grid-cols-[1.1fr_1fr]">
+        <div className="min-w-0 border-b border-maroon bg-secondary p-4 md:border-b-0 md:border-r md:p-5">
           <TrailerGallery key={trailer.id} photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
         </div>
 
-        <div className="p-5 md:p-6 space-y-5">
-          <DialogHeader className="space-y-2 text-left">
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                  isReefer ? "bg-blue-950 text-blue-400" : "bg-red-950 text-red-400"
-                }`}
-              >
-                {formatTypeLabel(trailer.type)}
-              </span>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-green-950 text-green-400">
-                Available
-              </span>
+        <div className="min-w-0 space-y-5 p-4 md:p-6">
+          <DialogHeader className="flex-row items-start gap-3 space-y-0 pr-8 text-left">
+            <UnitTag unit={trailer.unitNumber} />
+            <div className="min-w-0">
+              <DialogTitle className="font-label text-[2rem] font-normal leading-[1.05] tracking-[0.02em]">{name}</DialogTitle>
+              {specLine ? (
+                <DialogDescription className="mt-1 text-sm">{specLine}</DialogDescription>
+              ) : (
+                <DialogDescription className="sr-only">Unit details</DialogDescription>
+              )}
             </div>
-            <DialogTitle className="text-2xl font-black tracking-tight leading-tight">{name}</DialogTitle>
-            {specLine ? (
-              <DialogDescription className="font-mono text-xs">{specLine}</DialogDescription>
-            ) : (
-              <DialogDescription className="sr-only">Unit details</DialogDescription>
-            )}
           </DialogHeader>
 
-          <div className="bg-card border border-border rounded-lg p-4">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-3xl font-black">{formatPrice(trailer.priceMonthly)}</span>
-              <span className="text-muted-foreground">/month</span>
-            </div>
+          <div className="border-y border-maroon py-3">
+            <p className="font-display text-[2.75rem] leading-tight">
+              {formatPrice(trailer.priceMonthly)} <span className="font-label text-[1.75rem] text-heading">a month</span>
+            </p>
             {isReefer && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
-                <Clock className="w-4 h-4" />
+              <p className="font-semibold">
                 {trailer.engineHourRate
                   ? `+ ${formatPrice(trailer.engineHourRate)} per reefer engine hour (billed separately)`
                   : "Reefer engine hours included"}
-              </div>
+              </p>
             )}
-            <p className="text-xs text-muted-foreground border-t border-border pt-2 mt-2">
+            <p className="mt-1 text-sm text-muted-foreground">
               No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
             </p>
+            <RentButton href={`/apply/${trailer.id}`} size="xl" className="mt-3 w-full">Rent this trailer</RentButton>
+            <p className="mt-2 text-center text-sm text-muted-foreground">Application typically reviewed within 24 hours</p>
           </div>
 
-          {trailer.description && (
-            <p className="text-sm text-muted-foreground leading-relaxed">{trailer.description}</p>
-          )}
+          {trailer.description && <p className="leading-relaxed">{trailer.description}</p>}
 
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Specifications</h4>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+            <h4 className="lettering border-b-[3px] border-maroon pb-1.5 text-2xl">Specifications</h4>
+            <dl className="mt-1 text-[0.9375rem]">
               {specs
                 .filter((row): row is [string, string] => !!row[1])
                 .map(([label, value]) => (
-                  <div key={label} className="flex justify-between gap-3 border-b border-border/60 py-1">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="font-medium text-right">{value}</dd>
-                  </div>
+                  <RateLine key={label} label={label}>{value}</RateLine>
                 ))}
             </dl>
           </div>
 
           {trailer.features.length > 0 && (
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">Features</h4>
-              <ul className="space-y-1.5">
+              <h4 className="lettering border-b-[3px] border-maroon pb-1.5 text-2xl">Features</h4>
+              <ul className="mt-2 space-y-1.5">
                 {trailer.features.map((f) => (
-                  <li key={f} className="flex items-center gap-2 text-sm">
-                    <CheckCircle className="w-4 h-4 text-primary flex-shrink-0" />
+                  <li key={f} className="flex gap-2 text-[0.9375rem]">
+                    <span aria-hidden="true" className="mt-2.5 h-[3px] w-4 shrink-0 bg-rule" />
                     {f}
                   </li>
                 ))}
@@ -133,21 +119,9 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row gap-3 pt-1">
-            <Link href={`/apply/${trailer.id}`} className="flex-1">
-              <Button className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-11 gap-2">
-                Apply to Rent
-                <ArrowRight className="w-4 h-4" />
-              </Button>
-            </Link>
-            <Link href={`/trailers/${trailer.id}`}>
-              <Button variant="outline" className="w-full h-11 gap-2">
-                <ExternalLink className="w-4 h-4" />
-                Full listing
-              </Button>
-            </Link>
-          </div>
-          <p className="text-xs text-muted-foreground text-center">Application typically reviewed within 24 hours</p>
+          <Button asChild variant="outline" className="w-full">
+            <Link href={`/trailers/${trailer.id}`}>Full listing</Link>
+          </Button>
         </div>
       </div>
     </DialogContent>

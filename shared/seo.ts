@@ -52,6 +52,37 @@ export function townList(): string {
   return SERVICE_AREA.towns.map((t) => `${t.name}, ${t.state}`).join(" · ");
 }
 
+// ── Home page copy ─────────────────────────────────────────────────────
+//
+// The headings, lead and steps of the home page. client/src/pages/home.tsx
+// and homeBody() in server/seo.ts both print these, so a crawler reads the
+// headings a person sees. The H1 is `sign` (the lettered line) then `line`.
+
+export const HOME = {
+  sign: "Trailers for rent",
+  line: `Rent a reefer or dry van in ${MARKET.cityState}`,
+  lead: `By the month, no fleet minimum. Reefer trailer and dry van rentals from our yard in ${YARD.cityState}, just off I-81 south of ${MARKET.city}. The price on the listing is the price on the invoice.`,
+  headings: {
+    units: "Pick your trailer",
+    how: "How renting works",
+    rate: "What the rate covers",
+    areas: "Trailer rentals for the I-81 corridor",
+    faq: "Frequently asked questions",
+  },
+  steps: [
+    { title: "Pick your trailer", detail: "Choose a unit from the yard, reefer or dry van." },
+    {
+      title: "Apply online",
+      detail:
+        "About ten minutes: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older. Applications are typically reviewed within 24 hours.",
+    },
+    {
+      title: "Sign, pay, pick up",
+      detail: `Sign the rental agreement online, pay the first month's rent and a one-month refundable deposit, and pick up at our yard in ${YARD.cityState}, ${YARD.landmark}.`,
+    },
+  ],
+} as const;
+
 // ── Page titles ────────────────────────────────────────────────────────
 
 const SUFFIX = `| ${BRAND}`;

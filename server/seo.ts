@@ -11,7 +11,7 @@ import type { PublicTrailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { FAQ, faqById } from "@shared/faq";
 import type { FaqEntry } from "@shared/faq";
-import { HEAD_ONLY_PAGES, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
+import { HEAD_ONLY_PAGES, HOME, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
 import type { Landing, PageHead } from "@shared/seo";
 import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import type { Guide } from "@shared/guides";
@@ -298,7 +298,7 @@ export function trailerHead(t: PublicTrailer): string {
 
 // ── Pre-rendered body (visible until React mounts; the whole content for agents) ──
 
-const PRERENDER_CSS = `<style>#ssr{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#0a0a0b;color:#e7e7ea;min-height:100vh;padding:32px 20px;line-height:1.55;max-width:960px;margin:0 auto}#ssr a{color:#ff7b7b}#ssr h1{font-size:30px;line-height:1.15;margin:0 0 10px}#ssr h2{font-size:19px;margin:28px 0 8px}#ssr ul,#ssr ol{padding-left:20px}#ssr li{margin:7px 0}#ssr ul.units{list-style:none;padding:0}#ssr li.unit{display:flex;gap:14px;align-items:flex-start;margin:14px 0}#ssr li.unit img{width:150px;height:112px;object-fit:cover;border-radius:8px;flex:none;background:#18181b}#ssr img.hero{width:100%;max-width:640px;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:#18181b}#ssr dt{font-weight:700;margin-top:12px}#ssr dd{margin:2px 0 0}#ssr p{margin:6px 0}#ssr .muted{color:#a1a1aa;font-size:14px}</style>`;
+const PRERENDER_CSS = `<style>body{margin:0;background:#F2E8D5}#ssr{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#F2E8D5;color:#1C1512;min-height:100vh;padding:32px 20px;line-height:1.55;max-width:960px;margin:0 auto}#ssr a{color:#4D242A}#ssr h1{font-size:30px;line-height:1.15;margin:0 0 10px;color:#4D242A}#ssr h2{font-size:19px;margin:28px 0 8px;color:#4D242A}#ssr ul,#ssr ol{padding-left:20px}#ssr li{margin:7px 0}#ssr ul.units{list-style:none;padding:0}#ssr li.unit{display:flex;gap:14px;align-items:flex-start;margin:14px 0}#ssr li.unit img{width:150px;height:112px;object-fit:cover;border:3px solid #4D242A;flex:none;background:#E9DCC1}#ssr img.hero{width:100%;max-width:640px;aspect-ratio:4/3;object-fit:cover;border:4px solid #4D242A;background:#E9DCC1}#ssr dt{font-weight:700;margin-top:12px}#ssr dd{margin:2px 0 0}#ssr p{margin:6px 0}#ssr .muted{color:#5A473C;font-size:14px}</style>`;
 
 function unitLine(t: PublicTrailer): string {
   const name = escapeHtml(formatTrailerName(t));
@@ -324,12 +324,19 @@ export function homeBody(trailers: PublicTrailer[]): string {
     : `<p>No units are listed right now. Email <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> to ask about upcoming availability.</p>`;
   return `<div id="ssr">
 ${PRERENDER_CSS}
-<h1>Rent a reefer or dry van in ${escapeHtml(MARKET.cityState)}. ${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</h1>
+<h1>${escapeHtml(HOME.sign)}. ${escapeHtml(HOME.line)}</h1>
+<p>${escapeHtml(HOME.lead)}</p>
+<p><strong>${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</strong></p>
 <p>${escapeHtml(BRAND)} rents reefer trailers and dry vans to carriers and owner-operators from our yard in ${escapeHtml(WHERE)}, at a flat monthly rate per unit. No mileage fees. Reefer engine hours included. ${escapeHtml(DEPOSIT)} ${escapeHtml(REVIEW)}</p>
 <p>${[...LANDING_LIST.map((l) => ({ path: l.path, text: l.cta })), ...GUIDE_LIST.map((g) => ({ path: g.path, text: g.nav }))].map((o) => `<a href="${o.path}">${escapeHtml(o.text)}</a>`).join(" · ")}</p>
-<h2>Available now: ${n} unit${n === 1 ? "" : "s"}</h2>
+<h2>${escapeHtml(HOME.headings.units)}</h2>
+<p>Available now: ${n} unit${n === 1 ? "" : "s"}</p>
 ${units}
-<h2>What the rate includes</h2>
+<h2>${escapeHtml(HOME.headings.how)}</h2>
+<ol>
+${HOME.steps.map((step) => `<li>${escapeHtml(step.title)}: ${escapeHtml(step.detail)}</li>`).join("\n")}
+</ol>
+<h2>${escapeHtml(HOME.headings.rate)}</h2>
 <ul>
 ${RATE_INCLUDES.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 </ul>
@@ -338,16 +345,10 @@ ${RATE_INCLUDES.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 <p>${escapeHtml(servicePlanSummary())} ${escapeHtml(SERVICE_PLAN.scope)} Add it on the application; it is billed with the rent.</p>
 <h2>Reefer units</h2>
 <p>Every refrigerated trailer runs a ${escapeHtml(REEFER_UNIT)} unit. ${escapeHtml(REEFER_UNIT_NOTE)} Engine hours are included in the rate.</p>
-<h2>Trailer rentals for the I-81 corridor</h2>
+<h2>${escapeHtml(HOME.headings.areas)}</h2>
 <p>${escapeHtml(SERVICE_AREA.summary)}</p>
 <p>Carriers drive in from ${escapeHtml(townList())}.</p>
-<h2>How it works</h2>
-<ol>
-<li>Pick a unit above and open its page.</li>
-<li>Submit the online application: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older.</li>
-<li>Sign the rental agreement online, pay the first month's rent and a one-month refundable deposit, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
-</ol>
-<h2>Frequently asked questions</h2>
+<h2>${escapeHtml(HOME.headings.faq)}</h2>
 <dl>
 ${FAQ.map(({ q, a }) => `<dt>${escapeHtml(q)}</dt><dd>${escapeHtml(a)}</dd>`).join("\n")}
 </dl>
