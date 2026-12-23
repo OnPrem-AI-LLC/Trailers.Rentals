@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { formatTypeLabel } from "@/lib/trailer-utils";
+import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
 import { compareNewestFirst } from "@shared/trailer-format";
 import {
   Plus,
@@ -27,15 +27,6 @@ import type { TrailerWithPhotos } from "@shared/schema";
 
 function formatPrice(cents: number) {
   return `$${(cents / 100).toLocaleString()}`;
-}
-
-function trailerLabel(t: TrailerWithPhotos) {
-  if (t.make && t.model) return `${t.year || ""} ${t.make} ${t.model}`.trim();
-  const typeMap: Record<string, string> = {
-    reefer: "Reefer", dry_van: "Dry Van", flatbed: "Flatbed",
-    chassis: "Chassis", specialized: "Specialized",
-  };
-  return typeMap[t.type] ?? t.type;
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -257,7 +248,7 @@ export default function AdminInventory() {
                   {/* Info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm">{trailerLabel(trailer)}</span>
+                      <span className="font-bold text-sm">{formatUnitLabel(trailer)}</span>
                       <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border ${STATUS_COLORS[trailer.status] ?? STATUS_COLORS.maintenance}`}>
                         {trailer.status}
                       </span>

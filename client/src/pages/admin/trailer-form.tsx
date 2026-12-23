@@ -1,3 +1,4 @@
+import { formatTypeLabel } from "@shared/trailer-format";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
@@ -65,13 +66,7 @@ const DEFAULT_FORM: TrailerFormData = {
   priceMonthly: "", engineHourRate: "", status: "available", description: "", location: "",
 };
 
-const TRAILER_TYPES = [
-  { value: "dry_van", label: "Dry Van" },
-  { value: "reefer", label: "Reefer (Refrigerated)" },
-  { value: "flatbed", label: "Flatbed" },
-  { value: "chassis", label: "Chassis" },
-  { value: "specialized", label: "Specialized" },
-];
+const TRAILER_TYPES = ["dry_van", "reefer", "flatbed", "chassis", "specialized"].map((value) => ({ value, label: formatTypeLabel(value) }));
 
 const STATUSES = [
   { value: "available", label: "Available" },

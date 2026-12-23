@@ -22,7 +22,8 @@ import type { Rental, Trailer, Document, AuditLog, Company, EngineHourEntry, Che
 import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
 import { STATUS_MOVES, canBeSigned, isClosed, isLive, needsNewSignature, trailerIsOut } from "@shared/rental-rules";
-import { formatTrailerName } from "@shared/trailer-format";
+import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
+import { docLabel } from "@shared/documents";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
 import EditRentalDialog from "@/components/admin/edit-rental-dialog";
@@ -360,7 +361,7 @@ export default function AdminRentalDetail() {
                       <span className="font-black text-lg">{company?.name ?? "Unknown Company"}</span>
                     </div>
                     <div className="text-sm text-muted-foreground">
-                      {trailer ? `${formatTrailerName(trailer)}${trailer.unitNumber ? `, unit ${trailer.unitNumber}` : ""}, VIN ${trailer.vin}` : "Trailer details unavailable"}
+                      {trailer ? `${formatUnitLabel(trailer)}, VIN ${trailer.vin}` : "Trailer details unavailable"}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -658,7 +659,7 @@ export default function AdminRentalDetail() {
                       <div key={doc.id} className="flex items-center gap-3 text-sm">
                         <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs text-muted-foreground capitalize">{doc.type.replace(/_/g, " ")}</p>
+                          <p className="text-xs text-muted-foreground">{docLabel(doc.type)}</p>
                           <a href={doc.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline truncate">
                             <ExternalLink className="w-3 h-3 flex-shrink-0" />
                             <span className="truncate">{doc.fileName}</span>
@@ -825,14 +826,14 @@ export default function AdminRentalDetail() {
                 </div>
               )}
 
-              {/* Engine Hours */}
-              <div className="bg-card border border-border rounded-xl p-5">
+              {/* Engine hours: reefers, and rentals that have readings from an earlier trailer */}
+              {(hasEngineHours(trailer) || engineHours.length > 0) && <div className="bg-card border border-border rounded-xl p-5">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
                     <Gauge className="w-4 h-4 text-primary" />
                     <h2 className="font-bold text-sm uppercase tracking-wider">Engine Hours</h2>
                   </div>
-                  <div className="flex items-center gap-2">
+                  {hasEngineHours(trailer) && <div className="flex items-center gap-2">
                     <Button
                       size="sm"
                       variant="outline"
@@ -852,7 +853,7 @@ export default function AdminRentalDetail() {
                       <PlusCircle className="w-3 h-3" />
                       Manual Entry
                     </Button>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Manual entry form */}
@@ -947,7 +948,7 @@ export default function AdminRentalDetail() {
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
             </div>
 
             {/* Right sidebar — admin controls */}

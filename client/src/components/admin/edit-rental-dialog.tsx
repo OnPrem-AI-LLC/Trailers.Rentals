@@ -11,7 +11,7 @@ import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental, Trailer } from "@shared/schema";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { isClosed, isLive, rateNeedsReason, termsEffect, trailerIsOut, type TermsEffect } from "@shared/rental-rules";
-import { formatTrailerName } from "@shared/trailer-format";
+import { formatUnitLabel } from "@shared/trailer-format";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -144,7 +144,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                   {!options.length && <option value={rental.trailerId}>Loading…</option>}
                   {options.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {formatTrailerName(t)}{t.unitNumber ? `, unit ${t.unitNumber}` : ""}, VIN {t.vin}{t.id === rental.trailerId ? " (current)" : ""}
+                      {formatUnitLabel(t)}, VIN {t.vin}{t.id === rental.trailerId ? " (current)" : ""}
                     </option>
                   ))}
                 </select>

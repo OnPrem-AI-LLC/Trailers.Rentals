@@ -19,9 +19,7 @@ interface EnrichedRental extends Rental {
   companyName: string;
   companyEmail: string;
   trailerVin: string;
-  trailerType: string;
-  trailerMake: string | null;
-  trailerYear: string | null;
+  trailerName: string;
 }
 
 export default function AdminRentals() {
@@ -64,9 +62,7 @@ export default function AdminRentals() {
               <span className="text-xs text-muted-foreground">#{r.id.slice(-8).toUpperCase()}</span>
             </div>
             <div className="text-xs text-muted-foreground mt-0.5">
-              {r.trailerYear ? `${r.trailerYear} ` : ""}
-              {r.trailerMake ? `${r.trailerMake} ` : ""}
-              {r.trailerType.replace("_", " ")} — VIN {r.trailerVin}
+              {r.trailerName}, VIN {r.trailerVin}
             </div>
           </div>
           <div className="text-right flex-shrink-0 hidden sm:block">

@@ -11,7 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 import { DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed } from "@shared/rental-rules";
-import { formatTrailerName, formatTypeLabel } from "@shared/trailer-format";
+import { formatUnitLabel } from "@shared/trailer-format";
+import DocumentRow from "@/components/admin/document-row";
 import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -49,7 +50,6 @@ import {
   MessageSquare,
   Edit,
   Hash,
-  ExternalLink,
   FileText,
   CreditCard,
   Loader2,
@@ -283,12 +283,14 @@ export default function AdminRequestDetail() {
     if (!authLoading && (!user || user.role !== "admin")) navigate(loginPath());
   }, [user, authLoading, navigate]);
 
-  const { data: app, isLoading } = useQuery<RentalApplication>({
+  // `documents`: certificates attached to the application, until approval makes them the company's
+  type ApplicationDetail = RentalApplication & { documents: Document[]; trailerName: string | null };
+  const { data: app, isLoading } = useQuery<ApplicationDetail>({
     queryKey: ["/api/admin/applications", id],
     queryFn: async () => {
       const res = await fetch(`/api/admin/applications/${id}`, { credentials: "include" });
       if (!res.ok) throw new Error("Not found");
-      return res.json() as Promise<RentalApplication>;
+      return res.json() as Promise<ApplicationDetail>;
     },
     enabled: !!id && !!user && user.role === "admin",
     refetchOnMount: "always",
@@ -410,7 +412,7 @@ export default function AdminRequestDetail() {
   });
 
   // Linked rentals (only when application is approved and has a companyId)
-  type EnrichedRental = Rental & { trailerType: string | null; trailerVin: string | null };
+  type EnrichedRental = Rental & { trailerName: string; trailerVin: string | null };
   const { data: linkedRentals, refetch: refetchRentals } = useQuery<EnrichedRental[]>({
     queryKey: ["/api/admin/rentals", "company", app?.companyId],
     queryFn: async (): Promise<EnrichedRental[]> => {
@@ -433,7 +435,7 @@ export default function AdminRequestDetail() {
   });
 
   // Available trailers for "Create Rental" picker
-  type TrailerOption = { id: string; vin: string; type: string; make: string | null; model: string | null; year: string | null; status: string; priceMonthly: number };
+  type TrailerOption = { id: string; vin: string; type: string; make: string | null; model: string | null; year: string | null; unitNumber: string | null; status: string; priceMonthly: number };
   const { data: allTrailers } = useQuery<TrailerOption[]>({
     queryKey: ["/api/admin/trailers"],
     queryFn: async () => {
@@ -536,14 +538,6 @@ export default function AdminRequestDetail() {
     },
     onError: (err: Error) => toast({ title: "Failed to create rental", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
-
-  const DOC_TYPE_LABELS: Record<string, string> = {
-    coi: "Certificate of Insurance",
-    certificate_of_authority: "Certificate of Authority",
-    drivers_license: "Driver's License",
-    registration: "Vehicle Registration",
-    agreement: "Rental Agreement",
-  };
 
   if (authLoading || user?.role !== "admin") {
     return (
@@ -669,7 +663,7 @@ export default function AdminRequestDetail() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Delete this application for good?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      The application from {app.companyName} and its notes are removed and cannot be brought back; the audit log keeps a record of the deletion. It also disappears from the applicant's dashboard, and they get no email.
+                      The application from {app.companyName} and its notes and attached files are removed and cannot be brought back; the audit log keeps a record of the deletion. It also disappears from the applicant's dashboard, and they get no email.
                       {app.companyId ? " Their company profile and account are not deleted." : ""}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
@@ -719,6 +713,7 @@ export default function AdminRequestDetail() {
               <Truck className="w-4 h-4 text-primary" />
               <h3 className="font-bold text-sm uppercase tracking-wider">Intended Use</h3>
             </div>
+            {app.trailerName && <p className="text-sm font-semibold text-foreground mb-2">{app.trailerName}</p>}
             <p className="text-sm text-foreground">{app.intendedUse}</p>
             {app.intendedUseDetails && (
               <p className="text-sm text-muted-foreground mt-2">{app.intendedUseDetails}</p>
@@ -762,6 +757,19 @@ export default function AdminRequestDetail() {
             onRefresh={() => saferRefreshMut.mutate()}
             refreshing={saferRefreshMut.isPending}
           />
+
+          {app.documents.length > 0 && (
+            <div className="bg-card border border-border rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-2">
+                <FileText className="w-4 h-4 text-primary" />
+                <h3 className="font-bold text-sm uppercase tracking-wider">Attached to the Application</h3>
+              </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                Approving the application moves these to the renter's company. With both certificates there, they are ready to review at once.
+              </p>
+              <div className="space-y-2">{app.documents.map((doc) => <DocumentRow key={doc.id} doc={doc} />)}</div>
+            </div>
+          )}
 
           {/* Company Profile Panel — shown after approval when companyId exists */}
           {app.companyId && (
@@ -937,23 +945,7 @@ export default function AdminRequestDetail() {
                     ) : (
                       <div className="space-y-2">
                         {companyProfile.documents.map(doc => (
-                          <div key={doc.id} className="flex items-center gap-3 text-sm bg-muted/40 rounded-lg px-3 py-2">
-                            <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 mb-0.5">
-                                <span className="text-xs text-muted-foreground">{DOC_TYPE_LABELS[doc.type] ?? doc.type}</span>
-                                <span className="text-[10px] text-muted-foreground/60">·</span>
-                                <span className="text-[10px] text-muted-foreground/60">{formatDate(doc.createdAt)}</span>
-                              </div>
-                              <a href={doc.url} target="_blank" rel="noreferrer" className="text-primary hover:underline flex items-center gap-1 truncate">
-                                <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                                <span className="truncate">{doc.fileName}</span>
-                              </a>
-                            </div>
-                            {doc.isAdminOnly && (
-                              <Badge className="text-xs bg-yellow-950 text-yellow-400 border border-yellow-800 flex-shrink-0">Admin only</Badge>
-                            )}
-                          </div>
+                          <DocumentRow key={doc.id} doc={doc} />
                         ))}
                       </div>
                     )}
@@ -1006,7 +998,7 @@ export default function AdminRequestDetail() {
                       <div className="flex items-start justify-between gap-3 mb-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-sm">{rental.trailerType ? formatTypeLabel(rental.trailerType) : "Trailer"}</span>
+                            <span className="font-semibold text-sm">{rental.trailerName}</span>
                             <span className="text-xs text-muted-foreground font-mono">VIN: {rental.trailerVin ?? "—"}</span>
                             <Link href={`/admin/rentals/${rental.id}`} className="text-xs text-primary hover:underline">Open rental</Link>
                           </div>
@@ -1318,7 +1310,7 @@ export default function AdminRequestDetail() {
                 <option value="">Select a trailer...</option>
                 {trailerOptions.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {formatTrailerName(t)}, VIN {t.vin}{t.id === app?.trailerId ? " (requested)" : ""}
+                    {formatUnitLabel(t)}, VIN {t.vin}{t.id === app?.trailerId ? " (requested)" : ""}
                   </option>
                 ))}
               </select>
