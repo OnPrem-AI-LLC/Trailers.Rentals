@@ -16,10 +16,11 @@ import {
   AlertCircle, Calendar, Wrench
 } from "lucide-react";
 import type { Rental, Company } from "@shared/schema";
+import { agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
-import { SERVICE_PLAN, agreementPaymentTerms, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary, servicePlanWork } from "@shared/pricing";
-import { engineHoursIncluded, formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
-import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
+import { SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
+import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
+import { canBeSigned, isClosed, needsNewSignature } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
 interface TrailerInfo {
@@ -227,6 +228,7 @@ export default function AgreementPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      qc.invalidateQueries({ queryKey: ["/api/rentals", rentalId] });
       setSigned(true);
       toast({ title: "Agreement signed!", description: isAmendment ? "A confirmation email has been sent. Your rental carries on." : "A confirmation email has been sent. Your next step is your first payment." });
     },
@@ -280,8 +282,27 @@ export default function AgreementPage() {
   const awaitingPayment = (signed && rental.status === "pending_agreement") || (rental.status === "pending_payment" && !rental.depositPaid);
   const planCents = servicePlanCents(rental);
   const totalMonthly = monthlyTotalCents(rental);
-  const hoursIncluded = engineHoursIncluded(trailer);
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+
+  // The link in an earlier email still opens after the rental has ended.
+  if (!signed && isClosed(rental)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <Header />
+        <div className="max-w-2xl mx-auto w-full px-4 py-16 text-center">
+          <FileText className="w-14 h-14 text-muted-foreground mx-auto mb-4" />
+          <h1 className="text-3xl font-black mb-3">Nothing to Sign</h1>
+          <p className="text-muted-foreground mb-6 text-lg">
+            {rental.status === "cancelled" ? "This rental was cancelled." : "This rental is completed."}
+          </p>
+          <Button className="gap-2" onClick={() => navigate("/dashboard")}>
+            <Building2 className="w-4 h-4" /> Go to Dashboard
+          </Button>
+        </div>
+        <Footer />
+      </div>
+    );
+  }
 
   // Success / already signed state
   if (signed || isAlreadySigned) {
@@ -466,66 +487,12 @@ export default function AgreementPage() {
           {/* Terms */}
           <div className="px-8 py-6 text-sm space-y-4 text-foreground/90 leading-relaxed max-h-80 overflow-y-auto">
             <h3 className="font-bold text-sm uppercase tracking-wider text-muted-foreground">Terms &amp; Conditions</h3>
-            <div>
-              <p className="font-semibold mb-1">1. RENTAL TERM</p>
-              <p>This Agreement is for a month-to-month trailer rental commencing on the pickup date. Either party may terminate with thirty (30) days written notice.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">2. RENTAL RATE &amp; PAYMENT</p>
-              <p>
-                Lessee agrees to pay <strong>${(rental.monthlyRate / 100).toLocaleString()}/month</strong>
-                {planCents > 0 && <> plus <strong>{formatCents(planCents)}/month</strong> for the optional {SERVICE_PLAN.name} (<strong>{formatCents(totalMonthly)}/month</strong> in total), billed together</>}.
-                {" "}{agreementPaymentTerms(rental)} Payments 10+ days late are subject to a 5% late fee.
-              </p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">3. NO MILEAGE FEES, NO HIDDEN FEES</p>
-              <p>
-                There are <strong>NO mileage fees</strong>, NO per-mile charges, and NO hidden fees.{" "}
-                {hoursIncluded
-                  ? <>Reefer engine hours are <strong>included</strong>: no hour allowance and no hour charges.{" "}</>
-                  : trailer?.engineHourRate
-                    ? <>Reefer engine hours are billed at ${(trailer.engineHourRate / 100).toFixed(2)} per hour, as listed on the unit.{" "}</>
-                    : null}
-                The monthly rate stated above{planCents > 0 ? ` together with the ${SERVICE_PLAN.name} fee` : ""} is the complete recurring charge.
-              </p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">4. INSURANCE</p>
-              <p>Lessee shall maintain commercial auto liability insurance with minimum $1,000,000 per occurrence, naming Deluxe Logistics Inc. as an additional insured. Current COI must be on file prior to pickup and kept current throughout the term.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">5. CARE &amp; MAINTENANCE</p>
-              {planCents > 0 ? (
-                <p>Under the {SERVICE_PLAN.name}, for the monthly fee stated above, Lessor provides regular maintenance for normal wear: {servicePlanWork(trailer?.type)}. Lessee shall keep the equipment in good working order, perform daily pre-trip inspections, make no alterations without written consent, and notify Lessor of any damage or mechanical issue within 24 hours. Damage from accidents, road hazards or misuse is repaired at Lessee's cost.</p>
-              ) : (
-                <p>Lessee shall maintain the equipment in good working order and shall not make alterations without written consent. Lessee is responsible for routine maintenance and shall promptly notify Lessor of any damage or mechanical issues within 24 hours.</p>
-              )}
-            </div>
-            <div>
-              <p className="font-semibold mb-1">6. AUTHORIZED USE</p>
-              <p>Equipment shall be used only for lawful purposes and within the scope of Lessee's operating authority. Lessee shall comply with all FMCSA and applicable regulations. Subleasing without written permission is strictly prohibited.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">7. RETURN OF EQUIPMENT</p>
-              <p>Upon termination, Lessee shall return equipment to Lessor's yard at {YARD.fullAddress}, {YARD.landmark}, in the same condition received, normal wear and tear excepted. Lessee is responsible for all repair costs beyond normal wear and tear.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">8. INDEMNIFICATION</p>
-              <p>Lessee shall indemnify, defend, and hold harmless Deluxe Logistics Inc. from any claims, damages, losses, or liabilities arising out of Lessee's use of the equipment.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">9. DEFAULT</p>
-              <p>If Lessee fails to make any payment when due, or breaches any provision of this Agreement, Lessor may terminate and repossess the equipment without prior notice.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">10. GOVERNING LAW</p>
-              <p>This Agreement shall be governed by the laws of the State of West Virginia. Disputes shall be resolved in Berkeley County, WV courts.</p>
-            </div>
-            <div>
-              <p className="font-semibold mb-1">11. ENTIRE AGREEMENT</p>
-              <p>This Agreement constitutes the entire agreement between the parties and supersedes all prior negotiations or agreements. Modifications must be in writing and signed by both parties.</p>
-            </div>
+            {agreementClauses(rental, trailer).map((clause, i) => (
+              <div key={clause.title}>
+                <p className="font-semibold mb-1 uppercase">{i + 1}. {clause.title}</p>
+                <p>{clause.text}</p>
+              </div>
+            ))}
           </div>
         </div>
 

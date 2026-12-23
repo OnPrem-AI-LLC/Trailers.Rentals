@@ -306,7 +306,7 @@ export default function PaymentPage() {
   });
 
   // Load rental info
-  const { data: rental } = useQuery<PaymentStatus>({
+  const { data: rentalData, isFetchedAfterMount } = useQuery<PaymentStatus>({
     queryKey: ["/api/rentals", rentalId, "payment-status"],
     queryFn: async () => {
       const res = await fetch(`/api/rentals/${rentalId}/payment-status`, { credentials: "include" });
@@ -314,7 +314,11 @@ export default function PaymentPage() {
       return res.json() as Promise<PaymentStatus>;
     },
     enabled: !!user && !!rentalId,
+    refetchOnMount: "always",
   });
+  // The rental may have been signed or changed since the last visit, so what
+  // that visit left in the cache is not used.
+  const rental = isFetchedAfterMount ? rentalData : undefined;
 
   // Initialize Stripe
   useEffect(() => {
