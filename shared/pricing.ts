@@ -138,13 +138,13 @@ export function monthlyTotalCents(r: PricedRental): number {
 // ── The first payment ──────────────────────────────────────────────────────
 // Due before pickup: the first month's rent, a refundable security deposit of
 // one month's rent, and the first month of the Service Plan when taken. It
-// covers the first FIRST_PERIOD_DAYS days (shared/renewal.ts); the monthly
+// covers the first FIRST_PERIOD_DAYS days from pickup (shared/renewal.ts); the monthly
 // subscription bills from then on. Every page, email, agreement and Stripe
 // description takes its lines from here.
 
 export interface FirstPaymentBreakdown {
   rentCents: number;
-  /** The only refundable part. */
+  /** The part that is refundable once the trailer has been picked up. */
   depositCents: number;
   planCents: number;
   totalCents: number;
@@ -186,6 +186,14 @@ export function firstPaymentDescription(r: PricedRental, trailerName: string): s
   return `First payment, ${trailerName}: ${parts.join(" + ")} = ${formatCents(firstPaymentCents(r))}`;
 }
 
+/** What comes back, and when. For pages and emails. */
+export const REFUND_RULE =
+  "Cancel before pickup and your first payment is refunded in full. After pickup, only the security deposit is refundable, on return of the trailer in satisfactory condition.";
+
+/** The same in the agreement's words. */
+const REFUND_CLAUSE =
+  "If Lessee cancels before pickup, the first payment is refunded in full. After pickup, only the security deposit is refundable, on return of the equipment in satisfactory condition.";
+
 /** The payment clause of the rental agreement, for the signing page and the signed copy. */
 export function firstPaymentTerms(r: PricedRental): string {
   const b = firstPaymentBreakdown(r);
@@ -193,8 +201,8 @@ export function firstPaymentTerms(r: PricedRental): string {
   const plan = b.planCents > 0 ? ` and the first month of the ${SERVICE_PLAN.name}, ${formatCents(b.planCents)}` : "";
   return (
     `Due before pickup: ${rentAndDeposit}${plan}, for a total of ${formatCents(b.totalCents)}. ` +
-    `Monthly billing of ${formatCents(monthlyTotalCents(r))} starts 30 days after that payment and repeats on the same day each month. ` +
-    `Only the security deposit is refundable, on return of the equipment in satisfactory condition.`
+    `Monthly billing of ${formatCents(monthlyTotalCents(r))} starts 30 days after pickup and repeats on the same day each month. ` +
+    REFUND_CLAUSE
   );
 }
 
@@ -227,7 +235,7 @@ export function agreementPaymentTerms(r: AgreementPricing): string {
   return (
     `The first payment has been received and nothing is due on signing. ${deposit} ` +
     `Monthly billing of ${formatCents(monthlyTotalCents(r))} applies from the next monthly billing date and renews automatically on the same day each month until cancelled. ` +
-    `Only the security deposit is refundable, on return of the equipment in satisfactory condition. ` +
+    `${REFUND_CLAUSE} ` +
     `This agreement replaces the earlier one for this rental.`
   );
 }

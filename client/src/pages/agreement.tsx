@@ -14,10 +14,11 @@ import { CheckCircle, FileText, Loader2, AlertTriangle, PenLine, Type, Trash2, A
 import type { Rental, Company } from "@shared/schema";
 import { agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
-import { SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
+import { REFUND_RULE, SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
 import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
-import { canBeSigned, isClosed, needsNewSignature } from "@shared/rental-rules";
+import { canBeSigned, hasPendingPrice, isClosed, needsNewSignature, termsToSign } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import SignedAgreement from "@/components/signed-agreement";
 import UnitHeading from "@/components/unit-heading";
 import { BackLink, PageTitle, Panel, PinstripeRule } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
@@ -45,7 +46,7 @@ type SignMode = "draw" | "type";
 
 // ── Canvas Signature Pad ─────────────────────────────────────────────────────
 // The saved image keeps its white ink: the signed agreement the server writes
-// sets it on a dark box (.sig-img in server/routes.ts). Only the pad on screen
+// sets it on a dark box (.sig-img in server/agreement-document.ts). Only the pad on screen
 // is inverted, so it reads as dark ink on paper.
 function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -278,6 +279,7 @@ export default function AgreementPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
       qc.invalidateQueries({ queryKey: ["/api/rentals", rentalId] });
+      qc.invalidateQueries({ queryKey: ["/api/agreements", rentalId] });
       setSigned(true);
       toast({ title: "Agreement signed!", description: isAmendment ? "A confirmation email has been sent. Your rental carries on." : "A confirmation email has been sent. Your next step is your first payment." });
     },
@@ -315,7 +317,9 @@ export default function AgreementPage() {
     );
   }
 
-  const { rental, trailer, company } = data;
+  const { trailer, company } = data;
+  // As the renter is asked to sign it. A higher price waits for the signature.
+  const rental = termsToSign(data.rental);
   const isAlreadySigned = !canBeSigned(rental);
   // Once the first payment is in, the deposit is what was collected then, whatever the rate is now.
   const depositText = !rental.depositPaid
@@ -353,10 +357,11 @@ export default function AgreementPage() {
         </p>
         {awaitingPayment && (
           <div className="mx-auto mt-6 max-w-md border-t border-brass pt-5 text-left">
-            <p className="mb-3">Your first payment activates the rental. Only the security deposit is refundable.</p>
+            <p className="mb-3">Your first payment activates the rental. {REFUND_RULE}</p>
             <FirstPaymentLines rental={rental} totalLabel="Total due before pickup" />
           </div>
         )}
+        {isAlreadySigned && <div className="mx-auto max-w-md"><SignedAgreement rental={rental} /></div>}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           {awaitingPayment && (
             <Button variant="rent" size="lg" onClick={() => navigate(`/dashboard/payment/${rental.id}`)}>
@@ -381,6 +386,7 @@ export default function AgreementPage() {
         title={isAmendment ? "Sign Your Updated Rental Agreement" : "Sign Your Rental Agreement"}
         lead={isAmendment
           ? "The terms of your active rental have changed. Read the updated agreement below and sign it. It replaces the earlier one, and your rental carries on in the meantime."
+            + (hasPendingPrice(data.rental) ? ` Monthly billing stays at ${formatCents(monthlyTotalCents(data.rental))} until you sign.` : "")
           : "Read the full agreement below, provide your signature, and choose a pickup date."}
       />
 

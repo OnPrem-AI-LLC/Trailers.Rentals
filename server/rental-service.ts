@@ -8,30 +8,32 @@
  * paying at that moment.
  */
 
-import { and, eq, isNotNull, isNull, inArray } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, inArray, ne, notInArray } from "drizzle-orm";
 import {
   adminNotes, checkinPhotos, documents, engineHourEntries, rentalApplications, rentals, trailers,
   type InsertDocument, type Rental, type RentalApplication, type Trailer,
 } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentCents, formatCents } from "@shared/pricing";
 import {
-  DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed, isLive, needsNewSignature, rateNeedsReason, termsEffect, trailerIsOut,
+  CLOSED_STATUSES, DELETABLE_APPLICATION_STATUSES, NO_PENDING_PRICE, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp,
+  noticeAt, raisesPrice, rateNeedsReason, returnScan, termsEffect, termsToSign, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
+import { noticeEndsAt, subscriptionTrialEnd } from "@shared/renewal";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { raiseActionRequired } from "./action-required";
 import { deleteFromCloudinary } from "./cloudinary";
 import { db } from "./db";
 import {
-  sendAgreementChangeEmail, sendAgreementRequestEmail, sendPaymentLinkEmail, sendRentalCancelledEmail, sendRentalEndingEmail,
-  trailerFields,
+  sendAgreementChangeEmail, sendAgreementRequestEmail, sendNoticeReceivedEmails, sendPaymentLinkEmail, sendRentalCancelledEmail,
+  sendRentalEndingEmail, sendReturnConfirmedEmails, sendReturnReportedEmails, trailerFields,
 } from "./email-service";
 import { closeOpenFirstPayments, listFirstPayments } from "./first-payment";
-import { flagDepositRefund, stopBilling, type Actor } from "./rental-closeout";
+import { flagDepositRefund, stopBilling, stopBillingOnClose, type Actor } from "./rental-closeout";
 import { isCurrent, storage, type UpdateRental } from "./storage";
 import { getUncachableStripeClient } from "./stripeClient";
 import {
-  changeSubscriptionPrices, expireOpenCheckoutSessions, findLiveSubscriptionForRental, retrieveLiveSubscription, scheduledEnd,
+  changeSubscriptionPrices, createMonthlySubscription, expireOpenCheckoutSessions, findLiveSubscriptionForRental, retrieveLiveSubscription, scheduledEnd,
 } from "./subscription-service";
 
 /** The request cannot be done as things stand. The message is for the admin and nothing was changed, unless it says so. */
@@ -77,12 +79,30 @@ async function log(rental: Pick<Rental, "id">, actor: Actor, actionType: string,
   }
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Take the trailer for one rental, inside the transaction that writes it. The
+ * lock on the trailer's row makes two admins wait for each other, so the rule
+ * holds without the unique index, which a database can lack (schema-sync.ts).
+ */
+async function holdTrailer(tx: Tx, trailerId: string, forRentalId?: string): Promise<void> {
+  const [trailer] = await tx.select({ status: trailers.status }).from(trailers).where(eq(trailers.id, trailerId)).for("update");
+  if (trailer?.status !== "available") throw new RefusedError(409, "This trailer was just taken off the available list. Choose another one.");
+  const [other] = await tx.select({ id: rentals.id }).from(rentals).where(and(
+    eq(rentals.trailerId, trailerId),
+    notInArray(rentals.status, [...CLOSED_STATUSES]),
+    forRentalId ? ne(rentals.id, forRentalId) : undefined,
+  )).limit(1);
+  if (other) throw new RefusedError(409, DOUBLE_BOOKED);
+}
+
 /** A trailer that can be promised to a renter. */
 async function requireFreeTrailer(id: string): Promise<Trailer> {
   const trailer = await storage.getTrailer(id);
   if (!trailer) throw new RefusedError(404, "Trailer not found");
   if (trailer.status !== "available") throw new RefusedError(409, `This trailer is not available (status: ${trailer.status}). Choose another one.`);
-  // It stays "available" until the first payment, so look for a pending rental too.
+  // Its status stays "available" until the first payment; the open rental is what holds it.
   if (await storage.getOpenRentalForTrailer(id)) throw new RefusedError(409, DOUBLE_BOOKED);
   return trailer;
 }
@@ -126,14 +146,18 @@ export async function createRentalForAdmin(input: NewRental, actor: Actor): Prom
 
   let rental: Rental;
   try {
-    rental = await storage.createRental({
-      applicationId: applicationId ?? null,
-      trailerId,
-      companyId,
-      monthlyRate,
-      servicePlanMonthly: planCents,
-      status: "pending_agreement",
-      depositPaid: false,
+    rental = await db.transaction(async (tx) => {
+      await holdTrailer(tx, trailerId);
+      const [row] = await tx.insert(rentals).values({
+        applicationId: applicationId ?? null,
+        trailerId,
+        companyId,
+        monthlyRate,
+        servicePlanMonthly: planCents,
+        status: "pending_agreement",
+        depositPaid: false,
+      }).returning();
+      return row;
     });
   } catch (err) {
     if (isDoubleBooking(err)) throw new RefusedError(409, DOUBLE_BOOKED);
@@ -182,11 +206,13 @@ export async function sendAgreement(
   const { company, letter } = await recipientOf(rental);
   const amendment = needsNewSignature(rental);
   if (amendment) {
+    const { monthlyRate, servicePlanMonthly } = termsToSign(rental);
     await sendAgreementChangeEmail({
       ...letter,
-      monthlyRate: rental.monthlyRate,
-      servicePlanMonthly: rental.servicePlanMonthly,
+      monthlyRate,
+      servicePlanMonthly,
       billing: opts.billing,
+      waitsFrom: hasPendingPrice(rental) ? rental : null,
     });
   } else {
     await sendAgreementRequestEmail({
@@ -236,28 +262,55 @@ function signedCopies(rental: Rental, uploadedBy: string | null | undefined): In
 
 /**
  * Record a signature given for the version in `rental`. An active rental keeps
- * its status and dates, and its earlier signed copy is kept with it. Returns
+ * its status and dates, and its earlier signed copy is kept with it. A higher
+ * price that waited for this signature applies from here on, and Stripe bills it
+ * from the next billing date: if Stripe refuses, nothing is signed. Returns
  * undefined when the rental changed, or was signed, in the meantime.
  */
 export async function recordSignature(rental: Rental, signed: {
   signedAt: Date; signedByName: string; agreementUrl: string | null; signatureUrl: string | null; pickupDate: Date | null;
-}): Promise<Rental | undefined> {
+}, actor: Actor): Promise<Rental | undefined> {
   const amendment = needsNewSignature(rental);
-  return db.transaction(async (tx) => {
+  const newPrice = amendment && hasPendingPrice(rental);
+  // An open payment page asks for the old amount.
+  if (newPrice && !rental.depositPaid && (rental.stripeCustomerId || rental.stripeDepositIntentId)) await requireNoPayment(rental);
+  let billing: Awaited<ReturnType<typeof changeBilling>>;
+  const signedRow = await db.transaction(async (tx) => {
     const [row] = await tx.update(rentals).set({
       agreementSignedAt: signed.signedAt,
       signedByName: signed.signedByName,
       agreementUrl: signed.agreementUrl,
       signatureUrl: signed.signatureUrl,
       ...(amendment
-        ? { agreementResignRequestedAt: null }
+        ? {
+            agreementResignRequestedAt: null,
+            ...(newPrice ? { monthlyRate: termsToSign(rental).monthlyRate, servicePlanMonthly: termsToSign(rental).servicePlanMonthly, ...NO_PENDING_PRICE } : {}),
+          }
         : { status: "pending_payment", pickupDate: signed.pickupDate }),
     }).where(and(isCurrent(rental), amendment ? isNotNull(rentals.agreementResignRequestedAt) : undefined)).returning();
     if (!row) return undefined;
     const earlier = amendment ? signedCopies(rental, null) : [];
     if (earlier.length) await tx.insert(documents).values(earlier);
+    // Last, as in editRental.
+    if (newPrice) billing = await changeBilling(row, false);
     return row;
   });
+  if (signedRow && newPrice) {
+    await log(rental, actor, "pending_rate_applied",
+      `The renter signed the new price: ${priceText(rental)} to ${priceText(signedRow)}`
+        + (billing ? `. Stripe bills it from the next billing date${billing.nextChargeAt ? `, ${billing.nextChargeAt.toISOString().slice(0, 10)}` : ""}` : ""),
+      {
+        before: { monthlyRate: rental.monthlyRate, servicePlanMonthly: rental.servicePlanMonthly },
+        after: { monthlyRate: signedRow.monthlyRate, servicePlanMonthly: signedRow.servicePlanMonthly },
+        agreementVersion: rental.agreementVersion,
+        ...(billing ? { stripeSubscriptionId: billing.subscriptionId } : {}),
+      });
+  }
+  return signedRow;
+}
+
+function priceText(r: Pick<Rental, "monthlyRate" | "servicePlanMonthly">): string {
+  return `${formatCents(r.monthlyRate)}/mo${r.servicePlanMonthly > 0 ? ` plus ${SERVICE_PLAN.name} ${formatCents(r.servicePlanMonthly)}/mo` : ""}`;
 }
 
 // ── Edit ────────────────────────────────────────────────────────────────────
@@ -282,6 +335,8 @@ export interface EditResult {
   effect: TermsEffect | "none";
   /** null when the change calls for no email. */
   emailSent: boolean | null;
+  /** The new price is saved but not billed until the renter signs. */
+  priceWaits: boolean;
 }
 
 const DATE_FIELDS = ["startDate", "pickupDate", "endDate"] as const;
@@ -296,17 +351,36 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
     const value = edit[field];
     if (value !== undefined && value?.getTime() !== rental[field]?.getTime()) change[field] = value;
   }
-  if (edit.monthlyRate !== undefined && edit.monthlyRate !== rental.monthlyRate) change.monthlyRate = edit.monthlyRate;
-  if (edit.servicePlan !== undefined && edit.servicePlan !== rental.servicePlanMonthly > 0) {
-    change.servicePlanMonthly = edit.servicePlan ? SERVICE_PLAN.monthlyCents : 0;
-  }
+  // Compared with the latest agreement, whose price may still wait for a signature.
+  const terms = termsToSign(rental);
+  const price = {
+    monthlyRate: edit.monthlyRate ?? terms.monthlyRate,
+    servicePlanMonthly: edit.servicePlan === undefined || edit.servicePlan === terms.servicePlanMonthly > 0
+      ? terms.servicePlanMonthly
+      : edit.servicePlan ? SERVICE_PLAN.monthlyCents : 0,
+  };
   if (edit.trailerId !== undefined && edit.trailerId !== rental.trailerId) change.trailerId = edit.trailerId;
 
-  const rateChanged = change.monthlyRate !== undefined;
+  const rateChanged = price.monthlyRate !== terms.monthlyRate;
+  const planChanged = price.servicePlanMonthly !== terms.servicePlanMonthly;
   const trailerChanged = change.trailerId !== undefined;
-  const priceChanged = rateChanged || change.servicePlanMonthly !== undefined;
+  const priceChanged = rateChanged || planChanged;
   const termsChanged = priceChanged || trailerChanged;
   const effect = termsChanged ? termsEffect(rental) : "none";
+  // On an active rental a higher price is only written down; the signature
+  // applies it (recordSignature). A lower one applies now, and ends any raise
+  // that was waiting.
+  const priceWaits = effect === "amend" && priceChanged && raisesPrice(rental, price);
+  if (priceChanged) {
+    if (priceWaits) {
+      Object.assign(change, { pendingMonthlyRate: price.monthlyRate, pendingServicePlanMonthly: price.servicePlanMonthly } satisfies UpdateRental);
+    } else {
+      if (price.monthlyRate !== rental.monthlyRate) change.monthlyRate = price.monthlyRate;
+      if (price.servicePlanMonthly !== rental.servicePlanMonthly) change.servicePlanMonthly = price.servicePlanMonthly;
+      if (hasPendingPrice(rental)) Object.assign(change, NO_PENDING_PRICE);
+    }
+  }
+  const billedPriceChanged = change.monthlyRate !== undefined || change.servicePlanMonthly !== undefined;
 
   // ── Whether it is allowed ───────────────────────────────────────────────
   if (Object.keys(change).length === 0 && !edit.note) throw new RefusedError(400, "Nothing was changed.");
@@ -316,7 +390,10 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   }
   const start = change.startDate !== undefined ? change.startDate : rental.startDate;
   const end = change.endDate !== undefined ? change.endDate : rental.endDate;
-  if (change.startDate === null && (rental.depositPaid || isLive(rental))) {
+  if (edit.prorate && priceWaits) {
+    throw new RefusedError(400, "A higher price starts with the first bill after the renter signs, so it cannot be prorated for the current month.");
+  }
+  if (change.startDate === null && trailerIsOut(rental)) {
     throw new RefusedError(400, "The start date cannot be removed: the first payment covers 30 days from it, and monthly billing starts after them.");
   }
   if (start && end && end < start) throw new RefusedError(400, "The return date is before the start date.");
@@ -325,7 +402,7 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   const oldTrailer = await storage.getTrailer(rental.trailerId);
   const listPrice = (newTrailer ?? oldTrailer)?.priceMonthly;
   if (listPrice !== undefined) {
-    requireRateReason({ rate: change.monthlyRate ?? rental.monthlyRate, listPrice, rateChanged, trailerChanged }, edit.rateReason);
+    requireRateReason({ rate: price.monthlyRate, listPrice, rateChanged, trailerChanged }, edit.rateReason);
   }
 
   // ── Money on its way in for the old terms stops the change ──────────────
@@ -352,7 +429,7 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
     if (trailerChanged) {
       oldTrailerTo = trailerIsOut(rental) ? "maintenance" : "available";
       // The pickup and its photos were of the old unit; the new one is picked up again.
-      Object.assign(change, { trailerSwappedAt: new Date(), pickupConfirmedAt: null, status: "active" } satisfies UpdateRental);
+      Object.assign(change, { trailerSwappedAt: new Date(), pickupConfirmedAt: null, returnReportedAt: null, returnReportedBy: null, status: "active" } satisfies UpdateRental);
     }
   }
 
@@ -361,6 +438,7 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   if (Object.keys(change).length > 0) {
     try {
       updated = await db.transaction(async (tx) => {
+        if (newTrailer) await holdTrailer(tx, newTrailer.id, id);
         const [row] = await tx.update(rentals).set(change).where(isCurrent(rental)).returning();
         if (!row) throw new RefusedError(409, CHANGED_MEANWHILE);
         if (effect === "void") {
@@ -371,10 +449,11 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
           const taken = await tx.update(trailers).set({ status: "rented" })
             .where(and(eq(trailers.id, newTrailer.id), eq(trailers.status, "available"))).returning({ id: trailers.id });
           if (!taken.length) throw new RefusedError(409, "The new trailer was just taken. Choose another one.");
-          await tx.update(trailers).set({ status: oldTrailerTo! }).where(eq(trailers.id, rental.trailerId));
+          // Not one an admin took out of service meanwhile.
+          await tx.update(trailers).set({ status: oldTrailerTo! }).where(and(eq(trailers.id, rental.trailerId), oldTrailerTo === "available" ? eq(trailers.status, "rented") : inArray(trailers.status, ["rented", "available"])));
         }
         // Last, inside the transaction: if Stripe refuses, everything above is undone.
-        if (effect === "amend" && priceChanged) billing = await changeBilling(row, !!edit.prorate);
+        if (effect === "amend" && billedPriceChanged) billing = await changeBilling(row, !!edit.prorate);
         return row;
       });
     } catch (err) {
@@ -397,7 +476,7 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   if (effect === "resend" || effect === "void" || effect === "amend") {
     emailSent = await emailed(() => sendAgreement(updated, actor, { updated: true, billing }));
   }
-  return { rental: (await storage.getRental(id)) ?? updated, effect, emailSent };
+  return { rental: (await storage.getRental(id)) ?? updated, effect, emailSent, priceWaits };
 
   async function logEdit() {
     const fields = Object.keys(change) as (keyof UpdateRental)[];
@@ -406,8 +485,8 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
       .filter((f) => f !== "agreementUrl" && f !== "signatureUrl")
       .map((f) => [f, row[f] ?? null]));
     const said: string[] = [];
-    if (rateChanged) said.push(`rate ${formatCents(rental.monthlyRate)} to ${formatCents(updated.monthlyRate)}`);
-    if (change.servicePlanMonthly !== undefined) said.push(`${SERVICE_PLAN.name} ${updated.servicePlanMonthly > 0 ? `added at ${formatCents(updated.servicePlanMonthly)}` : "removed"}`);
+    if (rateChanged) said.push(`rate ${formatCents(terms.monthlyRate)} to ${formatCents(price.monthlyRate)}`);
+    if (planChanged) said.push(`${SERVICE_PLAN.name} ${price.servicePlanMonthly > 0 ? `added at ${formatCents(price.servicePlanMonthly)}` : "removed"}`);
     if (newTrailer) said.push(`trailer ${unitName(oldTrailer)} to ${unitName(newTrailer)}`);
     const dates = { startDate: "start date", pickupDate: "pickup date", endDate: "return date" };
     for (const f of DATE_FIELDS) if (change[f] !== undefined) said.push(dates[f]);
@@ -421,8 +500,9 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
     }[effect];
     await log(rental, actor, "rental_updated_by_admin",
       `Admin edited the rental: ${said.join(", ")}${consequence}`
+        + (priceWaits ? `. Pending renter signature: billing stays at ${priceText(rental)} until it is signed` : "")
         + (billing ? `. Stripe bills the new amount from the next billing date${billing.prorated ? ", with proration for the current month" : ", without proration"}` : "")
-        + (edit.rateReason && listPrice !== undefined && updated.monthlyRate !== listPrice ? `. Reason for the rate: ${edit.rateReason}` : ""),
+        + (edit.rateReason && listPrice !== undefined && price.monthlyRate !== listPrice ? `. Reason for the rate: ${edit.rateReason}` : ""),
       {
         fields,
         before: pick(rental),
@@ -520,12 +600,13 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
       cancelReason: opts.reason,
       cancelWhenBillingEnds: false,
       agreementResignRequestedAt: null,
+      ...NO_PENDING_PRICE,
       ...(opts.archive ? { archivedAt: now } : {}),
       // An older rental set to "in use" by hand has no pickup time, and the return page needs to know it is out.
       ...(out && !rental.pickupConfirmedAt ? { pickupConfirmedAt: rental.pickupDate ?? now } : {}),
     }).where(and(eq(rentals.id, id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId))).returning();
-    // A trailer is only taken off the site once a rental is active. One the
-    // renter still has stays "rented" until its return is confirmed.
+    // A trailer is marked rented once a rental is active; before that only the
+    // open rental holds it, and closing that is enough. One the renter still has stays "rented" until its return is confirmed.
     if (row && isLive(rental) && !out) {
       await tx.update(trailers).set({ status: "available" }).where(and(eq(trailers.id, rental.trailerId), eq(trailers.status, "rented")));
     }
@@ -568,6 +649,7 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
       billingStopped: stopped || (isLive(rental) && !!rental.subscriptionEndsAt),
       trailerOut: out,
       deposit: rental.depositPaid ? { amount: rental.depositAmount } : null,
+      fullRefund: rental.depositPaid && neverPickedUp(rental) ? { amount: rental.firstPaymentAmount } : null,
     });
   });
   return { rental: cancelled, emailSent };
@@ -620,20 +702,31 @@ export async function cancelRentalAtPeriodEnd(id: string, opts: { reason: string
  */
 export async function finishDueCancellations(now = new Date()): Promise<void> {
   for (const r of await storage.listRentals()) {
-    if (!r.cancelWhenBillingEnds || !isLive(r) || !r.subscriptionEndsAt || r.subscriptionEndsAt > now) continue;
+    if (!isLive(r)) continue;
+    const endsAt = noticeRunsOut(r);
+    if (!endsAt || endsAt > now) continue;
     await finishScheduledCancellation(r.id).catch((err) => console.error(`[rental] could not finish the scheduled cancellation of ${r.id}:`, err));
   }
 }
 
+/** The day an admin's scheduled end or the renter's notice takes effect. Null when neither was given. */
+function noticeRunsOut(r: Rental): Date | null {
+  if (r.subscriptionEndsAt && (r.cancelWhenBillingEnds || r.subscriptionCancelRequestedAt)) return r.subscriptionEndsAt;
+  return r.noticeGivenAt && noticeEndsAt(r.noticeGivenAt);
+}
+
 /**
- * Called when Stripe says a rental's subscription has ended. Cancels a rental
- * an admin scheduled for it, unless the trailer is still out: that one stays
- * active until the return, and the admin is told. Safe to repeat.
+ * Called when Stripe says a rental's subscription has ended, and daily for ends
+ * that have passed. Cancels a rental an admin scheduled for it, unless the
+ * trailer is still out: that one stays active until the return, and the admin is
+ * told, as for a renter who keeps the trailer past their own notice: nothing
+ * bills them any more. Safe to repeat.
  */
 export async function finishScheduledCancellation(id: string): Promise<void> {
   const rental = await storage.getRental(id);
-  if (!rental?.cancelWhenBillingEnds || !isLive(rental)) return;
+  if (!rental || !isLive(rental) || !noticeRunsOut(rental)) return;
   if (!trailerIsOut(rental)) {
+    if (!rental.cancelWhenBillingEnds) return; // the renter's notice; an admin closes it from the queue
     await cancelRental(id, { reason: rental.cancelReason ?? "Billing period ended" }, {});
     return;
   }
@@ -641,8 +734,162 @@ export async function finishScheduledCancellation(id: string): Promise<void> {
     rentalId: id,
     actionType: "billing_ended_trailer_out",
     title: "billing ended, trailer still out",
-    message: "This rental was set to end with its billing period. Billing has stopped, but the return of the trailer is not confirmed. The rental stays active until it is.",
-    dedupeKey: `billing_ended_${rental.subscriptionEndsAt?.toISOString() ?? ""}`,
+    message: `${rental.cancelWhenBillingEnds ? "This rental was set to end with its billing period." : "The renter's notice has run out."} No more rent is billed, but the return of the trailer is not confirmed. The rental stays active until it is.`,
+    // The recorded end moves when Stripe reports the actual one; the notice does not.
+    dedupeKey: `billing_ended_${(noticeAt(rental) ?? rental.subscriptionEndsAt)?.toISOString() ?? ""}`,
+  });
+}
+
+// ── Pickup ──────────────────────────────────────────────────────────────────
+
+/**
+ * What a confirmed pickup writes. THE one place that starts the 30 days the
+ * first payment covers: they count from the first pickup. A later one (after a
+ * trailer swap) finds the date set and leaves it, and so does a date an admin
+ * entered by hand, or one from before 2026-12-23, when they ran from the payment.
+ */
+export function pickupChange(rental: Rental, now: Date): UpdateRental {
+  return { status: "active_in_use", pickupConfirmedAt: rental.pickupConfirmedAt ?? now, ...(rental.startDate ? {} : { startDate: now }) };
+}
+
+/**
+ * Monthly billing for a rental just picked up, when the renter agreed to it with
+ * the first payment. The pickup stands whatever Stripe says; a failure is
+ * flagged and the admin can retry from the rental page. Returns the first charge.
+ */
+export async function startBillingAtPickup(id: string, actor: Actor): Promise<{ started: boolean; firstChargeAt: Date | null }> {
+  const rental = await storage.getRental(id);
+  if (!rental || !isLive(rental)) return { started: false, firstChargeAt: null };
+  const firstChargeAt = subscriptionTrialEnd(rental.startDate);
+  if (rental.stripeSubscriptionId) return { started: true, firstChargeAt };
+  if (!rental.depositPaid || !rental.renewalConsentAt || !rental.stripeCustomerId || rental.monthlyRate <= 0) return { started: false, firstChargeAt: null };
+  try {
+    const { subscriptionId } = await createMonthlySubscription(await getUncachableStripeClient(), rental, rental.stripeCustomerId);
+    await log(rental, actor, "subscription_created_at_pickup",
+      `Monthly subscription ${subscriptionId} created at pickup${firstChargeAt ? `; first charge ${firstChargeAt.toISOString().slice(0, 10)}` : ""}`,
+      { stripeSubscriptionId: subscriptionId, firstChargeAt });
+    return { started: true, firstChargeAt };
+  } catch (err) {
+    console.error(`[rental] could not start billing at pickup for ${id}:`, err);
+    if ((await storage.getRental(id))?.stripeSubscriptionId) return { started: true, firstChargeAt }; // another caller did
+    await raiseActionRequired({
+      rentalId: id,
+      actionType: "subscription_creation_failed",
+      title: "monthly billing did not start",
+      message: "The trailer was picked up, but Stripe did not create the monthly subscription. Use Create Monthly Subscription on the rental page to try again.",
+      dedupeKey: "at_pickup",
+      userId: actor.userId,
+      ipAddress: actor.ipAddress,
+    });
+    return { started: false, firstChargeAt: null };
+  }
+}
+
+// ── Notice and return ───────────────────────────────────────────────────────
+// A renter can say they want to end the rental, and that the trailer is back.
+// Neither ends anything: only confirmReturn, an admin's action, does.
+
+/** Notice for a rental without monthly billing; with it, the route schedules the subscription's end. Safe to repeat. */
+export async function recordNotice(rental: Rental, renter: { id: string; username: string; firstName: string; lastName: string }, actor: Actor): Promise<{ endsAt: Date; repeated: boolean }> {
+  const given = noticeAt(rental);
+  if (given) return { endsAt: rental.subscriptionEndsAt ?? noticeEndsAt(given), repeated: true };
+  const now = new Date();
+  const endsAt = noticeEndsAt(now);
+  const [row] = await db.update(rentals).set({ noticeGivenAt: now })
+    .where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), isNull(rentals.noticeGivenAt), isNull(rentals.stripeSubscriptionId))).returning();
+  if (!row) throw new RefusedError(409, "This rental was just changed. Reload the page and try again.");
+  await log(rental, actor, "return_notice_given",
+    `Renter gave notice to end the rental; 30 days run out ${endsAt.toISOString()}. It has no monthly billing to stop. The rental stays open until an admin closes it`,
+    { noticeGivenAt: now, endsAt });
+  await emailed(async () => {
+    const { company, letter } = await recipientOf(rental);
+    await sendNoticeReceivedEmails({ ...letter, companyName: company.name, alsoTo: renter.username, endsAt, pickedUp: !neverPickedUp(rental), paid: rental.depositPaid });
+  });
+  return { endsAt, repeated: false };
+}
+
+/** The renter says the trailer is back. Recorded, and the yard is told. Nothing else changes. Safe to repeat. */
+export async function reportReturn(rental: Rental, actor: Actor & { userId: string }): Promise<Date> {
+  if (rental.returnReportedAt) return rental.returnReportedAt;
+  const now = new Date();
+  const [row] = await db.update(rentals).set({ returnReportedAt: now, returnReportedBy: actor.userId })
+    .where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), isNull(rentals.returnReportedAt), isNull(rentals.returnConfirmedAt))).returning();
+  if (!row) {
+    const again = await storage.getRental(rental.id);
+    if (again?.returnReportedAt) return again.returnReportedAt;
+    throw new RefusedError(409, "This rental was just changed. Reload the page and try again.");
+  }
+  await log(rental, actor, "return_reported_by_renter", "Renter says the trailer is back at the yard; waiting for an admin to confirm. The rental and its billing go on until then");
+  await emailed(async () => {
+    const { company, letter } = await recipientOf(rental);
+    await sendReturnReportedEmails({ ...letter, companyName: company.name, reportedAt: now, wasCancelled: rental.status === "cancelled" });
+  });
+  return now;
+}
+
+/** The trailer is not at the yard after all. The renter can report it again. */
+export async function clearReturnReport(id: string, actor: Actor): Promise<Rental> {
+  const rental = await requireRental(id);
+  if (!rental.returnReportedAt || rental.returnConfirmedAt) throw new RefusedError(409, "There is no return report waiting on this rental.");
+  const updated = await storage.updateRentalIfCurrent(rental, { returnReportedAt: null, returnReportedBy: null });
+  if (!updated) throw new RefusedError(409, CHANGED_MEANWHILE);
+  await log(rental, actor, "return_report_cleared", "Admin checked the renter's return report: the trailer is not back. The rental goes on",
+    { returnReportedAt: rental.returnReportedAt, returnReportedBy: rental.returnReportedBy });
+  return updated;
+}
+
+/**
+ * An admin has the trailer back at the yard. This is what ends a rental: it
+ * closes it, stops the billing and starts the deposit settlement. A cancelled
+ * rental whose trailer was still out stays cancelled.
+ */
+export async function confirmReturn(rental: Rental, actor: Actor & { userId: string }): Promise<Rental> {
+  // The routes let only admins in; this is the rule itself.
+  if (!actor.isAdminEntry) throw new RefusedError(403, "Only the yard can confirm a return.");
+  const scan = returnScan(true, rental);
+  if (scan === "already_confirmed") return rental;
+  if (scan === "refused") throw new RefusedError(400, `Cannot confirm the return of a rental that is ${rental.status.replace(/_/g, " ")}.`);
+
+  const wasCancelled = rental.status === "cancelled";
+  const now = new Date();
+  const returned = await db.transaction(async (tx) => {
+    const [row] = await tx.update(rentals).set({
+      returnConfirmedAt: now,
+      // It is back, so it was out, even if nobody confirmed the pickup: the refund depends on it.
+      ...(rental.pickupConfirmedAt ? {} : { pickupConfirmedAt: rental.startDate ?? rental.returnReportedAt ?? now }),
+      ...(wasCancelled ? {} : { status: "completed", agreementResignRequestedAt: null, cancelWhenBillingEnds: false, ...NO_PENDING_PRICE }),
+    }).where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId), isNull(rentals.returnConfirmedAt))).returning();
+    // To the shop first; an admin publishes it again. Not if it is retired, or was put to another use after a cancellation.
+    if (row) {
+      await tx.update(trailers).set({ status: "maintenance" })
+        .where(and(eq(trailers.id, rental.trailerId), inArray(trailers.status, wasCancelled ? ["rented"] : ["rented", "available"])));
+    }
+    return row;
+  });
+  if (!returned) throw new RefusedError(409, CHANGED_MEANWHILE);
+
+  if (!returned.depositPaid && (returned.stripeCustomerId || returned.stripeDepositIntentId)) await closeLatePayments(returned, "the trailer was returned");
+  const hadBilling = !!returned.stripeSubscriptionId;
+  const billingStopped = await stopBillingOnClose(returned, "trailer returned", actor);
+  await log(rental, actor, "return_confirmed",
+    `Admin confirmed the trailer is back at the yard. ${wasCancelled ? "The rental was already cancelled." : `Rental completed (it was ${rental.status.replace(/_/g, " ")}).`} Trailer set to maintenance.`
+      + (!billingStopped ? " Monthly billing could NOT be stopped." : hadBilling ? " Monthly billing stopped." : "")
+      + (rental.depositPaid ? " The security deposit is waiting to be settled." : ""),
+    { before: { status: rental.status }, after: { status: returned.status }, returnReportedAt: rental.returnReportedAt, returnConfirmedAt: now });
+  await flagDepositRefund(returned, actor);
+  await emailed(async () => {
+    const { company, letter } = await recipientOf(rental);
+    await sendReturnConfirmedEmails({ ...letter, companyName: company.name, confirmedAt: now, wasCancelled });
+  });
+  return (await storage.getRental(rental.id)) ?? returned;
+}
+
+/** A status an admin sets by hand, with the trailer moving in the same step. Returns undefined when the rental changed meanwhile. */
+export async function moveStatus(rental: Rental, change: UpdateRental, trailer?: { from: string; to: string }): Promise<Rental | undefined> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.update(rentals).set(change).where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId))).returning();
+    if (row && trailer) await tx.update(trailers).set({ status: trailer.to }).where(and(eq(trailers.id, rental.trailerId), eq(trailers.status, trailer.from)));
+    return row;
   });
 }
 
@@ -691,8 +938,8 @@ export async function deleteRental(id: string, actor: Actor): Promise<void> {
   });
   if (!deleted) throw new RefusedError(409, CHANGED_MEANWHILE);
 
-  // An unpaid rental never took its trailer off the site, so there is nothing
-  // to free: setting it to available here could publish a unit in the shop.
+  // Nothing to free: the open rental was what held the trailer. Setting it to
+  // available here could publish a unit in the shop.
   for (const stored of [...docs.map((d) => d.url), ...photos.map((p) => p.url), rental.agreementUrl, rental.signatureUrl]) {
     if (stored) await deleteFromCloudinary(stored);
   }

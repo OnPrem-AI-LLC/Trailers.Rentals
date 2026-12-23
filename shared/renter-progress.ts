@@ -34,6 +34,8 @@ export interface ProgressApplication {
 }
 
 export type ProgressRental = Pick<Rental, "id" | "applicationId" | "status" | "depositPaid" | "stripeSubscriptionId"> & {
+  /** Set at pickup. Monthly billing cannot be set up before it. */
+  startDate: When | null;
   createdAt: When;
   agreementResignRequestedAt: When | null;
   subscriptionEndsAt?: When | null;
@@ -149,7 +151,7 @@ export function renterProgress(state: RenterState): RenterProgress {
   for (const r of open) add(rentalStage(r).action);
   if (open.length && state.hasCompany) add(documentsAction(state));
   for (const r of open) {
-    if (isLive(r) && r.depositPaid && !r.stripeSubscriptionId && !r.subscriptionEndsAt) add({ label: "Set up monthly billing", to: `#${rentalAnchor(r.id)}` });
+    if (isLive(r) && r.depositPaid && r.startDate && !r.stripeSubscriptionId && !r.subscriptionEndsAt) add({ label: "Set up monthly billing", to: `#${rentalAnchor(r.id)}` });
   }
   for (const a of state.applications) if (a.status === "needs_info" && a.replyPath) add({ label: "Answer our questions about your application", to: a.replyPath });
   return { ...stage, outstanding };

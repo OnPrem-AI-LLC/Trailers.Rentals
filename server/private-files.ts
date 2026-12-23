@@ -10,6 +10,7 @@ import type { CheckinPhoto, Document, Rental, Trailer, User } from "@shared/sche
 import { canSeeCompany, sessionUser } from "./auth";
 import { fetchPrivateFile, parseStored } from "./cloudinary";
 import { contentTypeOf } from "./stored-file";
+import { renterMayOpen } from "@shared/rental-rules";
 import { storage } from "./storage";
 
 type FileKind = "document" | "agreement" | "signature" | "checkin" | "registration";
@@ -41,12 +42,20 @@ export function presentRental(rental: Rental): Rental {
 }
 
 /**
- * The pickup and return codes are printed as QR codes at the yard. A renter who
- * had the return code could close the rental, and stop billing, from home.
- * The cancellation reason is an internal note.
+ * The pickup and return codes are printed as QR codes at the yard, so scanning
+ * one says that somebody is there. With the return code a renter can only report
+ * the return, never close the rental. The cancellation reason is an internal note.
  */
 export function presentRentalToRenter(rental: Rental): Rental {
   return { ...presentRental(rental), pickupToken: null, returnToken: null, stripeDepositIntentId: null, cancelReason: null, archivedAt: null };
+}
+
+/**
+ * Whether this user may open a document: an admin any, a renter with a
+ * confirmed email their own company's, except the internal ones.
+ */
+export function canOpenDocument(user: User, doc: Pick<Document, "companyId" | "isAdminOnly" | "type" | "rentalId">): boolean {
+  return canSeeCompany(user, doc.companyId) && (user.role === "admin" || renterMayOpen(doc));
 }
 
 // ── The link itself ────────────────────────────────────────────────────────
@@ -69,7 +78,7 @@ async function findFile(kind: string, id: string, user: User): Promise<Found | n
   switch (kind) {
     case "document": {
       const doc = await storage.getDocument(id);
-      if (!doc || !canSeeCompany(user, doc.companyId) || (doc.isAdminOnly && !isAdmin)) return null;
+      if (!doc || !canOpenDocument(user, doc)) return null;
       return { stored: doc.url, fileName: doc.fileName, rawFormat: documentRawFormat(doc) };
     }
     case "agreement":
@@ -100,6 +109,7 @@ async function findFile(kind: string, id: string, user: User): Promise<Found | n
 }
 
 export function registerPrivateFileRoutes(app: Express): void {
+  // ?download=1 saves the file instead of showing it.
   app.get("/api/files/:kind/:id", async (req: Request, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     try {
@@ -123,7 +133,7 @@ export function registerPrivateFileRoutes(app: Express): void {
       const name = `${found.fileName.replace(/\.[^.]*$/, "")}.${file.format}`;
       res.set({
         "Content-Type": contentTypeOf(file),
-        "Content-Disposition": `inline; filename="${name.replace(/[^\w. -]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+        "Content-Disposition": `${req.query.download === "1" ? "attachment" : "inline"}; filename="${name.replace(/[^\w. -]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
         "X-Content-Type-Options": "nosniff",
       });
       // The agreement is a page served from our own address, so it may show its

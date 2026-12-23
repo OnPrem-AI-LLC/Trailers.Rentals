@@ -13,7 +13,8 @@
  *     whole. Money that arrives for any other rental, or does not match,
  *     activates nothing and is flagged for an admin.
  *  2. Record the payment and activate the rental; mark the trailer rented
- *  3. Create the monthly subscription, if the renter agreed to renewal
+ *  3. Create the monthly subscription, if the renter agreed to renewal and
+ *     already has the trailer; otherwise the pickup does (rental-service.ts)
  *  4. Email renter and admin (once), then write the audit log
  */
 
@@ -123,9 +124,13 @@ async function recordPayment(rental: Rental, opts: FinalizeDepositOptions): Prom
       firstPaymentAmount: opts.firstPaymentAmount,
       // The intent that paid, so a later one is recognised as a second payment.
       stripeDepositIntentId: opts.paymentIntentId ?? null,
-      // A rental an admin activated earlier keeps its status and start date.
+      // A rental an admin activated earlier keeps its status.
       ...(activating ? { status: 'active' } : {}),
-      ...(activating || !rental.startDate ? { startDate: now } : {}),
+      firstPaymentAt: now,
+      // The paid 30 days start at pickup (pickupChange), not now. A date typed in
+      // before the payment was a plan, and gives way to the pickup.
+      ...(activating && !rental.pickupConfirmedAt ? { startDate: null } : {}),
+      ...(!rental.startDate && rental.pickupConfirmedAt ? { startDate: rental.pickupConfirmedAt } : {}),
       ...(opts.stripeCustomerId && !rental.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
       ...(!rental.pickupToken ? { pickupToken: randomBytes(32).toString('hex') } : {}),
       ...(!rental.returnToken ? { returnToken: randomBytes(32).toString('hex') } : {}),
@@ -135,7 +140,8 @@ async function recordPayment(rental: Rental, opts: FinalizeDepositOptions): Prom
       ...(opts.offline ? { renewalConsentAt: null, renewalTermsVersion: null } : {}),
     }).where(and(eq(rentals.id, rental.id), eq(rentals.depositPaid, false), eq(rentals.status, rental.status))).returning({ id: rentals.id });
     if (won.length === 0) return false;
-    await tx.update(trailers).set({ status: 'rented' }).where(eq(trailers.id, rental.trailerId));
+    // Not one an admin took out of service: it is hidden already, and stays marked for the shop.
+    await tx.update(trailers).set({ status: 'rented' }).where(and(eq(trailers.id, rental.trailerId), eq(trailers.status, 'available')));
     return true;
   });
 }
@@ -174,7 +180,8 @@ export async function finalizeDepositPayment(opts: FinalizeDepositOptions): Prom
   // before its audit entry (the last step), a later delivery finishes the job;
   // the two minutes keep a concurrent caller from announcing it as well.
   let announce = recorded !== null;
-  if (!announce && rental.startDate && Date.now() - rental.startDate.getTime() > 2 * 60 * 1000) {
+  const paidAt = rental.firstPaymentAt ?? rental.startDate;
+  if (!announce && paidAt && Date.now() - paidAt.getTime() > 2 * 60 * 1000) {
     announce = !(await storage.hasAuditLog({ entityType: 'rental', entityId: rentalId, actionTypes: FINALIZED_ACTIONS }));
   }
 
@@ -202,7 +209,9 @@ export async function finalizeDepositPayment(opts: FinalizeDepositOptions): Prom
   const subscriptionBlockedNoConsent = wantsSubscription && !rental.renewalConsentAt;
   if (subscriptionBlockedNoConsent && announce) await reportNoConsent(rental, opts);
 
-  if (wantsSubscription && !subscriptionBlockedNoConsent && customerId) {
+  // Before the pickup nobody can say when the first month ends. Confirming it
+  // starts the billing (startBillingAtPickup).
+  if (wantsSubscription && !subscriptionBlockedNoConsent && customerId && rental.startDate) {
     try {
       const { subscriptionId, attached } = await createMonthlySubscription(await getUncachableStripeClient(), rental, customerId);
       console.log(`[deposit] Monthly subscription ${subscriptionId} in place for rental ${rentalId}`);
@@ -253,7 +262,7 @@ export async function finalizeDepositPayment(opts: FinalizeDepositOptions): Prom
   // Read from the row, not from what this caller did, so a repeated webhook
   // still reports a renter who agreed to monthly billing and is not billed.
   const needsSubscriptionRetry =
-    LIVE_STATUSES.includes(latest.status) && latest.monthlyRate > 0 && !latest.stripeSubscriptionId && !!latest.renewalConsentAt;
+    LIVE_STATUSES.includes(latest.status) && latest.monthlyRate > 0 && !!latest.startDate && !latest.stripeSubscriptionId && !!latest.renewalConsentAt;
   if (needsSubscriptionRetry) {
     console.warn(`[deposit] ALERT: rental ${rentalId} is active and consented but has no subscription.`);
   }
@@ -269,8 +278,8 @@ async function reportNoConsent(rental: Rental, opts: FinalizeDepositOptions): Pr
     entityType: 'rental',
     entityId: rental.id,
     description: opts.offline
-      ? 'First payment recorded offline, so no card or renewal consent is on file and no monthly subscription was created. The renter must start billing from the dashboard.'
-      : `First payment finalized (${opts.triggeredBy}) but the rental has no renewal consent recorded; monthly subscription not created. The renter must start billing from the dashboard.`,
+      ? 'First payment recorded offline, so no card or renewal consent is on file and no monthly subscription will start by itself. The renter must start billing from the dashboard, once the trailer is picked up.'
+      : `First payment finalized (${opts.triggeredBy}) but the rental has no renewal consent recorded; monthly subscription will not start by itself. The renter must start billing from the dashboard, once the trailer is picked up.`,
     isAdminEntry: opts.triggeredBy === 'admin_manual',
     ipAddress: opts.ipAddress ?? null,
   });
@@ -310,6 +319,8 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
         renterEmail: company.email,
         renterName: company.ownerName,
         subscriptionStarted: !!rental.stripeSubscriptionId,
+        renewalAgreed: !!rental.renewalConsentAt,
+        pickedUp: !!rental.startDate,
         renewalTermsVersion: rental.renewalTermsVersion,
         nextChargeAt: subscriptionTrialEnd(rental.startDate),
         pickupDate: rental.pickupDate,

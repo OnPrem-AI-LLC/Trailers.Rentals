@@ -120,6 +120,8 @@ export interface IStorage {
   listRentalsByApplication(applicationId: string): Promise<Rental[]>;
   /** The rental that has this trailer promised or out, if any. */
   getOpenRentalForTrailer(trailerId: string): Promise<Rental | undefined>;
+  /** Every trailer an open rental holds, with that rental. */
+  getOpenRentalsByTrailer(): Promise<Map<string, Rental>>;
   /** Update only while the rental still records this subscription id. */
   updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
 
@@ -478,6 +480,11 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(rentals.trailerId, trailerId), notInArray(rentals.status, [...CLOSED_STATUSES])))
       .limit(1);
     return row ?? undefined;
+  }
+
+  async getOpenRentalsByTrailer(): Promise<Map<string, Rental>> {
+    const rows = await db.select().from(rentals).where(notInArray(rentals.status, [...CLOSED_STATUSES]));
+    return new Map(rows.map((r) => [r.trailerId, r]));
   }
 
   async updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined> {

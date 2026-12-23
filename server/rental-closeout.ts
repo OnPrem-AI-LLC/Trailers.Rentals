@@ -5,6 +5,7 @@
 
 import type { Rental } from "@shared/schema";
 import { formatCents } from "@shared/pricing";
+import { neverPickedUp } from "@shared/rental-rules";
 import { cancelSubscriptionNow, expireOpenCheckoutSessions, findLiveSubscriptionForRental } from "./subscription-service";
 import { getUncachableStripeClient } from "./stripeClient";
 import { storage } from "./storage";
@@ -68,11 +69,14 @@ export async function stopBillingOnClose(rental: Rental, how: string, actor: Act
   }
 }
 
-/** Only the security deposit is refundable, and only what was actually collected. */
+/** Before pickup the whole first payment goes back, after it only the security deposit; and only what was actually collected. */
 export function depositRefundMessage(rental: Rental): string {
   const payment = rental.stripeDepositIntentId
     ? ` Stripe payment: ${rental.stripeDepositIntentId}.`
     : " No Stripe payment is on file for it; see the audit log for how it was paid.";
+  if (neverPickedUp(rental)) {
+    return `The trailer was never picked up, so refund the whole first payment${rental.firstPaymentAmount != null ? ` of ${formatCents(rental.firstPaymentAmount)}` : ""}.${payment}`;
+  }
   if (rental.depositAmount == null) {
     return `Refund the security deposit. The refundable amount was not recorded for this rental; check the signed agreement.${payment}`;
   }
@@ -84,7 +88,7 @@ export async function flagDepositRefund(rental: Rental, actor: Actor): Promise<v
   await raiseActionRequired({
     rentalId: rental.id,
     actionType: "deposit_refund_needed",
-    title: "deposit refund due",
+    title: neverPickedUp(rental) ? "first payment refund due" : "deposit refund due",
     message: depositRefundMessage(rental),
     dedupeKey: "deposit_refund",
     metadata: { depositAmount: rental.depositAmount, firstPaymentAmount: rental.firstPaymentAmount, paymentIntentId: rental.stripeDepositIntentId },

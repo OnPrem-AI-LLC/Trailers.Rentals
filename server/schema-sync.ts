@@ -5,6 +5,7 @@
 // before any query can touch it. Keep shared/schema.ts and this list in step;
 // `npm run db:push` afterwards is a no-op for anything listed here.
 
+import { doubleBookings } from "@shared/rental-rules";
 import { pool } from "./db";
 
 const STATEMENTS = [
@@ -36,6 +37,13 @@ const STATEMENTS = [
   "ALTER TABLE rental_applications ADD COLUMN IF NOT EXISTS archived_at timestamp",
   // 2026-12-23: certificates attached to an application, before there is a company.
   "ALTER TABLE documents ADD COLUMN IF NOT EXISTS application_id varchar",
+  // 2026-12-23: a return or notice the renter reports, a price that waits for a signature, when the first payment came in.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS return_reported_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS return_reported_by varchar",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS notice_given_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_monthly_rate integer",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_service_plan_monthly integer",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS first_payment_at timestamp",
 ];
 
 export async function ensureSchema(): Promise<void> {
@@ -47,5 +55,29 @@ export async function ensureSchema(): Promise<void> {
       // a crash loop here would take them down too.
       console.error(`[schema] statement failed, will retry on next start: ${statement}`, err);
     }
+  }
+  await ensureOneOpenRentalPerTrailer();
+}
+
+const OPEN_RENTAL_INDEX = "idx_rentals_one_active_per_trailer";
+
+/**
+ * One open rental per trailer, as in shared/schema.ts. rental-service.ts checks
+ * it on every write; this index is the backstop. It cannot be created while two
+ * open rentals share a trailer, so that is reported and the site starts without it.
+ */
+async function ensureOneOpenRentalPerTrailer(): Promise<void> {
+  try {
+    const { rows } = await pool.query<{ id: string; trailerId: string }>(
+      `SELECT id, trailer_id AS "trailerId" FROM rentals WHERE status NOT IN ('completed', 'cancelled')`,
+    );
+    const twice = doubleBookings(rows);
+    for (const { trailerId, rentalIds } of twice) {
+      console.error(`[schema] ${OPEN_RENTAL_INDEX} NOT created: trailer ${trailerId} has ${rentalIds.length} open rentals (${rentalIds.join(", ")}). Cancel or complete all but one; the index is created on the next start.`);
+    }
+    if (twice.length) return;
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${OPEN_RENTAL_INDEX} ON rentals (trailer_id) WHERE status NOT IN ('completed', 'cancelled')`);
+  } catch (err) {
+    console.error(`[schema] ${OPEN_RENTAL_INDEX} could not be created, will retry on next start:`, err);
   }
 }

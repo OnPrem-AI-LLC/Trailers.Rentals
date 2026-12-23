@@ -115,7 +115,7 @@ export const rentals = pgTable("rentals", {
   userId: varchar("user_id"),
   status: text("status").notNull().default("pending_agreement"),
   // "pending_agreement" | "pending_payment" | "active" | "active_in_use" | "completed" | "cancelled"
-  startDate: timestamp("start_date"),
+  startDate: timestamp("start_date"), // the paid 30 days count from here; set when the first pickup is confirmed (on rentals paid before 2026-12-23, when the payment came in)
   endDate: timestamp("end_date"),
   pickupDate: timestamp("pickup_date"),
   agreementSignedAt: timestamp("agreement_signed_at"),
@@ -125,10 +125,18 @@ export const rentals = pgTable("rentals", {
   pickupToken: varchar("pickup_token").unique(),
   pickupConfirmedAt: timestamp("pickup_confirmed_at"),
   returnToken: varchar("return_token").unique(),
-  returnConfirmedAt: timestamp("return_confirmed_at"),
+  returnConfirmedAt: timestamp("return_confirmed_at"), // an admin saw the trailer back at the yard
+  // The renter says it is back. Changes nothing else: only an admin's confirmation closes the rental.
+  returnReportedAt: timestamp("return_reported_at"),
+  returnReportedBy: varchar("return_reported_by"),
+  noticeGivenAt: timestamp("notice_given_at"), // the renter's notice while there was no subscription; otherwise subscription_cancel_requested_at
   monthlyRate: integer("monthly_rate").notNull(), // in cents, the trailer rent alone
   servicePlanMonthly: integer("service_plan_monthly").notNull().default(0), // cents per month for the optional Service Plan; 0 when not taken
+  // A higher rate or an added Service Plan on an active rental, billed once the renter signs. Null when nothing waits.
+  pendingMonthlyRate: integer("pending_monthly_rate"),
+  pendingServicePlanMonthly: integer("pending_service_plan_monthly"),
   depositPaid: boolean("deposit_paid").notNull().default(false), // the whole first payment was received
+  firstPaymentAt: timestamp("first_payment_at"), // null on rentals paid before 2026-12-23
   // What was actually collected, in cents. Refunds use deposit_amount, never the
   // current rate. Null on a rental paid before 2026-12-22, whose signed
   // agreement states its own (two-month) refundable deposit.
@@ -160,7 +168,8 @@ export const rentals = pgTable("rentals", {
   archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
-  // Prevent double-booking: only one non-terminal rental per trailer
+  // Prevent double-booking: only one non-terminal rental per trailer.
+  // Production gets it from server/schema-sync.ts; keep the name and condition the same there.
   uniqueIndex("idx_rentals_one_active_per_trailer")
     .on(table.trailerId)
     .where(sql`status NOT IN ('completed', 'cancelled')`),

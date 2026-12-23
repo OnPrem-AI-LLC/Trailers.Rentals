@@ -625,7 +625,7 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 - Monthly rate: ${range}, flat, listed per unit below. The rate includes unlimited miles and, on refrigerated units, reefer engine hours
 - Mileage fees: none
 - Reefer engine hours: included in the monthly rate (an hourly rate would be shown on the unit if one were ever set)
-- ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; monthly billing starts 30 days later
+- ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; monthly billing starts 30 days after pickup
 - Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month, chosen on the application and billed with the rent. ${servicePlanSummary()} ${SERVICE_PLAN.scope}
 - What the renter still pays: ${renterPays()}
 - Term: month to month, 30 days' notice to end. No fleet minimum

@@ -23,7 +23,7 @@ import type { Document, PublicTrailer } from "@shared/schema";
 import { formatPrice, formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Company } from "@shared/schema";
-import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanSummary } from "@shared/pricing";
+import { REFUND_RULE, SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanSummary } from "@shared/pricing";
 import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
 import { engineHoursIncluded, formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
 import { COMPANY } from "@shared/constants";
@@ -125,8 +125,8 @@ function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; se
         <PinstripeRule className="my-3" />
         <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
         <p className="mt-3 text-[0.9375rem]">
-          Only the security deposit is refundable. Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
-          {FIRST_PERIOD_DAYS} days later. No mileage fees.
+          {REFUND_RULE} Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
+          {FIRST_PERIOD_DAYS} days after pickup. No mileage fees.
         </p>
       </div>
     </div>

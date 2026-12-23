@@ -16,7 +16,7 @@ import {
   useElements,
 } from "@stripe/react-stripe-js";
 import { FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION } from "@shared/renewal";
-import { firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
+import { REFUND_RULE, firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
@@ -82,7 +82,7 @@ const STRIPE_APPEARANCE: Appearance = {
 // ── Shared pieces of the checkout layout ────────────────────────────────────
 
 // The first payment is what enrols the renter in automatic monthly billing
-// (the server starts the subscription when it settles), so the
+// (the server starts the subscription at pickup), so the
 // renewal terms and the consent checkbox come before the card fields and the
 // Pay button, at normal size and colour, and the button stays disabled until ticked.
 function RenewalConsentBox({
@@ -100,7 +100,7 @@ function RenewalConsentBox({
   return (
     <Panel title="Monthly billing" className="[&>*+*]:mt-3">
       <RenewalTerms monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly}>
-        Today you pay the first payment above. Monthly billing starts {FIRST_PERIOD_DAYS} days later.
+        Today you pay the first payment above. Monthly billing starts {FIRST_PERIOD_DAYS} days after pickup.
       </RenewalTerms>
       <div className="flex items-start gap-3">
         <Checkbox
@@ -122,7 +122,7 @@ function PaymentSummary({ rental, hoursIncluded }: { rental: PricedRental; hours
     <Panel title="First payment">
       <FirstPaymentLines rental={rental} totalLabel="Total due today" />
       <p className="mt-3 text-[0.9375rem] text-muted-foreground">
-        Only the security deposit is refundable, on return of the trailer in satisfactory condition. No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
+        {REFUND_RULE} No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
       </p>
     </Panel>
   );

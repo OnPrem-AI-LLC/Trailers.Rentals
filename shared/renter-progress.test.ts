@@ -6,7 +6,7 @@ import { applicationStage, rentalOf, renterProgress, type ProgressApplication, t
 
 const app = (over: Partial<ProgressApplication> = {}): ProgressApplication => ({ id: "a1", status: "approved", createdAt: "2026-12-20T00:00:00Z", ...over });
 const rental = (over: Partial<ProgressRental> = {}): ProgressRental => ({
-  id: "r1", applicationId: "a1", status: "pending_agreement", depositPaid: false, stripeSubscriptionId: null,
+  id: "r1", applicationId: "a1", status: "pending_agreement", depositPaid: false, startDate: null, stripeSubscriptionId: null,
   createdAt: "2026-12-21T00:00:00Z", agreementResignRequestedAt: null, subscriptionEndsAt: null, ...over,
 });
 const state = (over: Partial<RenterState> = {}): RenterState => ({
@@ -40,10 +40,14 @@ test("missing documents do not hide an agreement that is ready", () => {
 });
 
 test("a rental in use has no step, but still says what is outstanding", () => {
-  const used = { status: "active_in_use", depositPaid: true };
+  const used = { status: "active_in_use", depositPaid: true, startDate: "2026-12-22T00:00:00Z" };
   assert.deepEqual(at(state({ rentals: [rental({ ...used, stripeSubscriptionId: "sub_1" })] })), [null, null, []]);
   assert.deepEqual(at(state({ rentals: [rental(used)] })), [null, null, ["#rental-r1"]]);
   assert.deepEqual(at(state({ rentals: [rental({ ...used, stripeSubscriptionId: "sub_1", agreementResignRequestedAt: "2026-12-22T00:00:00Z" })] })), [null, "/agreement/r1", []]);
+});
+
+test("monthly billing is not asked for before the pickup", () => {
+  assert.deepEqual(at(state({ rentals: [rental({ status: "active", depositPaid: true })] }))[2], []);
 });
 
 test("changed terms before pickup keep step 5", () => {

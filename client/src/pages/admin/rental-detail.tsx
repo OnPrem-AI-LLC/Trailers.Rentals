@@ -16,7 +16,8 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Rental, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
-import { STATUS_MOVES, canBeSigned, isClosed, isLive, needsNewSignature, trailerIsOut } from "@shared/rental-rules";
+import { noticeEndsAt } from "@shared/renewal";
+import { STATUS_MOVES, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
@@ -56,6 +57,33 @@ interface InvoiceData {
 }
 
 const QUICK_LINK = "flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 hover:decoration-2";
+
+const yardDate = (d: Date | string) => new Date(d).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone });
+
+/** The one action that ends a rental whose trailer is out, so it says what it does first. */
+function ConfirmReturn({ rental, busy, onConfirm }: { rental: Rental; busy: boolean; onConfirm: () => void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button size="sm" disabled={busy}><CheckCircle /> Confirm Trailer Is Back</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Is the trailer at the yard?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {rental.status === "cancelled" ? "The rental stays cancelled." : "This completes the rental."} The trailer goes to maintenance until you publish it again.
+            {rental.stripeSubscriptionId ? " Monthly billing stops now, even if the renter's 30 days' notice has not run out." : ""}
+            {rental.depositPaid ? " The security deposit is then waiting to be settled." : ""} The renter is emailed.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Not Yet</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Confirm Return</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
 export default function AdminRentalDetail() {
   const { id: rentalId } = useParams<{ id: string }>();
@@ -315,6 +343,8 @@ export default function AdminRentalDetail() {
     onError: (err: Error) => toast({ title: "Failed to generate QR", description: err.message, variant: "destructive" }),
   });
 
+  const confirmReturn = () => actionMut.mutate({ path: `/api/admin/rentals/${rentalId}/confirm-return`, done: "Return confirmed. The rental is closed" });
+
   if (authLoading || !user) {
     return <div className="min-h-screen bg-background flex items-center justify-center"><Skeleton className="h-8 w-48" /></div>;
   }
@@ -400,6 +430,27 @@ export default function AdminRentalDetail() {
                 {needsNewSignature(rental) && (
                   <Notice tone="warning" className="mt-4">
                     The terms changed on {new Date(rental.agreementResignRequestedAt!).toLocaleDateString()} and the renter has not signed the new agreement yet.
+                    {hasPendingPrice(rental) && ` The new price of ${formatCents(monthlyTotalCents(termsToSign(rental)))}/mo is pending renter signature. Billing stays at ${formatCents(monthlyTotalCents(rental))}/mo until it is signed.`}
+                  </Notice>
+                )}
+                {rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental)) && (
+                  <Notice tone="warning" className="mt-4" title="Renter says the trailer is back">
+                    <p>Reported {new Date(rental.returnReportedAt).toLocaleString()}. The rental and its billing go on until you confirm it is at the yard.</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <ConfirmReturn rental={rental} busy={actionMut.isPending} onConfirm={confirmReturn} />
+                      <Button size="sm" variant="outline" disabled={actionMut.isPending}
+                        onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/clear-return-report`, done: "Return report cleared" })}>
+                        It Is Not Back
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
+                {noticeAt(rental) && !rental.cancelWhenBillingEnds && isLive(rental) && (
+                  <Notice tone="warning" className="mt-4">
+                    {`The renter gave notice on ${yardDate(noticeAt(rental)!)}. `}
+                    {neverPickedUp(rental)
+                      ? "The trailer was not picked up: cancel the rental and refund the first payment in full."
+                      : `It ends on ${yardDate(rental.subscriptionEndsAt ?? noticeEndsAt(noticeAt(rental)!))}. The rental stays open until you confirm the trailer is back.`}
                   </Notice>
                 )}
                 {rental.cancelWhenBillingEnds && isLive(rental) && (
@@ -413,7 +464,7 @@ export default function AdminRentalDetail() {
                 {rental.status === "cancelled" && (
                   <p className="mt-4 text-[0.9375rem]">
                     Cancelled{rental.cancelledAt ? ` ${new Date(rental.cancelledAt).toLocaleDateString()}` : ""}.{rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
-                    {trailerIsOut(rental) ? " The trailer has not been returned yet: confirm it with the return QR code below." : ""}
+                    {trailerIsOut(rental) ? " The trailer has not been returned yet: confirm it under Pickup & Return below." : ""}
                   </p>
                 )}
 
@@ -469,6 +520,9 @@ export default function AdminRentalDetail() {
                   <div>
                     <div className={CAPTION}>Monthly Rate</div>
                     <div className="text-lg font-bold">${(rental.monthlyRate / 100).toLocaleString()}<span className="text-sm font-medium text-muted-foreground">/mo</span></div>
+                    {hasPendingPrice(rental) && (
+                      <div className="text-sm font-semibold text-warning">Pending renter signature: {formatCents(monthlyTotalCents(termsToSign(rental)))}/mo in total</div>
+                    )}
                   </div>
                   {(rental.servicePlanMonthly ?? 0) > 0 && (
                     <div>
@@ -517,7 +571,9 @@ export default function AdminRentalDetail() {
                     ) : (
                       <div className="space-y-2">
                         <p className="text-sm">
-                          The deposit is still to be settled. Refund it in Stripe{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage.
+                          {neverPickedUp(rental)
+                            ? `The trailer was never picked up, so the whole first payment${rental.firstPaymentAmount != null ? ` of ${formatCents(rental.firstPaymentAmount)}` : ""} goes back. Refund it in Stripe`
+                            : "The deposit is still to be settled. Refund it in Stripe"}{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage.
                         </p>
                         <div className="flex flex-wrap gap-2">
                           <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="min-w-[200px] flex-1" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
@@ -704,6 +760,9 @@ export default function AdminRentalDetail() {
                         <QrCode />
                         {genReturnQRMut.isPending ? "Generating…" : "Generate Return QR"}
                       </Button>
+                    )}
+                    {!rental.returnConfirmedAt && trailerIsOut(rental) && !rental.returnReportedAt && (
+                      <ConfirmReturn rental={rental} busy={actionMut.isPending} onConfirm={confirmReturn} />
                     )}
                   </div>
                 </div>
@@ -1099,7 +1158,14 @@ export default function AdminRentalDetail() {
                     )}
 
                     {/* Retry subscription if missing on active rental */}
-                    {rental.depositPaid && !rental.stripeSubscriptionId && isLive(rental) && (
+                    {rental.depositPaid && !rental.stripeSubscriptionId && isLive(rental) && !rental.startDate && (
+                      <p className="border-t border-border pt-2 text-sm">
+                        {rental.renewalConsentAt
+                          ? "Monthly billing starts by itself when the pickup is confirmed. The first charge falls 30 days later."
+                          : "The renter has not agreed to monthly billing yet. They can set it up from their dashboard once the pickup is confirmed."}
+                      </p>
+                    )}
+                    {rental.depositPaid && !rental.stripeSubscriptionId && isLive(rental) && rental.startDate && (
                       <div className="pt-2 border-t border-border">
                         <Notice tone="warning" className="mb-2">
                           No monthly subscription on file. Auto-creation may have failed. Retry below.

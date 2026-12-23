@@ -9,11 +9,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, serverMessage } from "@/lib/queryClient";
 import { formatTypeLabel, formatTrailerName } from "@shared/trailer-format";
 import { compareNewestFirst } from "@shared/trailer-format";
 import { Plus, Pencil, QrCode, RotateCcw } from "lucide-react";
+import { holdReason, isListable, isLive } from "@shared/rental-rules";
 import type { TrailerWithPhotos } from "@shared/schema";
+
+/** `heldBy`: the open rental that keeps the unit off the site. */
+type AdminTrailer = TrailerWithPhotos & { heldBy: { id: string; status: string; companyName: string } | null };
 
 function formatPrice(cents: number) {
   return `$${(cents / 100).toLocaleString()}`;
@@ -32,7 +36,7 @@ export default function AdminInventory() {
   const { toast } = useToast();
   const [filter, setFilter] = useState<string>("all");
 
-  const { data: trailers = [], isLoading } = useQuery<TrailerWithPhotos[]>({
+  const { data: trailers = [], isLoading } = useQuery<AdminTrailer[]>({
     queryKey: ["/api/admin/trailers"],
     queryFn: async () => {
       const res = await fetch("/api/admin/trailers", { credentials: "include" });
@@ -59,7 +63,7 @@ export default function AdminInventory() {
       queryClient.invalidateQueries({ queryKey: ["/api/trailers"] });
       toast({ title: "Trailer restored", description: "Status set to available." });
     },
-    onError: () => toast({ title: "Error", description: "Could not restore trailer.", variant: "destructive" }),
+    onError: (err) => toast({ title: "Error", description: serverMessage(err, "Could not restore trailer."), variant: "destructive" }),
   });
 
   const statusMutation = useMutation({
@@ -74,7 +78,7 @@ export default function AdminInventory() {
           : { title: "Hidden from site", description: "The unit is in service and no longer listed." },
       );
     },
-    onError: () => toast({ title: "Error", description: "Could not update status.", variant: "destructive" }),
+    onError: (err) => toast({ title: "Error", description: serverMessage(err, "Could not update status."), variant: "destructive" }),
   });
 
   const downloadQR = (id: string, vin: string) => {
@@ -112,7 +116,8 @@ export default function AdminInventory() {
 
   const counts = {
     total: trailers.filter(t => t.status !== "inactive").length,
-    available: trailers.filter(t => t.status === "available").length,
+    available: trailers.filter(t => isListable(t, t.heldBy)).length,
+    held: trailers.filter(t => t.status === "available" && t.heldBy).length,
     rented: trailers.filter(t => t.status === "rented").length,
     inactive: trailers.filter(t => t.status === "inactive").length,
   };
@@ -123,9 +128,10 @@ export default function AdminInventory() {
       actions={<Button asChild><Link href="/admin/inventory/new"><Plus /> Add Trailer</Link></Button>}
       lead={
         <>
-          {counts.total} active units · {counts.available} available · {counts.rented} rented
+          {counts.total} active units · {counts.available} available · {counts.held > 0 ? `${counts.held} held · ` : ""}{counts.rented} rented
           <span className="mt-1 block text-sm text-muted-foreground">
             Only units marked <strong className="text-success">available</strong> appear on the public site.
+            A unit is held, and not listed, from the moment a rental is created for it until that rental is closed or deleted.
             Rented and in-service units are hidden automatically; use Hide / Publish to switch a unit.
           </span>
         </>
@@ -181,7 +187,9 @@ export default function AdminInventory() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="mr-1 basis-full font-label text-2xl leading-none tracking-[0.02em] text-heading sm:basis-auto">{formatTrailerName(trailer)}</span>
-                    <Badge variant={STATUS_VARIANT[trailer.status] ?? "info"}>{trailer.status}</Badge>
+                    {trailer.status === "available" && trailer.heldBy
+                      ? <Badge variant="warning">held</Badge>
+                      : <Badge variant={STATUS_VARIANT[trailer.status] ?? "info"}>{trailer.status}</Badge>}
                     <Badge variant="outline">{formatTypeLabel(trailer.type)}</Badge>
                   </div>
                   <p className="mt-1 break-all text-[0.8125rem] text-muted-foreground">VIN: {trailer.vin}</p>
@@ -190,11 +198,19 @@ export default function AdminInventory() {
                     {trailer.engineHourRate ? ` · +${formatPrice(trailer.engineHourRate)}/hr` : ""}
                     {" · "}{trailer.photos.length} photo{trailer.photos.length !== 1 ? "s" : ""}
                     {trailer.status !== "inactive" && (
-                      <> · {trailer.status === "available"
+                      <> · {isListable(trailer, trailer.heldBy)
                         ? <span className="whitespace-nowrap font-semibold text-success">Listed</span>
                         : <span className="whitespace-nowrap text-muted-foreground">Hidden</span>}</>
                     )}
                   </p>
+                  {trailer.heldBy && (
+                    <p className="mt-0.5 text-sm">
+                      <Link href={`/admin/rentals/${trailer.heldBy.id}`} className="font-semibold text-primary underline underline-offset-4 hover:decoration-2">
+                        {isLive(trailer.heldBy) ? "On" : "Held for"} {holdReason(trailer.heldBy)}
+                      </Link>{" "}
+                      ({trailer.heldBy.companyName})
+                    </p>
+                  )}
                 </div>
 
                 {/* Actions */}

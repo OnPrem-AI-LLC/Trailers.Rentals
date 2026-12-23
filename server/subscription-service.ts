@@ -17,7 +17,7 @@ import { storage } from './storage';
 import { getUncachableStripeClient } from './stripeClient';
 import { monthlyPriceItems, type BillableRental } from './billing';
 import { raiseActionRequired } from './action-required';
-import { lastBilledMonthEnd, subscriptionTrialEnd } from '@shared/renewal';
+import { lastBilledMonthEnd, noticeEndsAt, subscriptionTrialEnd } from '@shared/renewal';
 import { isClosed } from '@shared/rental-rules';
 
 export type AttachSource = 'webhook' | 'client_return' | 'stripe_lookup';
@@ -113,6 +113,35 @@ export function noticeSchedule(sub: Stripe.Subscription, noticeEnd: Date): { end
   return { endsAt: noticeEnd, atPeriodEnd: false, update: { cancel_at: cancelAt, metadata: { noticeEndsAt: noticeEnd.toISOString(), noticeCancelAt: String(cancelAt) } } };
 }
 
+/**
+ * A notice the renter gave while there was no subscription applies to the one
+ * that is set up afterwards. Returns when billing ends. Throws if Stripe refuses.
+ */
+export async function applyEarlierNotice(stripe: Stripe, rentalId: string, subscriptionId: string, noticeGivenAt: Date): Promise<Date> {
+  const sub = await stripe.subscriptions.retrieve(subscriptionId);
+  const { endsAt, update } = noticeSchedule(sub, noticeEndsAt(noticeGivenAt));
+  await stripe.subscriptions.update(subscriptionId, update);
+  await storage.updateRentalIfSubscription(rentalId, subscriptionId, { subscriptionCancelRequestedAt: noticeGivenAt, subscriptionEndsAt: endsAt });
+  return endsAt;
+}
+
+/** The same after a subscription was attached: a failure is flagged, not thrown. */
+export async function applyEarlierNoticeOrFlag(rental: Rental, subscriptionId: string): Promise<void> {
+  if (!rental.noticeGivenAt) return;
+  try {
+    await applyEarlierNotice(await getUncachableStripeClient(), rental.id, subscriptionId, rental.noticeGivenAt);
+  } catch (err) {
+    console.error(`[subscription] rental ${rental.id}: could not apply the renter's notice to ${subscriptionId}:`, err);
+    await raiseActionRequired({
+      rentalId: rental.id,
+      actionType: 'notice_not_applied',
+      title: 'monthly billing ignores the notice',
+      message: `The renter gave notice on ${rental.noticeGivenAt.toISOString().slice(0, 10)}, but Stripe did not accept an end date for the new subscription ${subscriptionId}. Set its end in the Stripe dashboard.`,
+      dedupeKey: subscriptionId,
+    });
+  }
+}
+
 /** The recorded subscription as Stripe has it, or null once it has ended there. */
 export async function retrieveLiveSubscription(stripe: Stripe, id: string): Promise<Stripe.Subscription | null> {
   try {
@@ -160,19 +189,20 @@ export async function changeSubscriptionPrices(
 
 /**
  * Create the rental's monthly subscription and record it on the row. Used
- * after the first payment and by the admin's retry. A subscription Stripe
+ * when the pickup is confirmed, when the first payment comes in after it, and
+ * by the admin's retry. A subscription Stripe
  * already has for this rental is adopted instead (an earlier attempt whose
  * database write was lost, or one older than Stripe's idempotency window).
  *
- * The first charge falls 30 days after the first payment, counted from the
- * stored start date and not from the clock, so concurrent callers send
+ * The first charge falls 30 days after the pickup, counted from the stored
+ * start date and not from the clock, so concurrent callers send
  * identical parameters under the shared idempotency key. Without a start date
  * nobody can say what the first payment covers, so nothing is charged.
  *
  * `attached` is true for the one caller that put it on the rental.
  */
 export async function createMonthlySubscription(stripe: Stripe, rental: Rental, customerId: string): Promise<{ subscriptionId: string; attached: boolean }> {
-  if (!rental.startDate) throw new Error('This rental has no start date, so the first monthly charge cannot be dated. Set the start date first.');
+  if (!rental.startDate) throw new Error('This rental has no start date, so the first monthly charge cannot be dated. Confirm the pickup first.');
   let subscriptionId = (await findLiveSubscriptionForRental(stripe, customerId, rental.id))?.id;
   if (!subscriptionId) {
     const items = await monthlyPriceItems(stripe, rental, { idempotent: true });
@@ -200,6 +230,7 @@ export async function createMonthlySubscription(stripe: Stripe, rental: Rental, 
   if (!row && (await storage.getRental(rental.id))?.stripeSubscriptionId !== subscriptionId) {
     throw new Error(`Subscription ${subscriptionId} exists in Stripe but the rental already records another one; cancel the duplicate in the Stripe dashboard`);
   }
+  if (row) await applyEarlierNoticeOrFlag(row, subscriptionId);
   return { subscriptionId, attached: !!row };
 }
 
@@ -375,6 +406,7 @@ export async function attachSubscriptionToRental(input: AttachInput): Promise<At
     if (!won) return { outcome: 'already_attached' }; // another caller got there in between
   }
 
+  await applyEarlierNoticeOrFlag(won, subId);
   await storage.createAuditLog({
     userId: rental.userId ?? null,
     actionType: 'subscription_created_by_checkout',

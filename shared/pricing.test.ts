@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
-import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, subscriptionTrialEnd } from "./renewal";
+import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, noticeEndsAt, renewalTerms, subscriptionTrialEnd } from "./renewal";
 
 const DAY = 24 * 60 * 60 * 1000;
 const withPlan = { monthlyRate: 139000, servicePlanMonthly: 25000 };
@@ -31,12 +31,19 @@ test("the Stripe description and agreement clause carry every amount", () => {
   assert.match(firstPaymentTerms(noPlan), /rent of \$1,790 and a refundable security deposit of \$1,790 \(one month's rent\), for a total of \$3,580/);
 });
 
-test("API subscriptions start 30 days after the first payment, or now once that has passed", () => {
+test("API subscriptions start 30 days after the pickup, or now once that has passed", () => {
   const start = new Date("2026-12-22T15:00:00Z");
   assert.equal(firstRenewalAt(start).toISOString(), "2027-01-21T15:00:00.000Z");
   assert.equal(subscriptionTrialEnd(start, new Date(start.getTime() + 5 * DAY))?.toISOString(), "2027-01-21T15:00:00.000Z");
   assert.equal(subscriptionTrialEnd(start, new Date(start.getTime() + 31 * DAY)), null);
   assert.equal(subscriptionTrialEnd(null), null);
+});
+
+test("the agreement counts the 30 days from pickup and refunds everything before it", () => {
+  assert.match(firstPaymentTerms(noPlan), /starts 30 days after pickup/);
+  assert.match(firstPaymentTerms(noPlan), /cancels before pickup, the first payment is refunded in full/);
+  assert.match(renewalTerms(179000), /first 30 days from pickup/);
+  assert.equal(noticeEndsAt("2026-12-22T15:00:00Z").toISOString(), "2027-01-21T15:00:00.000Z");
 });
 
 test("Checkout respects Stripe's 48-hour minimum without charging a covered day", () => {

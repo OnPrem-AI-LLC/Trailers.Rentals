@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
-import { DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed } from "@shared/rental-rules";
+import { DELETABLE_APPLICATION_STATUSES, canBeSigned, holdReason, isClosed } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import DocumentRow from "@/components/admin/document-row";
 import {
@@ -390,7 +390,7 @@ export default function AdminRequestDetail() {
   });
 
   // Available trailers for "Create Rental" picker
-  type TrailerOption = { id: string; vin: string; type: string; make: string | null; model: string | null; year: string | null; unitNumber: string | null; status: string; priceMonthly: number };
+  type TrailerOption = { id: string; vin: string; type: string; make: string | null; model: string | null; year: string | null; unitNumber: string | null; status: string; priceMonthly: number; heldBy: { id: string; status: string; companyName: string } | null };
   const { data: allTrailers } = useQuery<TrailerOption[]>({
     queryKey: ["/api/admin/trailers"],
     queryFn: async () => {
@@ -402,7 +402,8 @@ export default function AdminRequestDetail() {
   });
 
   // The dialog starts from the application: its trailer, at list price.
-  const trailerOptions = allTrailers?.filter((t) => t.status === "available") ?? [];
+  const trailerOptions = allTrailers?.filter((t) => t.status === "available" && !t.heldBy) ?? [];
+  const requestedHold = allTrailers?.find((t) => t.id === app?.trailerId)?.heldBy;
   const requestedUnavailable = !!allTrailers && !!app && !trailerOptions.some((t) => t.id === app.trailerId);
   const selectedTrailer = trailerOptions.find((t) => t.id === (rentalForm.trailerId ?? app?.trailerId));
   const listPrice = selectedTrailer?.priceMonthly ?? null;
@@ -1160,7 +1161,9 @@ export default function AdminRequestDetail() {
                 ))}
               </select>
               {requestedUnavailable && (
-                <p className="mt-1.5 text-[0.8125rem] font-semibold text-warning">The trailer on this application is not available. Choose another one.</p>
+                <p className="mt-1.5 text-[0.8125rem] font-semibold text-warning">{requestedHold
+                  ? `The trailer on this application is held by ${holdReason(requestedHold)} (${requestedHold.companyName}). Choose another one, or cancel that rental first.`
+                  : "The trailer on this application is not available. Choose another one."}</p>
               )}
             </div>
             <div>

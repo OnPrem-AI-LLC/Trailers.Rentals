@@ -4,8 +4,8 @@ import { db } from "./db";
 import { emailLogs, users, marketingSuppressions, type Trailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { docLabel, docList, missingDocs } from "@shared/documents";
-import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
-import { SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
+import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
+import { REFUND_RULE, SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { renderLetter, type Block, type Letter, type Row } from "./email-letter";
 import { makeUnsubscribeToken } from "./unsubscribe";
@@ -236,7 +236,6 @@ const firstPaymentRows = (r: PricedRental, totalLabel: string): Row[] => [
   [totalLabel, formatCents(firstPaymentCents(r))],
 ];
 
-const DEPOSIT_ONLY_REFUND = "Only the security deposit is refundable, on return of the trailer in satisfactory condition.";
 const DEPOSIT_HANDLED = "Your security deposit is handled as described in your rental agreement.";
 const YARD_LINE = `${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`;
 
@@ -497,7 +496,7 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
       { rows: [["Company", data.companyName], ...trailerRows(data), ...rentRows(data), ["Mileage", "Unlimited, no mileage fees"]] },
       "After signing, your first payment activates the rental:",
       { rows: firstPaymentRows(data, "Total due before pickup") },
-      { small: DEPOSIT_ONLY_REFUND },
+      { small: REFUND_RULE },
       { heading: "What to have ready:", list: ["Your full legal name for the signature", `Your preferred pickup date and time at our yard: ${YARD_LINE}`] },
     ],
     button: { label: "Review and Sign Agreement", url: signUrl(data.rentalId) },
@@ -539,7 +538,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
           : [
               { strong: "Next step: make your first payment online to activate your rental." },
               { rows: firstPaymentRows(data, "Total due before pickup") },
-              { small: DEPOSIT_ONLY_REFUND },
+              { small: REFUND_RULE },
             ]),
       ],
       button: amendment
@@ -566,15 +565,20 @@ export async function sendAgreementChangeEmail(data: RentalEmail & TrailerFields
   servicePlanMonthly: number;
   /** What the change does to billing, when it was just made. */
   billing?: { nextChargeAt: Date | null; prorated: boolean };
+  /** Set while a higher price waits for this signature: what is billed until then. */
+  waitsFrom: { monthlyRate: number; servicePlanMonthly: number } | null;
 }): Promise<void> {
   const total = formatCents(data.monthlyRate + data.servicePlanMonthly);
+  const current = data.waitsFrom && formatCents(data.waitsFrom.monthlyRate + data.waitsFrom.servicePlanMonthly);
   const next = data.billing?.nextChargeAt ? billingDay(data.billing.nextChargeAt) : null;
   await sendToRenter(data.renterEmail, "Action required: sign your updated rental agreement", {
     title: "Your Rental Agreement Has Changed",
     name: data.renterName,
     blocks: [
       "The terms of your active rental have changed. Please review and sign the updated agreement. Your rental carries on in the meantime.",
-      `Monthly billing is ${total} from ${next ? `your next bill on ${next}` : "your next monthly bill"}.`
+      current
+        ? `Monthly billing changes from ${current} to ${total} with the first monthly bill after you sign. Until you sign, it stays at ${current}.`
+        : `Monthly billing is ${total} from ${next ? `your next bill on ${next}` : "your next monthly bill"}.`
         + (data.billing?.prorated ? " That bill also includes a charge or credit for the rest of the current month." : ""),
       "If you did not expect this change, contact us before you sign.",
       { rows: [...trailerRows(data), ...rentRows(data)] },
@@ -592,7 +596,7 @@ export async function sendPaymentLinkEmail(data: RentalEmail & TrailerFields & P
     blocks: [
       `Your agreement for the ${data.trailerName} is signed. Your first payment activates the rental and is due before pickup.`,
       { rows: firstPaymentRows(data, "Total due before pickup") },
-      { small: DEPOSIT_ONLY_REFUND },
+      { small: REFUND_RULE },
     ],
     button: { label: "Make Your First Payment", url: paymentUrl(data.rentalId) },
   }, rentalMeta("payment_link", data));
@@ -624,9 +628,11 @@ export async function sendDepositReceivedAdminEmail(data: TrailerFields & Priced
 
 export interface DepositConfirmedData extends RentalEmail, TrailerFields, PricedRental {
   companyName: string;
-  // false when the payment was taken without recorded renewal consent, so the
-  // renter still has to start monthly billing from the dashboard
+  // Monthly billing exists in Stripe already: the trailer was picked up before the payment came in.
   subscriptionStarted: boolean;
+  // The renter agreed to monthly billing with this payment. It starts at pickup.
+  renewalAgreed: boolean;
+  pickedUp: boolean;
   renewalTermsVersion: string | null;
   nextChargeAt: Date | null; // end of the days the first payment covers; null when they have passed
   pickupDate: Date | null; // the time the renter asked for when signing
@@ -636,11 +642,16 @@ export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Pro
   const total = formatCents(data.monthlyRate + (data.servicePlanMonthly ?? 0));
   const next = data.nextChargeAt ? billingDay(data.nextChargeAt) : null;
   const covered = next ? `Your first payment covers the rental until ${next}.` : "The days covered by your first payment have passed.";
-  const billingLine = data.subscriptionStarted
+  const billingLine = !data.pickedUp
+    ? `Your first payment covers the first ${FIRST_PERIOD_DAYS} days from pickup. `
+      + (data.renewalAgreed
+        ? `Monthly billing of ${total} starts ${FIRST_PERIOD_DAYS} days after pickup, then repeats on the same day each month.`
+        : "Set up monthly billing from your dashboard once you have picked up the trailer.")
+    : data.subscriptionStarted
     ? next
       ? `Your first monthly charge of ${total} is on ${next}, then on the same day each month.`
       : `Monthly billing of ${total} has started and repeats on the same day each month.`
-    : `Monthly billing is not set up yet: start it from your dashboard before pickup. ${covered}`;
+    : `Monthly billing is not set up yet: start it from your dashboard. ${covered}`;
 
   await sendToRenter(data.renterEmail, `Your Deluxe Logistics rental is now active: ${data.trailerName}`, {
     title: "Your Rental Is Now Active",
@@ -649,12 +660,12 @@ export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Pro
     blocks: [
       "We received your first payment and your rental is now active.",
       { rows: [["Company", data.companyName], ...trailerRows(data), ...rentRows(data), ...firstPaymentRows(data, "Total paid")] },
-      { small: DEPOSIT_ONLY_REFUND },
+      { small: REFUND_RULE },
       { rows: [["Pickup yard", `${YARD.fullAddress}, ${YARD.landmark}`], ["Yard hours", COMPANY.hours], ["Pickup time you asked for", data.pickupDate && yardTime(data.pickupDate)]] },
       { heading: "What is next:", list: [`Confirm your pickup time with us at ${COMPANY.email}.`, billingLine] },
     ],
     button: { label: "Go to Your Dashboard", url: dashboardUrl() },
-    after: [data.subscriptionStarted
+    after: [data.renewalAgreed || data.subscriptionStarted
       ? renewalTermsBox(data, data.renewalTermsVersion)
       : "The terms of monthly billing are shown, and agreed to, when you set it up from your dashboard."],
   }, rentalMeta("deposit_confirmed", data));
@@ -742,7 +753,7 @@ export async function sendSubscriptionCancelRequestedEmails(data: SubscriptionCa
       title: "Renter Requested Cancellation",
       accent: "#f59e0b",
       blocks: [
-        "A renter has asked to stop monthly billing. The Stripe subscription is set to cancel on the date below (the later of the period end and 30 days from the request); the rental stays active until then.",
+        "A renter has asked to stop monthly billing. The Stripe subscription is set to cancel on the date below (the later of the period end and 30 days from the request); the rental stays active until you confirm the trailer is back.",
         { rows: [["Renter", `${data.renterName} (${recipients(data.renterEmail, data.alsoTo).join(", ")})`]] },
         summary,
         `Arrange the return for ${end} and refund the security deposit (the deposit only, not the first month's rent) after inspection.`,
@@ -759,8 +770,8 @@ export async function sendSubscriptionBlockedNoConsentAdminEmail(data: TrailerFi
     title: "Subscription Not Started: No Renewal Consent",
     accent: "#f59e0b",
     blocks: [
-      "The first payment for this rental was recorded, but the rental has no recorded consent to automatic monthly renewal, so no Stripe subscription was created. The rental is active without monthly billing.",
-      "The renter can start monthly billing from their dashboard (that path records consent first). Do not create the subscription by hand until consent is on file.",
+      "The first payment for this rental was recorded, but the rental has no recorded consent to automatic monthly renewal, so no Stripe subscription will be created by itself.",
+      "The renter can start monthly billing from their dashboard once the trailer is picked up (that path records consent first). Do not create the subscription by hand until consent is on file.",
       { rows: [["Company", data.companyName], ...trailerRows(data), ...rentRows(data)] },
     ],
     button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },
@@ -804,6 +815,8 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
   billingStopped: boolean;
   trailerOut: boolean;
   deposit: { amount: number | null } | null;
+  /** Set when the trailer was never picked up: everything paid goes back. */
+  fullRefund: { amount: number | null } | null;
 }): Promise<void> {
   const deposit = data.deposit && (data.deposit.amount != null ? `your security deposit of ${formatCents(data.deposit.amount)}` : "your security deposit");
   await sendToRenter(data.renterEmail, "Your Deluxe Logistics rental has been cancelled", {
@@ -813,7 +826,9 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
       `Your rental of the ${data.trailerName} has been cancelled.`,
       data.billingStopped && "Monthly billing has stopped. You will not be charged again for this rental's monthly rent.",
       data.trailerOut && `Please return the trailer to our yard: ${YARD_LINE}`,
-      deposit && `We will handle ${deposit} as described in your rental agreement${data.trailerOut ? ", once the trailer is back and inspected" : ""}. Rent already paid is not refundable.`,
+      data.fullRefund
+        ? `You had not picked up the trailer, so we will refund your first payment${data.fullRefund.amount != null ? ` of ${formatCents(data.fullRefund.amount)}` : ""} in full.`
+        : deposit && `We will handle ${deposit} as described in your rental agreement${data.trailerOut ? ", once the trailer is back and inspected" : ""}. Rent already paid is not refundable.`,
     ],
   }, rentalMeta("rental_cancelled", data));
 }
@@ -857,10 +872,12 @@ export interface QREventData extends RentalEmail, TrailerFields {
   confirmedAt: Date;
 }
 
-export async function sendPickupConfirmedEmails(data: QREventData & {
+export async function sendPickupConfirmedEmails(data: QREventData & PricedRental & {
   /** Our own link to the trailer's registration, which asks the renter to sign in. */
   registrationUrl: string | null;
   billingActive: boolean;
+  /** When monthly billing first charges; null when it is not set up, or the paid days have passed. */
+  firstChargeAt: Date | null;
 }): Promise<void> {
   const at = yardTime(data.confirmedAt);
   await Promise.allSettled([
@@ -872,7 +889,7 @@ export async function sendPickupConfirmedEmails(data: QREventData & {
         "Your trailer pickup is confirmed and your rental is now in use.",
         { rows: [["Company", data.companyName], ...trailerRows(data), ["Picked up", at]] },
         data.billingActive
-          ? "Monthly billing is active. Your dashboard shows your payments and documents."
+          ? `Monthly billing is active.${data.firstChargeAt ? ` Your first payment covers the rental until ${billingDay(data.firstChargeAt)}, when the first monthly charge of ${formatCents(data.monthlyRate + (data.servicePlanMonthly ?? 0))} is made.` : ""} Your dashboard shows your payments and documents.`
           : "Monthly billing is not set up yet. Please set it up from your dashboard.",
         !!data.registrationUrl && "The trailer's registration is at the link below; sign in to open it. Keep a copy in your cab at all times.",
       ],
@@ -892,6 +909,73 @@ export async function sendPickupConfirmedEmails(data: QREventData & {
   ]);
 }
 
+/** The renter says the trailer is back. Only an admin's confirmation closes the rental. */
+export async function sendReturnReportedEmails(data: RentalEmail & TrailerFields & { companyName: string; reportedAt: Date; wasCancelled: boolean }): Promise<void> {
+  const at = yardTime(data.reportedAt);
+  await Promise.allSettled([
+    sendToRenter(data.renterEmail, `Return reported: ${data.trailerName}`, {
+      title: "We Got Your Return Report",
+      accent: "#f59e0b",
+      name: data.renterName,
+      blocks: [
+        "You told us the trailer is back at our yard. We check the trailer and confirm the return by email.",
+        { rows: [["Company", data.companyName], ...trailerRows(data), ["Reported", at]] },
+        !data.wasCancelled && "Until we confirm it, your rental stays open and monthly billing goes on as described in your rental agreement.",
+      ],
+      button: { label: "Go to Your Dashboard", url: dashboardUrl() },
+    }, rentalMeta("return_reported_renter", data)),
+    sendLetter(ADMIN_EMAIL, `[Action] ${data.companyName} says the ${data.trailerName} is back: confirm at the yard`, {
+      title: "Renter Says the Trailer Is Back",
+      accent: "#f59e0b",
+      blocks: [
+        `${data.companyName} reported the return with the return QR code. Nothing has changed yet: the rental${data.wasCancelled ? " keeps its trailer" : " and its billing go on"} until you confirm that the trailer is at the yard.`,
+        { rows: [["Company", data.companyName], ...trailerRows(data), ["Reported", at]] },
+      ],
+      button: { label: "Check and Confirm", url: adminRentalUrl(data.rentalId) },
+    }, rentalMeta("return_reported_admin", data)),
+  ]);
+}
+
+/** Notice for a rental that has no monthly billing in Stripe: not picked up yet, or paid outside the site. */
+export async function sendNoticeReceivedEmails(data: RentalEmail & TrailerFields & {
+  companyName: string;
+  alsoTo?: string;
+  endsAt: Date;
+  pickedUp: boolean;
+  paid: boolean;
+}): Promise<void> {
+  const end = billingDay(data.endsAt);
+  const summary: Block = { rows: [["Company", data.companyName], ...trailerRows(data), data.pickedUp ? [`${CANCELLATION_NOTICE_DAYS} days' notice ends`, end] : null] };
+  await Promise.allSettled([
+    sendToRenter(recipients(data.renterEmail, data.alsoTo), "We received your notice to end your rental", {
+      title: "Notice Received",
+      accent: "#f59e0b",
+      name: data.renterName,
+      blocks: [
+        "We received your notice to end your rental.",
+        summary,
+        data.pickedUp
+          ? `Your ${CANCELLATION_NOTICE_DAYS} days' notice ends on ${end}. The trailer must be returned by then under your rental agreement, to our yard: ${YARD_LINE} Your rental stays open until we confirm the trailer is back.`
+          : `You have not picked up the trailer. We will cancel the rental${data.paid ? ", refund your first payment in full" : ""} and confirm it by email.`,
+        data.pickedUp && DEPOSIT_HANDLED,
+      ],
+      button: { label: "Go to Your Dashboard", url: dashboardUrl() },
+    }, rentalMeta("notice_received_renter", data)),
+    sendLetter(ADMIN_EMAIL, `[Notice] ${data.companyName} is ending the rental of the ${data.trailerName}`, {
+      title: "Renter Gave Notice",
+      accent: "#f59e0b",
+      blocks: [
+        `${data.companyName} gave notice to end the rental. It has no monthly billing in Stripe, and it stays open until you close it.`,
+        summary,
+        data.pickedUp
+          ? `Arrange the return for ${end}, then confirm on the rental page that the trailer is back.`
+          : `The trailer has not been picked up. Cancel the rental${data.paid ? " and refund the first payment in full in Stripe" : ""}.`,
+      ],
+      button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },
+    }, rentalMeta("notice_received_admin", data)),
+  ]);
+}
+
 export async function sendReturnConfirmedEmails(data: QREventData & { wasCancelled: boolean }): Promise<void> {
   const at = yardTime(data.confirmedAt);
   await Promise.allSettled([
@@ -906,11 +990,11 @@ export async function sendReturnConfirmedEmails(data: QREventData & { wasCancell
       ],
       button: { label: "Go to Your Dashboard", url: dashboardUrl() },
     }, rentalMeta("return_confirmed_renter", data)),
-    sendLetter(ADMIN_EMAIL, `[Return] ${data.companyName} returned trailer via QR`, {
-      title: "Return Confirmed via QR Scan",
+    sendLetter(ADMIN_EMAIL, `[Return] ${data.companyName}: trailer back at the yard`, {
+      title: "Return Confirmed",
       accent: "#3b82f6",
       blocks: [
-        `${data.companyName}'s trailer return was confirmed with the return QR code. ${data.wasCancelled ? "The rental was already cancelled." : "The rental is now completed."}`,
+        `An admin confirmed that ${data.companyName}'s trailer is back at the yard. ${data.wasCancelled ? "The rental was already cancelled." : "The rental is now completed."}`,
         { rows: [["Company", data.companyName], ...trailerRows(data), ["Returned", at]] },
       ],
       button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },

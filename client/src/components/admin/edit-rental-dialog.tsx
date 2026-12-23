@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental, Trailer } from "@shared/schema";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents } from "@shared/pricing";
-import { isClosed, isLive, rateNeedsReason, termsEffect, trailerIsOut, type TermsEffect } from "@shared/rental-rules";
+import { hasPendingPrice, isClosed, isLive, raisesPrice, rateNeedsReason, termsEffect, termsToSign, trailerIsOut, type TermsEffect } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -41,7 +41,9 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
   const { toast } = useToast();
   const qc = useQueryClient();
   const closed = isClosed(rental);
-  const hasPlan = rental.servicePlanMonthly > 0;
+  // The latest agreement's price, which may still wait for the renter's signature.
+  const terms = termsToSign(rental);
+  const hasPlan = terms.servicePlanMonthly > 0;
 
   const initial = {
     startDate: toField(rental.startDate, false),
@@ -49,31 +51,34 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
     endDate: toField(rental.endDate, false),
   };
   const [trailerId, setTrailerId] = useState(rental.trailerId);
-  const [rateText, setRateText] = useState((rental.monthlyRate / 100).toFixed(2));
+  const [rateText, setRateText] = useState((terms.monthlyRate / 100).toFixed(2));
   const [rateReason, setRateReason] = useState("");
   const [servicePlan, setServicePlan] = useState(hasPlan);
   const [dates, setDates] = useState(initial);
   const [note, setNote] = useState("");
   const [prorate, setProrate] = useState(false);
 
-  const { data: trailers = [] } = useQuery<Trailer[]>({
+  const { data: trailers = [] } = useQuery<(Trailer & { heldBy: { id: string } | null })[]>({
     queryKey: ["/api/admin/trailers"],
     refetchOnMount: "always",
     enabled: !closed,
   });
-  const options = trailers.filter((t) => t.id === rental.trailerId || t.status === "available");
+  const options = trailers.filter((t) => t.id === rental.trailerId || (t.status === "available" && !t.heldBy));
   const trailer = trailers.find((t) => t.id === trailerId);
   const listPrice = trailer?.priceMonthly ?? null;
 
   const rate = Math.round(parseFloat(rateText) * 100);
   const rateValid = Number.isFinite(rate) && rate > 0;
-  const rateChanged = rateValid && rate !== rental.monthlyRate;
+  const rateChanged = rateValid && rate !== terms.monthlyRate;
   const trailerChanged = trailerId !== rental.trailerId;
   const planChanged = servicePlan !== hasPlan;
   const priceChanged = rateChanged || planChanged;
   const effect = priceChanged || trailerChanged ? termsEffect(rental) : null;
   const needsReason = rateValid && listPrice !== null && rateNeedsReason({ rate, listPrice, rateChanged, trailerChanged });
-  const newTotal = monthlyTotalCents({ monthlyRate: rate, servicePlanMonthly: servicePlan ? (hasPlan ? rental.servicePlanMonthly : SERVICE_PLAN.monthlyCents) : 0 });
+  const newPrice = { monthlyRate: rate, servicePlanMonthly: servicePlan ? (hasPlan ? terms.servicePlanMonthly : SERVICE_PLAN.monthlyCents) : 0 };
+  const newTotal = monthlyTotalCents(newPrice);
+  // The server's rule: a higher price is not billed until the renter signs it.
+  const waits = effect === "amend" && priceChanged && raisesPrice(rental, newPrice);
 
   const changedDates = (Object.keys(initial) as (keyof typeof initial)[]).filter((k) => dates[k] !== initial[k]);
   const anything = !!effect || changedDates.length > 0 || !!note.trim();
@@ -88,7 +93,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
         ...(planChanged ? { servicePlan } : {}),
         ...Object.fromEntries(changedDates.map((k) => [k, fromField(dates[k])])),
         ...(note.trim() ? { note: note.trim() } : {}),
-        ...(priceChanged && prorate ? { prorate } : {}),
+        ...(priceChanged && prorate && !waits ? { prorate } : {}),
       });
       return res.json() as Promise<{ emailSent: boolean | null }>;
     },
@@ -180,7 +185,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
               <div className="flex items-start gap-2.5">
                 <Checkbox id="edit-plan" checked={servicePlan} onCheckedChange={(v) => setServicePlan(v === true)} className="mt-0.5" />
                 <Label htmlFor="edit-plan" className="text-sm font-normal leading-snug cursor-pointer">
-                  {SERVICE_PLAN.name} ({formatCents(hasPlan ? rental.servicePlanMonthly : SERVICE_PLAN.monthlyCents)}/month, billed with rent)
+                  {SERVICE_PLAN.name} ({formatCents(hasPlan ? terms.servicePlanMonthly : SERVICE_PLAN.monthlyCents)}/month, billed with rent)
                 </Label>
               </div>
 
@@ -188,7 +193,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                 {dateField("startDate", "Start date",
                   rental.stripeSubscriptionId
                     ? "Fixed: monthly billing already runs from it."
-                    : isLive(rental) ? "The first monthly charge falls 30 days after it." : "Replaced by the payment date when the first payment is made.",
+                    : rental.startDate ? "The first monthly charge falls 30 days after it." : "Set when the pickup is confirmed. The first monthly charge falls 30 days after it.",
                   { disabled: !!rental.stripeSubscriptionId })}
                 {dateField("pickupDate", "Pickup",
                   rental.status === "pending_agreement" ? "The renter confirms or changes it when signing." : "Your local time.", { withTime: true })}
@@ -208,10 +213,11 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
               {effect === "amend" && priceChanged && rateValid && (
                 <>
                   <p>
-                    Monthly billing changes to {formatCents(newTotal)} from the next billing date, whether or not the renter has signed by then.
-                    {newTotal > monthlyTotalCents(rental) ? " Get the renter's agreement to the higher amount before you save." : ""}
+                    {waits
+                      ? `Monthly billing stays at ${formatCents(monthlyTotalCents(rental))} until the renter signs, and changes to ${formatCents(newTotal)} with the first bill after that.`
+                      : `Monthly billing changes to ${formatCents(newTotal)} from the next billing date.${hasPendingPrice(rental) ? " The higher price that was waiting for a signature is dropped." : ""}`}
                   </p>
-                  {rental.stripeSubscriptionId && (
+                  {rental.stripeSubscriptionId && !waits && (
                     <div className="flex items-start gap-2">
                       <Checkbox id="edit-prorate" checked={prorate} onCheckedChange={(v) => setProrate(v === true)} />
                       <Label htmlFor="edit-prorate" className="text-sm font-normal leading-snug cursor-pointer">

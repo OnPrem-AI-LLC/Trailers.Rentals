@@ -5,7 +5,7 @@ import { randomBytes } from "crypto";
 import { z } from "zod";
 import type { Rental, User } from "@shared/schema";
 import { firstPaymentCents, formatCents } from "@shared/pricing";
-import { STATUS_MOVES } from "@shared/rental-rules";
+import { NO_PENDING_PRICE, STATUS_MOVES, trailerIsOut } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { requireAdmin } from "./auth";
 import { buildAdminQueue } from "./admin-queue";
@@ -13,8 +13,9 @@ import { sendInviteEmail } from "./email-service";
 import { presentDocument, presentRental, presentTrailer } from "./private-files";
 import { flagDepositRefund, type Actor } from "./rental-closeout";
 import {
-  RefusedError, approveDocuments, cancelRental, cancelRentalAtPeriodEnd, createRentalForAdmin, deleteApplication, deleteRental,
-  editRental, isDeletable, sendAgreement, sendPaymentLink, setApplicationArchived, setRentalArchived, settleBeforeClose, settleDeposit,
+  RefusedError, approveDocuments, cancelRental, cancelRentalAtPeriodEnd, clearReturnReport, confirmReturn, createRentalForAdmin,
+  deleteApplication, deleteRental, editRental, isDeletable, moveStatus, pickupChange, sendAgreement, sendPaymentLink,
+  setApplicationArchived, setRentalArchived, settleBeforeClose, settleDeposit, startBillingAtPickup,
 } from "./rental-service";
 import { logAuditEvent } from "./audit-service";
 import { storage, type UpdateRental } from "./storage";
@@ -169,28 +170,34 @@ export function registerAdminRentalRoutes(app: Express): void {
     if (unpaid && !activationReason) {
       throw new RefusedError(400, "The first payment has not been received. Give a reason to activate this rental without it.");
     }
+    // Completing a rental whose trailer is out says that it is back.
+    if (status === "completed" && trailerIsOut(before)) {
+      res.json(presentRental(await confirmReturn(before, actor)));
+      return;
+    }
     if (status === "completed") await settleBeforeClose(before, "admin set rental completed", actor);
 
     const change: UpdateRental = {
       status,
-      // What a payment would have set: the start of the rental and its QR tokens.
+      // What a payment would have set: the QR tokens. The start date comes with the pickup.
       ...(activating ? {
-        startDate: before.startDate ?? new Date(),
         pickupToken: before.pickupToken ?? randomBytes(32).toString("hex"),
         returnToken: before.returnToken ?? randomBytes(32).toString("hex"),
       } : {}),
       // The pickup time is how the site knows who has the trailer, so moving a
       // rental in or out of "in use" by hand sets or clears it.
-      ...(status === "active_in_use" && !before.pickupConfirmedAt ? { pickupConfirmedAt: new Date() } : {}),
-      ...(status === "active" && before.status === "active_in_use" ? { pickupConfirmedAt: null } : {}),
-      ...(status === "completed" ? { agreementResignRequestedAt: null, cancelWhenBillingEnds: false } : {}),
+      ...(status === "active_in_use" ? pickupChange(before, new Date()) : {}),
+      // Not picked up after all: the 30 days have not started either, unless Stripe already counts them.
+      ...(status === "active" && before.status === "active_in_use"
+        ? { pickupConfirmedAt: null, ...(!before.stripeSubscriptionId && !before.trailerSwappedAt ? { startDate: null } : {}) }
+        : {}),
+      ...(status === "completed" ? { agreementResignRequestedAt: null, cancelWhenBillingEnds: false, ...NO_PENDING_PRICE } : {}),
     };
-    const rental = await storage.updateRentalIfStatus(before.id, before.status, change);
+    const rental = await moveStatus(before, change,
+      activating ? { from: "available", to: "rented" } : status === "completed" ? { from: "rented", to: "maintenance" } : undefined);
     if (!rental) {
       throw new RefusedError(409, `This rental changed while you were working on it, so its status was not changed.${status === "completed" && before.stripeSubscriptionId ? " Its monthly billing has already been stopped." : ""} Reload the page and try again.`);
     }
-    if (activating) await storage.updateTrailer(rental.trailerId, { status: "rented" });
-    if (status === "completed") await storage.updateTrailer(rental.trailerId, { status: "maintenance" });
 
     if (unpaid) {
       await logAuditEvent({
@@ -209,7 +216,18 @@ export function registerAdminRentalRoutes(app: Express): void {
       isAdminEntry: true,
     });
     if (status === "completed") await flagDepositRefund(rental, actor);
-    res.json(presentRental(rental));
+    if (status === "active_in_use") await startBillingAtPickup(rental.id, actor);
+    res.json(presentRental((await storage.getRental(rental.id)) ?? rental));
+  }));
+
+  // The trailer is back at the yard: closes the rental, stops billing, starts the deposit settlement.
+  app.post("/api/admin/rentals/:id/confirm-return", requireAdmin, handle(async (req, res) => {
+    res.json(presentRental(await confirmReturn(await requireRental(req.params.id), actorOf(req))));
+  }));
+
+  // The renter said it is back, and it is not.
+  app.post("/api/admin/rentals/:id/clear-return-report", requireAdmin, handle(async (req, res) => {
+    res.json(presentRental(await clearReturnReport(req.params.id, actorOf(req))));
   }));
 
   // ── Cancel, delete, archive ───────────────────────────────────────────────

@@ -23,13 +23,14 @@ import type { LucideIcon } from "lucide-react";
 import { Notice, PageTitle, Panel, RateLine, SectionHeading } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import RenewalTerms from "@/components/renewal-terms";
+import SignedAgreement from "@/components/signed-agreement";
 import UnitHeading from "@/components/unit-heading";
 import RenterProgressCard, { NextActionButton } from "@/components/renter-progress-card";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY, PHONE_HREF } from "@shared/constants";
-import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial } from "@shared/renewal";
+import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, checkoutTrial, noticeEndsAt } from "@shared/renewal";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
-import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
+import { canBeSigned, hasPendingPrice, isLive, needsNewSignature, neverPickedUp, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
 import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
@@ -63,6 +64,7 @@ type DashboardRental = Omit<Rental, "subscriptionEndsAt" | "subscriptionCancelRe
   subscriptionCancelRequestedAt?: string | null;
   trailerName: string;
   hasEngineHours: boolean;
+  earlierAgreements: { id: string; fileName: string; url: string }[];
 };
 
 interface DashboardData {
@@ -551,6 +553,68 @@ function MonthlyBillingEnded({ rental }: { rental: DashboardRental }) {
   );
 }
 
+// Before the pickup there is no date to bill from: the first payment covers the 30 days that start with it.
+function MonthlyBillingAtPickup({ rental }: { rental: DashboardRental }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[0.9375rem]">
+      <Calendar className="h-4 w-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 basis-56">
+        Your first payment covers the first {FIRST_PERIOD_DAYS} days from pickup.{" "}
+        {rental.renewalConsentAt
+          ? `Monthly billing of ${formatCents(monthlyTotalCents(rental))} starts ${FIRST_PERIOD_DAYS} days after pickup.`
+          : "You can set up monthly billing here once you have picked up the trailer."}
+      </span>
+    </div>
+  );
+}
+
+// Notice for a rental with no monthly billing to cancel. It ends nothing by
+// itself: the rental stays open until the yard closes it.
+function EndRental({ rental }: { rental: DashboardRental }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const early = neverPickedUp(rental);
+  const notice = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/rentals/${rental.id}/cancel-subscription`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      toast({ title: "Notice received", description: "We emailed you a copy." });
+    },
+    onError: (err) => toast({ title: "Notice not sent", description: serverMessage(err, "Please try again or contact us."), variant: "destructive" }),
+  });
+
+  if (rental.noticeGivenAt) {
+    return (
+      <Notice tone="info" className="mt-3">
+        {early
+          ? "We received your notice to end this rental. We will cancel it and confirm by email."
+          : `We received your notice to end this rental. The ${CANCELLATION_NOTICE_DAYS} days end on ${formatEndDate(noticeEndsAt(rental.noticeGivenAt).toISOString())}; return the trailer by then. Your rental stays open until the yard confirms the return.`}
+      </Notice>
+    );
+  }
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <button className={textButton} disabled={notice.isPending}>{notice.isPending ? "Sending…" : early ? "Cancel this rental" : "Give notice to end this rental"}</button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{early ? "Cancel this rental?" : "End this rental?"}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {early
+              ? `You have not picked up the trailer. We will cancel the rental${rental.depositPaid ? " and refund your first payment in full" : ""}, and confirm it by email.`
+              : `Your agreement asks for ${CANCELLATION_NOTICE_DAYS} days' notice, which starts now. Return the trailer by the end of it. Rent for those days is still owed, and your rental stays open until the yard confirms the trailer is back.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep my rental</AlertDialogCancel>
+          <AlertDialogAction onClick={() => notice.mutate()}>{early ? "Cancel rental" : "Give notice"}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 export default function Dashboard() {
   const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
@@ -813,10 +877,20 @@ export default function Dashboard() {
                           <p className="mt-1 text-base font-bold">
                             {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
                           </p>
+                          {hasPendingPrice(rental) && (
+                            <p className="font-bold text-warning">
+                              {formatCents(rental.pendingMonthlyRate ?? rental.monthlyRate)}{planNote(servicePlanCents(termsToSign(rental)))}/month after you sign the updated agreement
+                            </p>
+                          )}
                           <p className="text-muted-foreground">Rental #{rental.id.slice(-8).toUpperCase()}</p>
                         </UnitHeading>
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                       </div>
+                      {rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental)) && (
+                        <Notice tone="info" className="mb-4">
+                          You reported the trailer back on {new Date(rental.returnReportedAt).toLocaleDateString()}. Your rental stays open until the yard confirms it.
+                        </Notice>
+                      )}
                       {/* What the next-step card at the top of the page asks for is not repeated here. */}
                       <div className="flex flex-wrap gap-2">
                         {canBeSigned(rental) && progress.action?.to !== `/agreement/${rental.id}` && (
@@ -837,14 +911,18 @@ export default function Dashboard() {
                       </div>
                       {/* Monthly billing: consent + setup before a subscription exists, status + cancel while
                           one is live, the end date once it has ended */}
-                      {rental.depositPaid && rental.status !== "completed" && rental.status !== "cancelled" && !rental.stripeSubscriptionId && (
-                        rental.subscriptionEndsAt
+                      {rental.depositPaid && isLive(rental) && !rental.stripeSubscriptionId && (
+                        !rental.startDate
+                          ? <MonthlyBillingAtPickup rental={rental} />
+                          : rental.subscriptionEndsAt
                           ? <MonthlyBillingEnded rental={rental} />
                           : <MonthlyBillingSetup rental={rental} />
                       )}
                       {rental.stripeSubscriptionId && rental.status !== "completed" && rental.status !== "cancelled" && (
                         <MonthlyBillingStatus rental={rental} />
                       )}
+                      {isLive(rental) && !rental.stripeSubscriptionId && !rental.subscriptionCancelRequestedAt && <EndRental rental={rental} />}
+                      <SignedAgreement rental={rental} earlier={rental.earlierAgreements} />
                       {/* Message thread for each rental */}
                       <RentalMessageThread rentalId={rental.id} currentUserId={user.id} />
                       {/* Payment history (only if stripe customer exists) */}

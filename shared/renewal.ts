@@ -6,7 +6,7 @@
  * proof of consent. Change the wording and bump the version together: the
  * version is what gets stored.
  */
-export const RENEWAL_TERMS_VERSION = "2026-12-22";
+export const RENEWAL_TERMS_VERSION = "2026-12-23";
 
 /**
  * The cancellation policy, reconciled with the signed rental agreement
@@ -27,10 +27,18 @@ export const CANCELLATION_NOTICE_DAYS = 30;
 
 // ── When the monthly subscription first charges ────────────────────────────
 
-/** Days covered by the first payment, counted from the day it was made (rentals.start_date). */
+/**
+ * Days covered by the first payment, counted from the pickup (rentals.start_date).
+ * server/rental-service.ts pickupChange() is the one place that sets that date.
+ */
 export const FIRST_PERIOD_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When 30 days' notice runs out. */
+export function noticeEndsAt(givenAt: Date | string): Date {
+  return new Date(new Date(givenAt).getTime() + CANCELLATION_NOTICE_DAYS * DAY_MS);
+}
 
 /** When the first payment runs out and the first monthly charge falls due. */
 export function firstRenewalAt(startDate: Date | string): Date {
@@ -108,7 +116,7 @@ export function renewalTerms(monthlyRateCents: number, servicePlanCents = 0): st
     ? ` (${formatMonthly(monthlyRateCents)} rent plus ${formatMonthly(servicePlanCents)} Service Plan)`
     : "";
   return (
-    `Your first payment covers the first ${FIRST_PERIOD_DAYS} days. After that, monthly billing renews ` +
+    `Your first payment covers the first ${FIRST_PERIOD_DAYS} days from pickup. After that, monthly billing renews ` +
     `automatically on the same day each month at ${total}${breakdown} ` +
     `until you cancel. ${CANCELLATION_POLICY}`
   );

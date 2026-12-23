@@ -1,22 +1,24 @@
 // Why a rental is on the admin's "Waiting on you" list. Used by server/admin-queue.ts.
 
 import type { Rental } from "./schema";
-import { isClosed, isLive, needsNewSignature, trailerIsOut } from "./rental-rules";
+import { noticeEndsAt } from "./renewal";
+import { isClosed, isLive, needsNewSignature, noticeAt, trailerIsOut } from "./rental-rules";
 
 export type RentalReason =
-  | "agreement_not_sent" | "unpaid" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
+  | "return_reported" | "notice" | "agreement_not_sent" | "unpaid" | "pickup" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
 
 export const ENDING_SOON_DAYS = 14;
 
 /** The first date on which this active rental is due to end, if one is set. */
-export function endOf(rental: Pick<Rental, "endDate" | "subscriptionEndsAt">): Date | null {
-  const dates = [rental.endDate, rental.subscriptionEndsAt].filter((d): d is Date => !!d);
+export function endOf(rental: Pick<Rental, "endDate" | "subscriptionEndsAt" | "noticeGivenAt">): Date | null {
+  const dates = [rental.endDate, rental.subscriptionEndsAt ?? (rental.noticeGivenAt && noticeEndsAt(rental.noticeGivenAt))].filter((d): d is Date => !!d);
   return dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
 }
 
 /** Why a rental needs somebody, with the date to show. One rental can be in several groups. */
 export function rentalReasons(rental: Rental, now: Date): { reason: RentalReason; date: Date | null }[] {
   const found: { reason: RentalReason; date: Date | null }[] = [];
+  if (rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental))) found.push({ reason: "return_reported", date: rental.returnReportedAt });
   if (isClosed(rental)) {
     if (trailerIsOut(rental)) found.push({ reason: "not_returned", date: rental.cancelledAt });
     if (rental.depositPaid && !rental.depositSettledAt) found.push({ reason: "deposit", date: rental.returnConfirmedAt ?? rental.cancelledAt });
@@ -27,9 +29,13 @@ export function rentalReasons(rental: Rental, now: Date): { reason: RentalReason
   if (!isLive(rental)) return found;
 
   if (needsNewSignature(rental)) found.push({ reason: "resign", date: rental.agreementResignRequestedAt });
+  // An admin who scheduled the end already knows.
+  if (noticeAt(rental) && !rental.cancelWhenBillingEnds) found.push({ reason: "notice", date: noticeAt(rental) });
   const end = endOf(rental);
   // Also when the date has passed and the rental is still open.
   if (end && end.getTime() <= now.getTime() + ENDING_SOON_DAYS * 24 * 60 * 60 * 1000) found.push({ reason: "ending", date: end });
-  if (!rental.stripeSubscriptionId && !rental.subscriptionEndsAt) found.push({ reason: "no_billing", date: rental.startDate });
+  // Monthly billing starts at pickup, so until then it is not missing. An unconfirmed pickup keeps it from starting.
+  if (!rental.startDate) found.push({ reason: "pickup", date: rental.firstPaymentAt ?? rental.agreementSignedAt });
+  else if (!rental.stripeSubscriptionId && !rental.subscriptionEndsAt) found.push({ reason: "no_billing", date: rental.startDate });
   return found;
 }
