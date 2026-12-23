@@ -3,11 +3,12 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
+import { AdminPage, EmptyState, TH } from "@/components/admin/kit";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { useState } from "react";
-import { Mail, CheckCircle, XCircle, SkipForward, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import type { EmailLog } from "@shared/schema";
 
 export default function AdminEmailLogsPage() {
@@ -36,100 +37,71 @@ export default function AdminEmailLogsPage() {
       )
     : logs;
 
-  const statusIcon = (status: string) => {
-    if (status === "sent") return <CheckCircle className="w-4 h-4 text-green-500" />;
-    if (status === "failed") return <XCircle className="w-4 h-4 text-red-500" />;
-    return <SkipForward className="w-4 h-4 text-muted-foreground" />;
-  };
-
   const statusBadge = (status: string) => {
-    if (status === "sent") return <Badge variant="outline" className="text-green-600 border-green-300 bg-green-50 dark:bg-green-950">Sent</Badge>;
+    if (status === "sent") return <Badge variant="success">Sent</Badge>;
     if (status === "failed") return <Badge variant="destructive">Failed</Badge>;
     return <Badge variant="secondary">Skipped</Badge>;
   };
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="flex items-center gap-3 mb-6">
-          <Mail className="w-6 h-6 text-primary" />
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">Email Logs</h1>
-            <p className="text-sm text-muted-foreground">All outbound emails sent by the system</p>
-          </div>
-        </div>
+    <AdminPage title="Email Logs" lead="All outbound emails sent by the system" footer={false}>
+      <div className="relative mb-5">
+        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          placeholder="Search recipient, subject, or template..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="pl-9"
+        />
+      </div>
 
-        <div className="relative mb-6">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search recipient, subject, or template..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
+      {isLoading ? (
+        <div className="space-y-2">
+          {[...Array(5)].map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}
         </div>
-
-        {isLoading ? (
-          <div className="space-y-3">
-            {[...Array(5)].map((_, i) => <Skeleton key={i} className="h-16 w-full" />)}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="text-center py-16 text-muted-foreground">
-            <Mail className="w-10 h-10 mx-auto mb-3 opacity-30" />
-            <p className="font-medium">{search ? "No emails match your search" : "No email logs yet"}</p>
-            <p className="text-sm mt-1">{!search && "Emails will appear here once the system starts sending them."}</p>
-          </div>
-        ) : (
-          <div className="rounded-xl border border-border overflow-hidden">
+      ) : filtered.length === 0 ? (
+        <EmptyState title={search ? "No emails match your search" : "No email logs yet"}>
+          {!search && "Emails will appear here once the system starts sending them."}
+        </EmptyState>
+      ) : (
+        <div className="border-2 border-maroon bg-card">
+          <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-muted/50 border-b border-border">
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">Status</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">From</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">To</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">Template</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground hidden md:table-cell">Subject</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground hidden lg:table-cell">Entity</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">Sent At</th>
+                <tr className="border-b-2 border-maroon bg-secondary">
+                  <th className={TH}>Status</th>
+                  <th className={TH}>From</th>
+                  <th className={TH}>To</th>
+                  <th className={TH}>Template</th>
+                  <th className={`${TH} hidden md:table-cell`}>Subject</th>
+                  <th className={`${TH} hidden lg:table-cell`}>Entity</th>
+                  <th className={TH}>Sent At</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.map((log) => (
-                  <tr key={log.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        {statusIcon(log.status)}
-                        {statusBadge(log.status)}
-                      </div>
+                  <tr key={log.id} className="hover:bg-secondary">
+                    <td className="px-3 py-2">{statusBadge(log.status)}</td>
+                    <td className="max-w-[170px] truncate px-3 py-2 text-muted-foreground" title={log.sender ?? undefined}>{log.sender ?? "—"}</td>
+                    <td className="max-w-[190px] truncate px-3 py-2" title={log.recipient}>{log.recipient}</td>
+                    <td className="whitespace-nowrap px-3 py-2">{log.template}</td>
+                    <td className="hidden max-w-[240px] truncate px-3 py-2 md:table-cell" title={log.subject}>{log.subject}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-2 text-muted-foreground lg:table-cell">
+                      {log.entityType ? `${log.entityType}: ${log.entityId?.slice(-8) ?? "—"}` : "—"}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground truncate max-w-[160px]">{log.sender ?? "—"}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground truncate max-w-[160px]">{log.recipient}</td>
-                    <td className="px-4 py-3">
-                      <Badge variant="secondary" className="font-mono text-xs">{log.template}</Badge>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground hidden md:table-cell truncate max-w-[200px]">{log.subject}</td>
-                    <td className="px-4 py-3 hidden lg:table-cell">
-                      {log.entityType ? (
-                        <span className="text-xs text-muted-foreground">
-                          {log.entityType}: <span className="font-mono">{log.entityId?.slice(-8) ?? "—"}</span>
-                        </span>
-                      ) : <span className="text-muted-foreground">—</span>}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground text-xs whitespace-nowrap">
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">
                       {new Date(log.sentAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {filtered.length >= 200 && (
-              <div className="px-4 py-3 text-xs text-muted-foreground bg-muted/30 border-t border-border">
-                Showing latest 200 email logs.
-              </div>
-            )}
           </div>
-        )}
-      </div>
-    </div>
+          {filtered.length >= 200 && (
+            <p className="border-t border-border bg-secondary px-3 py-2 text-sm text-muted-foreground">Showing latest 200 email logs.</p>
+          )}
+        </div>
+      )}
+    </AdminPage>
   );
 }

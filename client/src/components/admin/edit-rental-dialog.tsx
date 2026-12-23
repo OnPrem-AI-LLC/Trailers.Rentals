@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NATIVE_SELECT } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -116,7 +117,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
         value={dates[key]}
         onChange={(e) => setDates((d) => ({ ...d, [key]: e.target.value }))}
       />
-      <p className="text-xs text-muted-foreground mt-1">{hint}</p>
+      <p className="text-[0.8125rem] text-muted-foreground mt-1">{hint}</p>
     </div>
   );
 
@@ -137,7 +138,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                 <Label htmlFor="edit-trailer">Trailer</Label>
                 <select
                   id="edit-trailer"
-                  className="w-full mt-1.5 rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  className={`mt-1.5 ${NATIVE_SELECT}`}
                   value={trailerId}
                   onChange={(e) => setTrailerId(e.target.value)}
                 >
@@ -149,7 +150,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                   ))}
                 </select>
                 {trailerChanged && isLive(rental) && (
-                  <p className="text-xs text-yellow-400 mt-1.5">
+                  <p className="mt-1.5 text-[0.8125rem] font-semibold text-warning">
                     {trailerIsOut(rental)
                       ? "The renter has the current trailer. It goes to maintenance, and the new one needs a new pickup confirmation with photos. Log the last engine-hour reading of the current trailer first if you bill hours."
                       : "The current trailer becomes available again and the new one is marked rented."}
@@ -161,10 +162,10 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                 <Label htmlFor="edit-rate">Monthly Rate ($)</Label>
                 <Input id="edit-rate" type="number" step="0.01" min="0" className="mt-1.5" value={rateText} onChange={(e) => setRateText(e.target.value)} />
                 {listPrice !== null && (
-                  <p className="text-xs text-muted-foreground mt-1.5">
+                  <p className="text-[0.8125rem] text-muted-foreground mt-1.5">
                     List price {formatCents(listPrice)}
                     {rate !== listPrice && (
-                      <button type="button" className="text-primary hover:underline ml-2" onClick={() => setRateText((listPrice / 100).toFixed(2))}>Use list price</button>
+                      <button type="button" className="ml-2 font-semibold text-primary underline underline-offset-2" onClick={() => setRateText((listPrice / 100).toFixed(2))}>Use list price</button>
                     )}
                   </p>
                 )}
@@ -202,7 +203,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
           </div>
 
           {effect && effect !== "refused" && (
-            <div className="p-3 bg-orange-950/30 border border-orange-900 rounded-lg text-xs text-orange-200 space-y-2" role="status">
+            <div className="space-y-2 border border-l-8 border-warning bg-warning-soft p-3 text-sm" role="status">
               <p>{EFFECT_TEXT[effect]}</p>
               {effect === "amend" && priceChanged && rateValid && (
                 <>
@@ -213,7 +214,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                   {rental.stripeSubscriptionId && (
                     <div className="flex items-start gap-2">
                       <Checkbox id="edit-prorate" checked={prorate} onCheckedChange={(v) => setProrate(v === true)} />
-                      <Label htmlFor="edit-prorate" className="text-xs font-normal leading-snug cursor-pointer">
+                      <Label htmlFor="edit-prorate" className="text-sm font-normal leading-snug cursor-pointer">
                         Also charge or credit the difference for the rest of the current month, on the next bill
                       </Label>
                     </div>

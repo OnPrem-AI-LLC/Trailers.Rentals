@@ -7,8 +7,8 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle2, Lock } from "lucide-react";
+import { Notice, PageTitle, Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -20,6 +20,9 @@ const schema = z.object({
   path: ["confirmPassword"],
 });
 type FormValues = z.infer<typeof schema>;
+
+// Form type: body lettering at a size that reads like a printed form.
+const LABEL = "block text-[0.9375rem] font-bold leading-snug";
 
 export default function ResetPasswordPage() {
   const { token } = useParams<{ token: string }>();
@@ -46,73 +49,50 @@ export default function ResetPasswordPage() {
   });
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-6">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-foreground">Deluxe Logistics</h1>
-          <p className="text-muted-foreground text-sm mt-1">Equipment Rental Portal</p>
-        </div>
+    <PageShell width="narrow">
+      <PageTitle title="Set a new password" lead="Enter your new password below." />
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Set a new password</CardTitle>
-            <CardDescription>Enter your new password below.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {done ? (
-              <div className="text-center py-6 space-y-4">
-                <div className="flex justify-center">
-                  <CheckCircle2 className="w-12 h-12 text-green-500" />
-                </div>
-                <div>
-                  <p className="font-semibold text-foreground">Password updated!</p>
-                  <p className="text-sm text-muted-foreground mt-1">Redirecting you to login…</p>
-                </div>
-              </div>
-            ) : (
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit((d) => mutation.mutate(d))} className="space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="password"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>New password</FormLabel>
-                        <FormControl>
-                          <div className="relative">
-                            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                            <Input {...field} type="password" placeholder="Min 8 characters" className="pl-9" autoFocus />
-                          </div>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="confirmPassword"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Confirm password</FormLabel>
-                        <FormControl>
-                          <div className="relative">
-                            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                            <Input {...field} type="password" placeholder="Repeat your new password" className="pl-9" />
-                          </div>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <Button type="submit" className="w-full" disabled={mutation.isPending}>
-                    {mutation.isPending ? "Saving…" : "Update password"}
-                  </Button>
-                </form>
-              </Form>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+      <Panel>
+        {done ? (
+          <Notice tone="success" title="Password updated!" className="text-base">
+            Redirecting you to login…
+          </Notice>
+        ) : (
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit((d) => mutation.mutate(d))} className="space-y-4">
+              <FormField
+                control={form.control}
+                name="password"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className={LABEL}>New password</FormLabel>
+                    <FormControl>
+                      <Input {...field} type="password" placeholder="Min 8 characters" className="md:text-base" autoFocus />
+                    </FormControl>
+                    <FormMessage className="text-[0.9375rem] font-bold" />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="confirmPassword"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className={LABEL}>Confirm password</FormLabel>
+                    <FormControl>
+                      <Input {...field} type="password" placeholder="Repeat your new password" className="md:text-base" />
+                    </FormControl>
+                    <FormMessage className="text-[0.9375rem] font-bold" />
+                  </FormItem>
+                )}
+              />
+              <Button type="submit" size="lg" className="w-full px-4" disabled={mutation.isPending}>
+                {mutation.isPending ? "Saving…" : "Update password"}
+              </Button>
+            </form>
+          </Form>
+        )}
+      </Panel>
+    </PageShell>
   );
 }

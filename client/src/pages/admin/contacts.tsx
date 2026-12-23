@@ -2,8 +2,7 @@ import { useState, useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
+import { AdminPage, EmptyState, INSET, RULED, type StatusVariant } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,13 +10,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { ChevronLeft, Mail, Phone, MessageSquare, Clock, CheckCheck } from "lucide-react";
+import { Mail, Phone, CheckCheck } from "lucide-react";
 import type { Contact } from "@shared/schema";
 
-const STATUS_COLORS: Record<string, string> = {
-  new: "bg-primary/15 text-primary border-primary/30",
-  read: "bg-secondary text-muted-foreground border-border",
-  replied: "bg-green-500/15 text-green-600 border-green-500/30 dark:text-green-400",
+const STATUS_VARIANT: Record<string, StatusVariant> = {
+  new: "warning",
+  read: "secondary",
+  replied: "success",
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -72,128 +71,93 @@ export default function AdminContactsPage() {
   const newCount = contacts.filter((c) => c.status === "new").length;
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <Header />
-      <main className="flex-1 max-w-5xl mx-auto px-4 py-8 w-full">
-        <div className="flex items-center gap-3 mb-6">
-          <Link href="/admin">
-            <Button variant="ghost" size="sm" className="gap-1.5 text-muted-foreground">
-              <ChevronLeft className="w-4 h-4" />Back
-            </Button>
-          </Link>
-          <Mail className="w-5 h-5 text-primary" />
-          <h1 className="text-xl font-bold">Contact Inquiries</h1>
-          {newCount > 0 && (
-            <Badge className="bg-primary/15 text-primary border-primary/30 text-xs">
-              {newCount} new
-            </Badge>
-          )}
-          <div className="ml-auto">
-            <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="w-36 h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All contacts</SelectItem>
-                <SelectItem value="new">New</SelectItem>
-                <SelectItem value="read">Read</SelectItem>
-                <SelectItem value="replied">Replied</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+    <AdminPage
+      title="Contact Inquiries"
+      actions={
+        <>
+          {newCount > 0 && <Badge variant="warning" className="self-center">{newCount} new</Badge>}
+          <Select value={filterStatus} onValueChange={setFilterStatus}>
+            <SelectTrigger className="w-40" aria-label="Filter by status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All contacts</SelectItem>
+              <SelectItem value="new">New</SelectItem>
+              <SelectItem value="read">Read</SelectItem>
+              <SelectItem value="replied">Replied</SelectItem>
+            </SelectContent>
+          </Select>
+        </>
+      }
+    >
+      {isLoading ? (
+        <div className="space-y-2">
+          {[1, 2, 3].map((i) => <Skeleton key={i} className="h-20 w-full" />)}
         </div>
-
-        {isLoading ? (
-          <div className="space-y-3">
-            {[1, 2, 3].map((i) => <Skeleton key={i} className="h-20 w-full rounded-xl" />)}
-          </div>
-        ) : contacts.length === 0 ? (
-          <div className="text-center py-20 border border-dashed border-border rounded-xl">
-            <MessageSquare className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-            <p className="text-muted-foreground text-sm">No contact inquiries yet.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {contacts.map((contact) => (
-              <div key={contact.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                {/* Summary row */}
-                <button
-                  className="w-full text-left px-5 py-4 flex items-start gap-4 hover:bg-secondary/30 transition-colors"
-                  onClick={() => setExpanded(expanded === contact.id ? null : contact.id)}
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                      <span className="font-semibold text-sm">{contact.name}</span>
-                      <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${STATUS_COLORS[contact.status]}`}>
-                        {STATUS_LABELS[contact.status]}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground truncate">{contact.subject}</p>
+      ) : contacts.length === 0 ? (
+        <EmptyState title="No contact inquiries yet." />
+      ) : (
+        <div className={RULED}>
+          {contacts.map((contact) => (
+            <div key={contact.id}>
+              {/* Summary row */}
+              <button
+                className="flex w-full items-start gap-4 px-4 py-3 text-left hover:bg-secondary focus-visible:-outline-offset-2"
+                aria-expanded={expanded === contact.id}
+                onClick={() => setExpanded(expanded === contact.id ? null : contact.id)}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="mb-0.5 flex flex-wrap items-center gap-2">
+                    <span className="font-bold">{contact.name}</span>
+                    <Badge variant={STATUS_VARIANT[contact.status] ?? "secondary"}>{STATUS_LABELS[contact.status]}</Badge>
                   </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(contact.createdAt).toLocaleDateString()}
-                    </span>
-                  </div>
-                </button>
+                  <p className="truncate text-sm">{contact.subject}</p>
+                </div>
+                <span className="shrink-0 text-[0.8125rem] text-muted-foreground">{new Date(contact.createdAt).toLocaleDateString()}</span>
+              </button>
 
-                {/* Expanded detail */}
-                {expanded === contact.id && (
-                  <div className="px-5 pb-5 border-t border-border">
-                    <div className="grid sm:grid-cols-2 gap-4 py-4 text-sm">
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <Mail className="w-3.5 h-3.5" />
-                        <a href={`mailto:${contact.email}`} className="hover:text-primary transition-colors">
-                          {contact.email}
-                        </a>
-                      </div>
-                      {contact.phone && (
-                        <div className="flex items-center gap-2 text-muted-foreground">
-                          <Phone className="w-3.5 h-3.5" />
-                          <a href={`tel:${contact.phone}`} className="hover:text-primary transition-colors">
-                            {contact.phone}
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                    <div className="bg-background border border-border rounded-lg p-4 mb-4">
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap">{contact.message}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">Mark as:</span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs"
-                        onClick={() => statusMut.mutate({ id: contact.id, status: "read" })}
-                        disabled={contact.status === "read" || statusMut.isPending}
-                      >
-                        Read
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs gap-1"
-                        onClick={() => statusMut.mutate({ id: contact.id, status: "replied" })}
-                        disabled={contact.status === "replied" || statusMut.isPending}
-                      >
-                        <CheckCheck className="w-3 h-3" /> Replied
-                      </Button>
-                      <a href={`mailto:${contact.email}?subject=Re: ${encodeURIComponent(contact.subject)}`} className="ml-auto">
-                        <Button size="sm" className="h-7 text-xs gap-1 bg-primary hover:bg-primary/90 text-white">
-                          <Mail className="w-3 h-3" /> Reply via Email
-                        </Button>
+              {/* Expanded detail */}
+              {expanded === contact.id && (
+                <div className="border-t border-border px-4 pb-4">
+                  <div className="flex flex-wrap gap-x-6 py-2 text-sm">
+                    <a href={`mailto:${contact.email}`} className="inline-flex min-h-11 items-center gap-2 break-all font-semibold text-primary underline underline-offset-4">
+                      <Mail className="h-4 w-4 shrink-0" /> {contact.email}
+                    </a>
+                    {contact.phone && (
+                      <a href={`tel:${contact.phone}`} className="inline-flex min-h-11 items-center gap-2 font-semibold text-primary underline underline-offset-4">
+                        <Phone className="h-4 w-4 shrink-0" /> {contact.phone}
                       </a>
-                    </div>
+                    )}
                   </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </main>
-      <Footer />
-    </div>
+                  <p className={`mb-4 whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed ${INSET}`}>{contact.message}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-muted-foreground">Mark as:</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => statusMut.mutate({ id: contact.id, status: "read" })}
+                      disabled={contact.status === "read" || statusMut.isPending}
+                    >
+                      Read
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => statusMut.mutate({ id: contact.id, status: "replied" })}
+                      disabled={contact.status === "replied" || statusMut.isPending}
+                    >
+                      <CheckCheck /> Replied
+                    </Button>
+                    <Button asChild size="sm" className="sm:ml-auto">
+                      <a href={`mailto:${contact.email}?subject=Re: ${encodeURIComponent(contact.subject)}`}><Mail /> Reply via Email</a>
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </AdminPage>
   );
 }

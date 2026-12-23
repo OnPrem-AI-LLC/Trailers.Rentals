@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
+import type { BadgeProps } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,11 +16,13 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import {
-  Truck, FileText, Clock, CircleDollarSign, LogOut, Upload, CheckCircle,
-  AlertCircle, ExternalLink, Trash2, Shield, FileCheck, CreditCard,
-  Building2, Phone, Mail, Hash, Loader2, MessageSquare, ChevronDown, ChevronUp, Send,
-  Receipt, Download, ClipboardList, MapPin, Calendar,
+  AlertCircle, Calendar, CheckCircle, ChevronDown, ChevronUp, Clock, CreditCard, Download, ExternalLink,
+  FileCheck, Loader2, LogOut, Mail, MapPin, MessageSquare, Receipt, Send, Shield, Trash2, Upload,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Notice, PageTitle, Panel, RateLine, SectionHeading } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
+import UnitHeading from "@/components/unit-heading";
 import RenterProgressCard, { NextActionButton } from "@/components/renter-progress-card";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
@@ -78,21 +80,65 @@ const DOC_TYPES = [
 ];
 const isRequired = (type: string) => (REQUIRED_DOCS as readonly string[]).includes(type);
 
-const RENTAL_STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  pending_agreement: { label: "Pending Agreement", color: "text-yellow-400 bg-yellow-950 border-yellow-800" },
-  pending_payment: { label: "Pending Payment", color: "text-orange-400 bg-orange-950 border-orange-800" },
-  active: { label: "Active", color: "text-green-400 bg-green-950 border-green-800" },
-  active_in_use: { label: "In Use", color: "text-blue-400 bg-blue-950 border-blue-800" },
-  completed: { label: "Completed", color: "text-muted-foreground bg-muted border-border" },
-  cancelled: { label: "Cancelled", color: "text-red-400 bg-red-950 border-red-800" },
+type StatusTag = { label: string; variant: BadgeProps["variant"] };
+
+const RENTAL_STATUS_LABELS: Record<string, StatusTag> = {
+  pending_agreement: { label: "Pending Agreement", variant: "warning" },
+  pending_payment: { label: "Pending Payment", variant: "warning" },
+  active: { label: "Active", variant: "success" },
+  active_in_use: { label: "In Use", variant: "info" },
+  completed: { label: "Completed", variant: "secondary" },
+  cancelled: { label: "Cancelled", variant: "destructive" },
 };
 
-const APP_STATUS: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
-  pending:    { label: "Under Review",    color: "text-yellow-400 bg-yellow-950 border-yellow-800", icon: <Clock className="w-3 h-3" /> },
-  needs_info: { label: "Info Needed",     color: "text-blue-400 bg-blue-950 border-blue-800",       icon: <AlertCircle className="w-3 h-3" /> },
-  approved:   { label: "Approved",        color: "text-green-400 bg-green-950 border-green-800",    icon: <CheckCircle className="w-3 h-3" /> },
-  rejected:   { label: "Not Approved",    color: "text-red-400 bg-red-950 border-red-800",          icon: <AlertCircle className="w-3 h-3" /> },
+const APP_STATUS: Record<string, StatusTag & { icon: ReactNode }> = {
+  pending:    { label: "Under Review", variant: "warning",     icon: <Clock className="h-3.5 w-3.5" /> },
+  needs_info: { label: "Info Needed",  variant: "info",        icon: <AlertCircle className="h-3.5 w-3.5" /> },
+  approved:   { label: "Approved",     variant: "success",     icon: <CheckCircle className="h-3.5 w-3.5" /> },
+  rejected:   { label: "Not Approved", variant: "destructive", icon: <AlertCircle className="h-3.5 w-3.5" /> },
 };
+
+const INVOICE_STATUS: Record<string, BadgeProps["variant"]> = { paid: "success", open: "warning", void: "destructive" };
+
+// Actions that sit inside a sentence.
+const textButton = "inline-flex min-h-11 items-center font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
+
+/** A ruled section of a card that opens on demand. */
+function Fold({ icon: Icon, label, extra, open, onToggle, children }: {
+  icon: LucideIcon; label: string; extra?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode;
+}) {
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <div className="mt-3 border-t border-border pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex min-h-11 w-full items-center gap-2 text-left font-bold text-heading underline-offset-4 hover:underline"
+        onClick={onToggle}
+      >
+        <Icon className="h-4 w-4 shrink-0" />
+        <span>{label}</span>
+        {extra}
+        <Chevron className="ml-auto h-5 w-5 shrink-0" />
+      </button>
+      {open && <div className="pb-1 pt-2">{children}</div>}
+    </div>
+  );
+}
+
+/** One message between the renter and the yard. */
+function Letter({ mine, date, body }: { mine: boolean; date: string; body: string }) {
+  return (
+    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+      <div className={`max-w-[85%] border px-3 py-2 text-[0.9375rem] ${mine ? "border-maroon bg-secondary" : "border-input bg-background"}`}>
+        <p className="mb-1 text-sm text-muted-foreground">
+          {mine ? "You" : "Deluxe Logistics"} · {new Date(date).toLocaleDateString()}
+        </p>
+        <p className="whitespace-pre-wrap leading-snug [overflow-wrap:anywhere]">{body}</p>
+      </div>
+    </div>
+  );
+}
 
 function RentalMessageThread({ rentalId, currentUserId }: { rentalId: string; currentUserId: string }) {
   const { toast } = useToast();
@@ -129,68 +175,52 @@ function RentalMessageThread({ rentalId, currentUserId }: { rentalId: string; cu
   const unreadCount = messages?.filter(m => m.authorId !== currentUserId && !m.isPinned).length ?? 0;
 
   return (
-    <div className="mt-3 border-t border-border pt-3">
-      <button
-        className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full text-left"
-        onClick={() => setExpanded(v => !v)}
-      >
-        <MessageSquare className="w-4 h-4" />
-        <span>Messages{messages && messages.length > 0 ? ` (${messages.length})` : ""}</span>
-        {!expanded && unreadCount > 0 && (
-          <Badge className="text-xs bg-primary/20 text-primary border-primary/30 ml-1">{unreadCount} new</Badge>
-        )}
-        {expanded ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
-      </button>
-
-      {expanded && (
-        <div className="mt-3 space-y-3">
-          {isLoading ? (
-            <Skeleton className="h-16 w-full" />
-          ) : !messages || messages.length === 0 ? (
-            <p className="text-xs text-muted-foreground italic">No messages yet. Use this thread to communicate with Deluxe Logistics.</p>
-          ) : (
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {[...messages].reverse().map(msg => {
-                const isMe = msg.authorId === currentUserId;
-                return (
-                  <div key={msg.id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                    <div className={`rounded-lg px-3 py-2 text-xs max-w-[80%] ${isMe ? "bg-primary/20 text-primary-foreground border border-primary/30" : "bg-secondary text-foreground border border-border"}`}>
-                      <p className={`text-[10px] mb-1 ${isMe ? "text-primary/70" : "text-muted-foreground"}`}>
-                        {isMe ? "You" : "Deluxe Logistics"} · {new Date(msg.createdAt).toLocaleDateString()}
-                      </p>
-                      <p className="leading-snug whitespace-pre-wrap">{msg.body}</p>
-                    </div>
-                  </div>
-                );
-              })}
-              <div ref={bottomRef} />
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Textarea
-              className="text-xs min-h-0 h-16 resize-none"
-              placeholder="Type a message to Deluxe Logistics…"
-              value={newMsg}
-              onChange={e => setNewMsg(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey && newMsg.trim()) {
-                  e.preventDefault();
-                  sendMut.mutate(newMsg.trim());
-                }
-              }}
-            />
-            <Button
-              size="sm"
-              className="self-end"
-              disabled={!newMsg.trim() || sendMut.isPending}
-              onClick={() => newMsg.trim() && sendMut.mutate(newMsg.trim())}
-            >
-              {sendMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </Button>
+    <Fold
+      icon={MessageSquare}
+      label={`Messages${messages && messages.length > 0 ? ` (${messages.length})` : ""}`}
+      extra={!expanded && unreadCount > 0 && <Badge variant="info" className="ml-1">{unreadCount} new</Badge>}
+      open={expanded}
+      onToggle={() => setExpanded(v => !v)}
+    >
+      <div className="space-y-3">
+        {isLoading ? (
+          <Skeleton className="h-16 w-full" />
+        ) : !messages || messages.length === 0 ? (
+          <p className="text-[0.9375rem]">No messages yet. Use this thread to communicate with Deluxe Logistics.</p>
+        ) : (
+          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+            {[...messages].reverse().map(msg => (
+              <Letter key={msg.id} mine={msg.authorId === currentUserId} date={String(msg.createdAt)} body={msg.body} />
+            ))}
+            <div ref={bottomRef} />
           </div>
+        )}
+        <div className="flex gap-2">
+          <Textarea
+            className="h-16 min-h-0 resize-none"
+            placeholder="Type a message to Deluxe Logistics…"
+            value={newMsg}
+            onChange={e => setNewMsg(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.shiftKey && newMsg.trim()) {
+                e.preventDefault();
+                sendMut.mutate(newMsg.trim());
+              }
+            }}
+          />
+          <Button
+            variant="outline"
+            size="icon"
+            className="shrink-0 self-end"
+            aria-label="Send message"
+            disabled={!newMsg.trim() || sendMut.isPending}
+            onClick={() => newMsg.trim() && sendMut.mutate(newMsg.trim())}
+          >
+            {sendMut.isPending ? <Loader2 className="animate-spin" /> : <Send />}
+          </Button>
         </div>
-      )}
-    </div>
+      </div>
+    </Fold>
   );
 }
 
@@ -219,62 +249,51 @@ function RentalInvoiceHistory({ rentalId }: { rentalId: string }) {
   const totalEntries = (data?.charges.length ?? 0) + (data?.invoices.length ?? 0);
 
   return (
-    <div className="mt-3 border-t border-border pt-3">
-      <button
-        className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full text-left"
-        onClick={() => setExpanded(v => !v)}
-      >
-        <Receipt className="w-4 h-4" />
-        <span>Payment History{totalEntries > 0 ? ` (${totalEntries})` : ""}</span>
-        {expanded ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
-      </button>
-      {expanded && (
-        <div className="mt-3">
-          {isLoading ? (
-            <Skeleton className="h-16 w-full" />
-          ) : !data || totalEntries === 0 ? (
-            <p className="text-xs text-muted-foreground italic">No payment records found yet.</p>
-          ) : (
-            <div className="space-y-2">
-              {[...data.charges, ...data.invoices].sort((a, b) =>
-                new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-              ).map(entry => (
-                <div key={entry.id} className="flex items-center justify-between text-xs py-1.5 border-b border-border/40 last:border-0">
-                  <div>
-                    <div className="font-medium text-foreground">{entry.description ?? "Payment"}</div>
-                    <div className="text-muted-foreground">{new Date(entry.createdAt).toLocaleDateString()}</div>
-                    {entry.status && entry.status !== "succeeded" && (
-                      <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                        entry.status === "paid" ? "bg-green-950 text-green-400" :
-                        entry.status === "open" ? "bg-orange-950 text-orange-400" :
-                        entry.status === "void" ? "bg-red-950 text-red-400" :
-                        "bg-muted text-muted-foreground"
-                      }`}>{entry.status}</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 ml-3">
-                    <span className={`font-semibold ${entry.status === "open" ? "text-orange-400" : "text-green-400"}`}>
-                      ${(entry.amount / 100).toLocaleString()}
-                    </span>
-                    {(entry.receiptUrl ?? entry.invoiceUrl ?? entry.pdfUrl) && (
-                      <a
-                        href={(entry.receiptUrl ?? entry.invoiceUrl ?? entry.pdfUrl)!}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-muted-foreground hover:text-primary"
-                        title="View receipt"
-                      >
-                        <Download className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+    <Fold
+      icon={Receipt}
+      label={`Payment History${totalEntries > 0 ? ` (${totalEntries})` : ""}`}
+      open={expanded}
+      onToggle={() => setExpanded(v => !v)}
+    >
+      {isLoading ? (
+        <Skeleton className="h-16 w-full" />
+      ) : !data || totalEntries === 0 ? (
+        <p className="text-[0.9375rem]">No payment records found yet.</p>
+      ) : (
+        <ul className="border-t border-maroon">
+          {[...data.charges, ...data.invoices].sort((a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          ).map(entry => (
+            <li key={entry.id} className="flex items-center justify-between gap-3 border-b border-border py-2 text-[0.9375rem]">
+              <div className="min-w-0">
+                <p className="font-bold">{entry.description ?? "Payment"}</p>
+                <p className="text-sm text-muted-foreground">{new Date(entry.createdAt).toLocaleDateString()}</p>
+                {entry.status && entry.status !== "succeeded" && (
+                  <Badge variant={INVOICE_STATUS[entry.status] ?? "secondary"} className="mt-1">{entry.status}</Badge>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <span className={`font-bold ${entry.status === "open" ? "text-warning" : "text-foreground"}`}>
+                  ${(entry.amount / 100).toLocaleString()}
+                </span>
+                {(entry.receiptUrl ?? entry.invoiceUrl ?? entry.pdfUrl) && (
+                  <a
+                    href={(entry.receiptUrl ?? entry.invoiceUrl ?? entry.pdfUrl)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="grid h-11 w-11 place-items-center text-primary hover:bg-accent"
+                    title="View receipt"
+                    aria-label="View receipt"
+                  >
+                    <Download className="h-5 w-5" />
+                  </a>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-    </div>
+    </Fold>
   );
 }
 
@@ -294,139 +313,88 @@ function ApplicationCard({ app, state, rental, currentUserId, onSubmitDocuments,
   const next = rental ? rentalStage(rental) : applicationStage(app, state);
   const [notesOpen, setNotesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const status = APP_STATUS[app.status] ?? { label: app.status, color: "text-muted-foreground bg-muted border-border", icon: null };
+  const status = APP_STATUS[app.status] ?? { label: app.status, variant: "secondary" as const, icon: null };
   const t = app.trailer;
 
   return (
-    <div className="bg-card border border-border rounded-xl p-5">
-      {/* Header row */}
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <ClipboardList className="w-5 h-5 text-primary flex-shrink-0" />
-          <div className="min-w-0">
-            <div className="font-semibold truncate">Application #{app.id.slice(-8).toUpperCase()}</div>
-            <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-              <Calendar className="w-3 h-3" />
-              Submitted {new Date(app.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-            </div>
-          </div>
-        </div>
-        <Badge className={`text-xs border flex items-center gap-1 flex-shrink-0 ${status.color}`}>
-          {status.icon}{status.label}
-        </Badge>
-      </div>
+    <Panel
+      as="h3"
+      title={`Application #${app.id.slice(-8).toUpperCase()}`}
+      action={<Badge variant={status.variant}>{status.icon}{status.label}</Badge>}
+    >
+      <p className="mb-3 text-[0.9375rem] text-muted-foreground">
+        Submitted {new Date(app.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+      </p>
 
       {/* Trailer info */}
       {t ? (
-        <div className="flex gap-3 bg-secondary/30 rounded-lg p-3 mb-3">
-          {t.primaryPhoto ? (
-            <img src={t.primaryPhoto} alt="Trailer" className="w-20 h-14 object-cover rounded-md flex-shrink-0" />
-          ) : (
-            <div className="w-20 h-14 bg-muted rounded-md flex items-center justify-center flex-shrink-0">
-              <Truck className="w-6 h-6 text-muted-foreground/30" />
-            </div>
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:gap-4">
+          {t.primaryPhoto && (
+            <img src={t.primaryPhoto} alt="Trailer" className="h-40 w-full shrink-0 border-4 border-maroon object-cover sm:h-28 sm:w-40" />
           )}
-          <div className="min-w-0 text-sm">
-            <div className="font-semibold">
-              {t.name}
-            </div>
-            <div className="text-xs text-muted-foreground font-mono mt-0.5">VIN: {t.vin}</div>
+          <UnitHeading as="p" label={t.name}>
+            <p className="mt-1 [overflow-wrap:anywhere]">VIN: {t.vin}</p>
             {t.location && (
-              <div className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                <MapPin className="w-3 h-3" />{t.location}
-              </div>
+              <p className="flex items-center gap-1"><MapPin className="h-4 w-4 shrink-0 text-primary" />{t.location}</p>
             )}
             {rental ? (
-              <div className="text-xs font-semibold text-primary mt-1">
-                Your rate: {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
-                {rental.trailerId !== app.trailerId && <span className="block font-normal text-muted-foreground mt-0.5">Your rental is for the {rental.trailerName}.</span>}
-              </div>
+              <>
+                <p className="font-bold text-heading">Your rate: {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month</p>
+                {rental.trailerId !== app.trailerId && <p>Your rental is for the {rental.trailerName}.</p>}
+              </>
             ) : t.priceMonthly != null && (
-              <div className="text-xs font-semibold text-primary mt-1">
+              <p className="font-bold text-heading">
                 List price: {formatCents(t.priceMonthly)}{app.servicePlan ? planNote(SERVICE_PLAN.monthlyCents) : ""}/month
-              </div>
+              </p>
             )}
-          </div>
+          </UnitHeading>
         </div>
       ) : null}
 
       {/* Admin message if rejected/needs_info */}
       {app.status === "rejected" && app.adminNotes && (
-        <div className="bg-red-950/30 border border-red-800/50 rounded-lg px-3 py-2 mb-3 text-xs text-red-300">
-          <span className="font-semibold block mb-0.5">Reason:</span>
-          {app.adminNotes}
-        </div>
+        <Notice tone="danger" title="Reason:">{app.adminNotes}</Notice>
       )}
       {app.status === "needs_info" && (
-        <div className="bg-blue-950/30 border border-blue-800/50 rounded-lg px-3 py-2 mb-3 text-xs text-blue-300">
+        <Notice tone="info">
           {next.text} {app.replyPath ? "The correspondence below has the details." : "We have your answer."}
           {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
-        </div>
+        </Notice>
       )}
       {app.status === "approved" && (
-        <div className="bg-green-950/30 border border-green-800/50 rounded-lg px-3 py-2 mb-3 text-xs text-green-300">
+        <Notice tone="success">
           {next.text}
           {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
-        </div>
+        </Notice>
       )}
 
       {/* Correspondence */}
       {app.notes.length > 0 && (
-        <div className="border-t border-border pt-3 mt-1">
-          <button
-            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full text-left"
-            onClick={() => setNotesOpen(v => !v)}
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>Correspondence ({app.notes.length})</span>
-            {notesOpen ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
-          </button>
-          {notesOpen && (
-            <div className="mt-3 space-y-2 max-h-48 overflow-y-auto pr-1">
-              {[...app.notes].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()).map(note => {
-                const isMe = note.authorId === currentUserId;
-                return (
-                  <div key={note.id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                    <div className={`rounded-lg px-3 py-2 text-xs max-w-[80%] ${isMe ? "bg-primary/20 border border-primary/30" : "bg-secondary border border-border"}`}>
-                      <p className="text-[10px] mb-1 text-muted-foreground">
-                        {isMe ? "You" : "Deluxe Logistics"} · {new Date(note.createdAt).toLocaleDateString()}
-                      </p>
-                      <p className="leading-snug whitespace-pre-wrap">{note.body}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <Fold icon={MessageSquare} label={`Correspondence (${app.notes.length})`} open={notesOpen} onToggle={() => setNotesOpen(v => !v)}>
+          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+            {[...app.notes].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()).map(note => (
+              <Letter key={note.id} mine={note.authorId === currentUserId} date={note.createdAt} body={note.body} />
+            ))}
+          </div>
+        </Fold>
       )}
 
       {/* Activity history */}
       {app.auditHistory.length > 0 && (
-        <div className="border-t border-border pt-3 mt-3">
-          <button
-            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full text-left"
-            onClick={() => setHistoryOpen(v => !v)}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Activity ({app.auditHistory.length})</span>
-            {historyOpen ? <ChevronUp className="w-3 h-3 ml-auto" /> : <ChevronDown className="w-3 h-3 ml-auto" />}
-          </button>
-          {historyOpen && (
-            <div className="mt-3 space-y-1.5 max-h-48 overflow-y-auto pr-1">
-              {[...app.auditHistory].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map(entry => (
-                <div key={entry.id} className="flex items-start gap-2 text-xs py-1 border-b border-border/40 last:border-0">
-                  <span className="text-muted-foreground whitespace-nowrap tabular-nums min-w-[80px]">
-                    {new Date(entry.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                  </span>
-                  <span className="text-foreground/80">{entry.description}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <Fold icon={Clock} label={`Activity (${app.auditHistory.length})`} open={historyOpen} onToggle={() => setHistoryOpen(v => !v)}>
+          <ul className="max-h-72 overflow-y-auto border-t border-maroon pr-1 text-[0.9375rem]">
+            {[...app.auditHistory].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map(entry => (
+              <li key={entry.id} className="flex items-start gap-3 border-b border-border py-2">
+                <span className="w-14 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
+                  {new Date(entry.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                </span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">{entry.description}</span>
+              </li>
+            ))}
+          </ul>
+        </Fold>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -474,36 +442,25 @@ function MonthlyBillingSetup({ rental }: { rental: DashboardRental }) {
   const trial = checkoutTrial(rental.startDate);
   const total = formatCents(monthlyTotalCents(rental));
   return (
-    <div className="mt-4 border border-border rounded-lg p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <CreditCard className="w-4 h-4 text-primary" />
-        <span className="text-sm font-semibold">Monthly billing</span>
-      </div>
+    <div className="mt-4 space-y-3 border border-input bg-background p-4">
+      <h4 className="lettering text-2xl font-normal">Monthly billing</h4>
       {/* Terms at normal size and colour so the consent is conspicuous, not fine print */}
-      <div className="border border-border rounded-lg p-3 space-y-3 text-sm text-foreground">
-        <p className="leading-relaxed">
-          <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(rental.monthlyRate, servicePlanCents(rental))}
-        </p>
-        <p className="font-semibold">
-          {trial.kind === "none"
-            ? `The days covered by your first payment have passed, so the first monthly charge of ${total} is made when you set up billing.`
-            : `Nothing is charged today. Your first monthly charge of ${total} is on ${formatEndDate(trial.firstChargeAt.toISOString())}.`}
-        </p>
-        <div className="flex items-start gap-2.5">
-          <Checkbox id={checkboxId} checked={agreed} onCheckedChange={v => setAgreed(v === true)} className="mt-0.5" />
-          <label htmlFor={checkboxId} className="leading-snug cursor-pointer">
-            I agree to these automatic renewal terms
-          </label>
-        </div>
+      <p className="leading-relaxed">
+        <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(rental.monthlyRate, servicePlanCents(rental))}
+      </p>
+      <p className="font-bold">
+        {trial.kind === "none"
+          ? `The days covered by your first payment have passed, so the first monthly charge of ${total} is made when you set up billing.`
+          : `Nothing is charged today. Your first monthly charge of ${total} is on ${formatEndDate(trial.firstChargeAt.toISOString())}.`}
+      </p>
+      <div className="flex items-start gap-3">
+        <Checkbox id={checkboxId} checked={agreed} onCheckedChange={v => setAgreed(v === true)} className="mt-3" />
+        <label htmlFor={checkboxId} className="flex min-h-11 cursor-pointer items-center font-bold leading-snug">
+          I agree to these automatic renewal terms
+        </label>
       </div>
-      <Button
-        size="sm"
-        variant="outline"
-        className="gap-2 border-green-700 text-green-400"
-        disabled={!agreed || starting}
-        onClick={start}
-      >
-        {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />} Set Up Monthly Billing
+      <Button variant="outline" disabled={!agreed || starting} onClick={start}>
+        {starting ? <Loader2 className="animate-spin" /> : <CreditCard />} Set Up Monthly Billing
       </Button>
     </div>
   );
@@ -542,8 +499,8 @@ function MonthlyBillingStatus({ rental }: { rental: DashboardRental }) {
   });
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      <Calendar className="w-3.5 h-3.5" />
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[0.9375rem]">
+      <Calendar className="h-4 w-4 shrink-0 text-primary" />
       {showsEndDate ? (
         <span>Monthly billing ends {formatEndDate(endsAt!)}</span>
       ) : cancelRequested ? (
@@ -554,7 +511,7 @@ function MonthlyBillingStatus({ rental }: { rental: DashboardRental }) {
           <span aria-hidden>·</span>
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <button className="text-primary hover:underline" disabled={cancelMut.isPending}>
+              <button className={textButton} disabled={cancelMut.isPending}>
                 {cancelMut.isPending ? "Cancelling…" : "Cancel monthly billing"}
               </button>
             </AlertDialogTrigger>
@@ -584,11 +541,11 @@ function MonthlyBillingEnded({ rental }: { rental: DashboardRental }) {
   const [restart, setRestart] = useState(false);
   if (restart) return <MonthlyBillingSetup rental={rental} />;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      <Calendar className="w-3.5 h-3.5" />
-      <span>Monthly billing ended {formatEndDate(rental.subscriptionEndsAt!)}. Return the trailer by that date under your rental agreement.</span>
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[0.9375rem]">
+      <Calendar className="h-4 w-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 basis-56">Monthly billing ended {formatEndDate(rental.subscriptionEndsAt!)}. Return the trailer by that date under your rental agreement.</span>
       <span aria-hidden>·</span>
-      <button className="text-primary hover:underline" onClick={() => setRestart(true)}>Set up monthly billing again</button>
+      <button className={textButton} onClick={() => setRestart(true)}>Set up monthly billing again</button>
     </div>
   );
 }
@@ -738,7 +695,7 @@ export default function Dashboard() {
 
   if (authLoading || !user) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <Skeleton className="h-8 w-48" />
       </div>
     );
@@ -766,353 +723,279 @@ export default function Dashboard() {
   const documentActions = { onSubmitDocuments: () => submitDocsMut.mutate(), submitting: submitDocsMut.isPending };
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
-
-      <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-
-        {/* Page header */}
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-3xl font-black tracking-tight">
-              Welcome back, {user.firstName}
-            </h1>
-            <p className="text-muted-foreground text-sm mt-1">{user.email}</p>
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => logout().then(() => navigate("/"))} className="text-muted-foreground gap-2">
-            <LogOut className="w-4 h-4" /> Sign out
+    <PageShell>
+      {/* Page header */}
+      <PageTitle
+        title={<>Welcome back, {user.firstName}</>}
+        lead={user.email}
+        actions={
+          <Button variant="ghost" className="px-0 sm:px-4" onClick={() => logout().then(() => navigate("/"))}>
+            <LogOut /> Sign out
           </Button>
-        </div>
+        }
+      />
 
-        {/* Nothing is shown until the email is confirmed: see /api/dashboard */}
-        {dashData && !dashData.emailVerified && (
-          <div className="bg-blue-950/40 border border-blue-800 rounded-xl p-4 mb-6 flex items-start gap-3">
-            <Mail className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />
+      {/* Nothing is shown until the email is confirmed: see /api/dashboard */}
+      {dashData && !dashData.emailVerified && (
+        <Notice tone="info" title="Confirm your email" className="mb-8">
+          <p className="mb-3">
+            We sent a link to {user.email}. Open it to see your applications and rentals here.
+          </p>
+          <Button disabled={resendVerificationMut.isPending} onClick={() => resendVerificationMut.mutate()}>
+            {resendVerificationMut.isPending ? "Sending…" : "Send the link again"}
+          </Button>
+        </Notice>
+      )}
+
+      {dashData?.emailVerified && <RenterProgressCard progress={renterProgress(renterState)} {...documentActions} />}
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
+        {/* Left column */}
+        <div className="min-w-0 space-y-8 lg:col-span-2">
+
+          {/* Company info */}
+          {dataLoading ? (
+            <Skeleton className="h-32 w-full" />
+          ) : company ? (
+            <Panel title="Company Profile">
+              <dl className="grid gap-x-8 sm:grid-cols-2 [&_dd]:min-w-0 [&_dd]:[overflow-wrap:anywhere]">
+                <RateLine label="Company">{company.name}</RateLine>
+                <RateLine label="Owner">{company.ownerName}</RateLine>
+                {company.dotNumber && <RateLine label="DOT">{company.dotNumber}</RateLine>}
+                {company.mcNumber && <RateLine label="MC">{company.mcNumber}</RateLine>}
+                {company.phone && <RateLine label="Phone">{company.phone}</RateLine>}
+                {company.email && <RateLine label="Email">{company.email}</RateLine>}
+              </dl>
+            </Panel>
+          ) : null}
+
+          {/* Applications */}
+          {(dataLoading || applications.length > 0) && (
             <div>
-              <p className="font-bold text-blue-300 text-sm mb-1">Confirm your email</p>
-              <p className="text-sm text-blue-200 mb-3">
-                We sent a link to {user.email}. Open it to see your applications and rentals here.
-              </p>
-              <Button size="sm" variant="outline" disabled={resendVerificationMut.isPending} onClick={() => resendVerificationMut.mutate()}>
-                {resendVerificationMut.isPending ? "Sending…" : "Send the link again"}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {dashData?.emailVerified && <RenterProgressCard progress={renterProgress(renterState)} {...documentActions} />}
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left column */}
-          <div className="lg:col-span-2 space-y-6">
-
-            {/* Company info */}
-            {dataLoading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : company ? (
-              <div className="bg-card border border-border rounded-xl p-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <Building2 className="w-4 h-4 text-primary" />
-                  <h2 className="font-bold text-sm uppercase tracking-wider">Company Profile</h2>
-                </div>
-                <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-                  <div>
-                    <span className="text-muted-foreground text-xs">Company</span>
-                    <p className="font-semibold">{company.name}</p>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground text-xs">Owner</span>
-                    <p>{company.ownerName}</p>
-                  </div>
-                  {company.dotNumber && (
-                    <div>
-                      <span className="text-muted-foreground text-xs flex items-center gap-1"><Hash className="w-3 h-3" />DOT</span>
-                      <p className="font-mono">{company.dotNumber}</p>
-                    </div>
-                  )}
-                  {company.mcNumber && (
-                    <div>
-                      <span className="text-muted-foreground text-xs flex items-center gap-1"><Hash className="w-3 h-3" />MC</span>
-                      <p className="font-mono">{company.mcNumber}</p>
-                    </div>
-                  )}
-                  {company.phone && (
-                    <div>
-                      <span className="text-muted-foreground text-xs flex items-center gap-1"><Phone className="w-3 h-3" />Phone</span>
-                      <p>{company.phone}</p>
-                    </div>
-                  )}
-                  {company.email && (
-                    <div>
-                      <span className="text-muted-foreground text-xs flex items-center gap-1"><Mail className="w-3 h-3" />Email</span>
-                      <p>{company.email}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Applications */}
-            {(dataLoading || applications.length > 0) && (
-              <div>
-                <h2 className="text-lg font-bold mb-4">Your Applications</h2>
-                {dataLoading ? (
-                  <div className="space-y-3">
-                    <Skeleton className="h-32 w-full" />
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {applications.map(app => (
-                      <ApplicationCard key={app.id} app={app} state={renterState} rental={rentalOf(app.id, rentals)} currentUserId={user.id} {...documentActions} />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Active rentals */}
-            <div>
-              <h2 className="text-lg font-bold mb-4">Your Rentals</h2>
+              <SectionHeading title="Your Applications" className="mb-4" />
               {dataLoading ? (
-                <div className="space-y-3">
-                  <Skeleton className="h-24 w-full" />
-                  <Skeleton className="h-24 w-full" />
-                </div>
-              ) : rentals.length === 0 ? (
-                <div className="border border-dashed border-border rounded-xl p-10 text-center">
-                  <Truck className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-muted-foreground font-medium">No active rentals</p>
-                  <p className="text-sm text-muted-foreground/70 mt-1 mb-5">
-                    Browse available trailers and submit an application to get started.
-                  </p>
-                  <Button size="sm" className="bg-primary hover:bg-primary/90 text-white" onClick={() => navigate("/")}>
-                    Browse Trailers
-                  </Button>
-                </div>
+                <Skeleton className="h-32 w-full" />
               ) : (
                 <div className="space-y-4">
-                  {rentals.map((rental) => {
-                    const statusInfo = RENTAL_STATUS_LABELS[rental.status] ?? { label: rental.status, color: "text-muted-foreground bg-muted border-border" };
-                    return (
-                      <div key={rental.id} id={rentalAnchor(rental.id)} className="bg-card border border-border rounded-xl p-5 scroll-mt-24">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-3">
-                            <Truck className="w-5 h-5 text-primary" />
-                            <div>
-                              <div className="font-semibold">{rental.trailerName}</div>
-                              <div className="text-sm text-muted-foreground">
-                                {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
-                              </div>
-                              <div className="text-xs text-muted-foreground">Rental #{rental.id.slice(-8).toUpperCase()}</div>
-                            </div>
-                          </div>
-                          <Badge className={`text-xs border ${statusInfo.color}`}>
-                            {statusInfo.label}
-                          </Badge>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {canBeSigned(rental) && (
-                            <Button size="sm" className="bg-primary hover:bg-primary/90 text-white gap-2" onClick={() => navigate(`/agreement/${rental.id}`)}>
-                              <FileText className="w-4 h-4" /> {needsNewSignature(rental) ? "Sign Updated Agreement" : "Sign Agreement"}
-                            </Button>
-                          )}
-                          {rental.status === "pending_payment" && !rental.depositPaid && (
-                            <Button
-                              size="sm"
-                              className="bg-primary hover:bg-primary/90 text-white gap-2"
-                              onClick={() => startDepositPayment(rental.id)}
-                            >
-                              <CircleDollarSign className="w-4 h-4" /> Make First Payment
-                            </Button>
-                          )}
-                          {rental.hasEngineHours && (rental.status === "active" || rental.status === "active_in_use") && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="gap-2"
-                              onClick={() => navigate(`/dashboard/engine-hours/${rental.id}`)}
-                            >
-                              <Clock className="w-4 h-4" /> Log Engine Hours
-                            </Button>
-                          )}
-                        </div>
-                        {/* Monthly billing: consent + setup before a subscription exists, status + cancel while
-                            one is live, the end date once it has ended */}
-                        {rental.depositPaid && rental.status !== "completed" && rental.status !== "cancelled" && !rental.stripeSubscriptionId && (
-                          rental.subscriptionEndsAt
-                            ? <MonthlyBillingEnded rental={rental} />
-                            : <MonthlyBillingSetup rental={rental} />
-                        )}
-                        {rental.stripeSubscriptionId && rental.status !== "completed" && rental.status !== "cancelled" && (
-                          <MonthlyBillingStatus rental={rental} />
-                        )}
-                        {/* Message thread for each rental */}
-                        <RentalMessageThread rentalId={rental.id} currentUserId={user.id} />
-                        {/* Payment history (only if stripe customer exists) */}
-                        {rental.stripeCustomerId && (
-                          <RentalInvoiceHistory rentalId={rental.id} />
-                        )}
-                      </div>
-                    );
-                  })}
+                  {applications.map(app => (
+                    <ApplicationCard key={app.id} app={app} state={renterState} rental={rentalOf(app.id, rentals)} currentUserId={user.id} {...documentActions} />
+                  ))}
                 </div>
               )}
             </div>
-          </div>
+          )}
 
-          {/* Right column */}
-          <div className="space-y-5">
-
-            {/* Document checklist. Uploads need a company, which approval creates. */}
-            {(dataLoading || company) && <div id={DOCUMENTS_ANCHOR} className="bg-card border border-border rounded-xl p-5 scroll-mt-24">
-              <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Required Documents</h2>
-              {dataLoading ? (
-                <div className="space-y-3">
-                  <Skeleton className="h-12 w-full" />
-                  <Skeleton className="h-12 w-full" />
-                  <Skeleton className="h-12 w-full" />
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {DOC_TYPES.map(({ key, icon: Icon }) => {
-                    const uploaded = docsByType[key] ?? [];
-                    const hasDoc = uploaded.length > 0;
-                    return (
-                      <div key={key} className={`rounded-lg border p-3 ${hasDoc ? "border-green-800 bg-green-950/20" : "border-border"}`}>
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            {hasDoc ? (
-                              <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
-                            ) : (
-                              <Icon className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                            )}
-                            <div>
-                              <span className="text-sm font-medium">{DOC_LABELS[key]}</span>
-                              {isRequired(key) && !hasDoc && (
-                                <span className="text-xs text-red-400 ml-1">*required</span>
-                              )}
-                            </div>
-                          </div>
-                          <input
-                            ref={el => { fileRefs.current[key] = el; }}
-                            type="file"
-                            accept={DOC_ACCEPT}
-                            className="hidden"
-                            onChange={e => {
-                              const file = e.target.files?.[0];
-                              if (file) handleUpload(key, file);
-                              e.target.value = "";
-                            }}
-                          />
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-                            disabled={uploadingType === key}
-                            onClick={() => fileRefs.current[key]?.click()}
-                          >
-                            <Upload className="w-3 h-3" />
-                            {uploadingType === key ? "Uploading…" : hasDoc ? "Add another" : "Upload"}
+          {/* Active rentals */}
+          <div>
+            <SectionHeading title="Your Rentals" className="mb-4" />
+            {dataLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-24 w-full" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+            ) : rentals.length === 0 ? (
+              <Panel className="text-center">
+                <p className="lettering text-2xl text-heading">No active rentals</p>
+                <p className="mb-5 mt-2">
+                  Browse available trailers and submit an application to get started.
+                </p>
+                <Button variant="outline" onClick={() => navigate("/")}>
+                  Browse Trailers
+                </Button>
+              </Panel>
+            ) : (
+              <div className="space-y-4">
+                {rentals.map((rental) => {
+                  const statusInfo = RENTAL_STATUS_LABELS[rental.status] ?? { label: rental.status, variant: "secondary" as const };
+                  return (
+                    <Panel key={rental.id} id={rentalAnchor(rental.id)} className="scroll-mt-24">
+                      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                        <UnitHeading label={rental.trailerName}>
+                          <p className="mt-1 text-base font-bold">
+                            {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
+                          </p>
+                          <p className="text-muted-foreground">Rental #{rental.id.slice(-8).toUpperCase()}</p>
+                        </UnitHeading>
+                        <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
+                      </div>
+                      {/* Outlined: the next-step card at the top of the page holds the one solid button. */}
+                      <div className="flex flex-wrap gap-2">
+                        {canBeSigned(rental) && (
+                          <Button variant="outline" onClick={() => navigate(`/agreement/${rental.id}`)}>
+                            {needsNewSignature(rental) ? "Sign Updated Agreement" : "Sign Agreement"}
                           </Button>
-                        </div>
-                        {/* Uploaded file list */}
-                        {uploaded.length > 0 && (
-                          <div className="mt-2 space-y-1">
-                            {uploaded.map(doc => (
-                              <div key={doc.id} className="flex items-center justify-between text-xs text-muted-foreground">
-                                <a href={doc.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-primary truncate max-w-[160px]">
-                                  <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                                  <span className="truncate">{doc.fileName}</span>
-                                </a>
-                                <button
-                                  className="text-red-500 hover:text-red-400 ml-2 flex-shrink-0"
-                                  onClick={() => deleteMut.mutate(doc.id)}
-                                  title="Remove"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
+                        )}
+                        {rental.status === "pending_payment" && !rental.depositPaid && (
+                          <Button variant="outline" onClick={() => startDepositPayment(rental.id)}>
+                            Make First Payment
+                          </Button>
+                        )}
+                        {rental.hasEngineHours && (rental.status === "active" || rental.status === "active_in_use") && (
+                          <Button variant="outline" onClick={() => navigate(`/dashboard/engine-hours/${rental.id}`)}>
+                            <Clock /> Log Engine Hours
+                          </Button>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Submit for review */}
-              {!dataLoading && (() => {
-                const status = company?.docsStatus ?? "not_submitted";
-                if (status === "submitted") {
-                  return (
-                    <div className="mt-4 rounded-lg border border-blue-800 bg-blue-950/20 p-3 text-sm text-blue-300 flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>Submitted for review. The next email from us is your rental agreement to sign. To change a document, upload a new file and submit again.</span>
-                    </div>
+                      {/* Monthly billing: consent + setup before a subscription exists, status + cancel while
+                          one is live, the end date once it has ended */}
+                      {rental.depositPaid && rental.status !== "completed" && rental.status !== "cancelled" && !rental.stripeSubscriptionId && (
+                        rental.subscriptionEndsAt
+                          ? <MonthlyBillingEnded rental={rental} />
+                          : <MonthlyBillingSetup rental={rental} />
+                      )}
+                      {rental.stripeSubscriptionId && rental.status !== "completed" && rental.status !== "cancelled" && (
+                        <MonthlyBillingStatus rental={rental} />
+                      )}
+                      {/* Message thread for each rental */}
+                      <RentalMessageThread rentalId={rental.id} currentUserId={user.id} />
+                      {/* Payment history (only if stripe customer exists) */}
+                      {rental.stripeCustomerId && (
+                        <RentalInvoiceHistory rentalId={rental.id} />
+                      )}
+                    </Panel>
                   );
-                }
-                if (status === "reviewed") {
-                  return (
-                    <div className="mt-4 rounded-lg border border-green-800 bg-green-950/20 p-3 text-sm text-green-300 flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>Documents reviewed and approved.</span>
-                    </div>
-                  );
-                }
-                return (
-                  <div className="mt-4">
-                    <Button
-                      className="w-full"
-                      disabled={missing.length > 0 || submitDocsMut.isPending}
-                      onClick={() => submitDocsMut.mutate()}
-                    >
-                      {submitDocsMut.isPending ? "Submitting…" : "Submit Documents for Review"}
-                    </Button>
-                    {missing.length > 0 && (
-                      <p className="text-xs text-muted-foreground mt-2 text-center">
-                        Upload your {docList(missing)} to submit.
-                      </p>
-                    )}
-                  </div>
-                );
-              })()}
-            </div>}
+                })}
+              </div>
+            )}
+          </div>
+        </div>
 
-            {/* All other uploaded docs */}
-            {docs.filter(d => !DOC_TYPES.some(t => t.key === d.type)).length > 0 && (
-              <div className="bg-card border border-border rounded-xl p-5">
-                <h2 className="font-bold text-sm uppercase tracking-wider mb-3">Other Documents</h2>
-                <div className="space-y-2">
-                  {docs.filter(d => !DOC_TYPES.some(t => t.key === d.type)).map(doc => (
-                    <div key={doc.id} className="flex items-center gap-2 text-sm">
-                      <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs text-muted-foreground">{docLabel(doc.type)}</p>
-                        <a href={doc.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline truncate">
-                          <ExternalLink className="w-3 h-3" />
-                          <span className="truncate">{doc.fileName}</span>
-                        </a>
+        {/* Right column */}
+        <div className="min-w-0 space-y-6">
+
+          {/* Document checklist. Uploads need a company, which approval creates. */}
+          {(dataLoading || company) && <Panel title="Required Documents" id={DOCUMENTS_ANCHOR} className="scroll-mt-24">
+            {dataLoading ? (
+              <div className="space-y-3">
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+              </div>
+            ) : (
+              <div className="-mt-4">
+                {DOC_TYPES.map(({ key, icon: Icon }) => {
+                  const uploaded = docsByType[key] ?? [];
+                  const hasDoc = uploaded.length > 0;
+                  return (
+                    <div key={key} className="border-b border-border py-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {hasDoc ? (
+                            <CheckCircle className="h-5 w-5 shrink-0 text-success" />
+                          ) : (
+                            <Icon className="h-5 w-5 shrink-0 text-muted-foreground" />
+                          )}
+                          <div className="min-w-0 text-[0.9375rem] leading-snug">
+                            <span className="font-bold">{DOC_LABELS[key]}</span>
+                            {isRequired(key) && !hasDoc && (
+                              <span className="ml-1 text-sm font-semibold text-destructive">*required</span>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          ref={el => { fileRefs.current[key] = el; }}
+                          type="file"
+                          accept={DOC_ACCEPT}
+                          className="hidden"
+                          onChange={e => {
+                            const file = e.target.files?.[0];
+                            if (file) handleUpload(key, file);
+                            e.target.value = "";
+                          }}
+                        />
+                        <Button
+                          size="sm"
+                          variant={hasDoc ? "ghost" : "outline"}
+                          className="shrink-0"
+                          disabled={uploadingType === key}
+                          onClick={() => fileRefs.current[key]?.click()}
+                        >
+                          <Upload />
+                          {uploadingType === key ? "Uploading…" : hasDoc ? "Add another" : "Upload"}
+                        </Button>
                       </div>
+                      {/* Uploaded file list */}
+                      {uploaded.map(doc => (
+                        <div key={doc.id} className="flex items-center justify-between gap-2 text-[0.9375rem]">
+                          <a href={doc.url} target="_blank" rel="noreferrer" className={`${textButton} min-w-0 gap-1.5`}>
+                            <ExternalLink className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{doc.fileName}</span>
+                          </a>
+                          <button
+                            className="grid h-11 w-11 shrink-0 place-items-center text-destructive hover:bg-danger-soft"
+                            onClick={() => deleteMut.mutate(doc.id)}
+                            title="Remove"
+                            aria-label={`Remove ${doc.fileName}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             )}
 
-            {/* Support */}
-            <div className="bg-card border border-border rounded-xl p-5 text-sm">
-              <h2 className="font-bold text-sm uppercase tracking-wider mb-3">Need Help?</h2>
-              <p className="text-muted-foreground text-xs mb-3">Contact Deluxe Logistics for questions about your rental, documents, or payments.</p>
-              <a href={`mailto:${COMPANY.email}`} className="text-primary hover:underline text-xs flex items-center gap-1">
-                <Mail className="w-3 h-3" /> {COMPANY.email}
-              </a>
-            </div>
-          </div>
+            {/* Submit for review */}
+            {!dataLoading && (() => {
+              const status = company?.docsStatus ?? "not_submitted";
+              if (status === "submitted") {
+                return (
+                  <Notice tone="info" className="mt-4">
+                    Submitted for review. The next email from us is your rental agreement to sign. To change a document, upload a new file and submit again.
+                  </Notice>
+                );
+              }
+              if (status === "reviewed") {
+                return <Notice tone="success" className="mt-4">Documents reviewed and approved.</Notice>;
+              }
+              return (
+                <div className="mt-4">
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    disabled={missing.length > 0 || submitDocsMut.isPending}
+                    onClick={() => submitDocsMut.mutate()}
+                  >
+                    {submitDocsMut.isPending ? "Submitting…" : "Submit Documents for Review"}
+                  </Button>
+                  {missing.length > 0 && (
+                    <p className="mt-2 text-center text-sm text-muted-foreground">
+                      Upload your {docList(missing)} to submit.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+          </Panel>}
+
+          {/* All other uploaded docs */}
+          {docs.filter(d => !DOC_TYPES.some(t => t.key === d.type)).length > 0 && (
+            <Panel title="Other Documents">
+              <div className="space-y-2">
+                {docs.filter(d => !DOC_TYPES.some(t => t.key === d.type)).map(doc => (
+                  <div key={doc.id} className="min-w-0">
+                    <p className="text-sm text-muted-foreground">{docLabel(doc.type)}</p>
+                    <a href={doc.url} target="_blank" rel="noreferrer" className={`${textButton} max-w-full gap-1.5`}>
+                      <ExternalLink className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{doc.fileName}</span>
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+
+          {/* Support */}
+          <Panel title="Need Help?">
+            <p className="mb-1 text-[0.9375rem]">Contact Deluxe Logistics for questions about your rental, documents, or payments.</p>
+            <a href={`mailto:${COMPANY.email}`} className={`${textButton} gap-1.5`}>
+              <Mail className="h-4 w-4" /> {COMPANY.email}
+            </a>
+          </Panel>
         </div>
       </div>
-
-      <Footer />
-    </div>
+    </PageShell>
   );
 }

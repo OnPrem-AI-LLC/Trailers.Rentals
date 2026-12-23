@@ -6,9 +6,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
-import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
-import { Lock, Mail, ArrowLeft } from "lucide-react";
+import { PageTitle, Panel, SectionLink } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
+import { ArrowLeft } from "lucide-react";
 import { afterLoginPath } from "@shared/login-redirect";
+
+// Form type: body lettering at a size that reads like a printed form.
+const LABEL = "block text-[0.9375rem] font-bold leading-snug";
+const TEXT_LINK = "font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
 
 export default function Login() {
   const { login, user } = useAuth();
@@ -50,108 +55,83 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
-      {/* Back link */}
-      <div className="p-4">
-        <Link href="/">
-          <Button variant="ghost" size="sm" className="text-muted-foreground gap-2">
-            <ArrowLeft className="w-4 h-4" />
+    <PageShell width="narrow">
+      <PageTitle
+        kicker={
+          <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-heading underline-offset-4 hover:underline">
+            <ArrowLeft aria-hidden="true" className="h-5 w-5" />
             Back to site
+          </Link>
+        }
+        title="Sign in"
+        lead="Access your rental account or admin portal"
+      />
+
+      <Panel>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="email" className={LABEL}>
+              Email
+            </Label>
+            <Input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="md:text-base"
+              required
+              autoComplete="email"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="password" className={LABEL}>
+              Password
+            </Label>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="md:text-base"
+              required
+              autoComplete="current-password"
+            />
+          </div>
+
+          <Button
+            type="submit"
+            size="lg"
+            className="h-auto min-h-14 w-full whitespace-normal px-4 py-2 leading-[1.1]"
+            disabled={loading}
+          >
+            {loading ? "Signing in..." : "Sign In"}
           </Button>
-        </Link>
+        </form>
+      </Panel>
+
+      <div className="mt-4 space-y-1 text-center">
+        <p>
+          <a href="/forgot-password" className={`inline-flex min-h-11 items-center ${TEXT_LINK}`}>
+            Forgot your password?
+          </a>
+        </p>
+        <p>
+          Don't have an account?{" "}
+          <Link href="/signup" className={`inline-flex min-h-11 items-center ${TEXT_LINK}`}>
+            Create one
+          </Link>
+        </p>
+        <p>
+          New here?{" "}
+          <SectionLink href="/#trailers" className={TEXT_LINK}>
+            Choose a trailer and apply
+          </SectionLink>
+          . You do not need an account to apply.
+        </p>
       </div>
-
-      <div className="flex-1 flex items-center justify-center px-4">
-        <div className="w-full max-w-sm">
-          {/* Logo */}
-          <div className="flex items-center justify-center gap-3 mb-8">
-            <img src={logoPath} alt="Deluxe Logistics" className="w-12 h-12 object-contain" />
-            <div className="text-left">
-              <div className="text-xl font-black tracking-widest">DELUXE</div>
-              <div className="text-[10px] font-semibold tracking-[0.2em] text-muted-foreground -mt-0.5">
-                LOGISTICS INC.
-              </div>
-            </div>
-          </div>
-
-          {/* Card */}
-          <div className="bg-card border border-border rounded-xl p-8 shadow-xl">
-            <div className="mb-6">
-              <h1 className="text-2xl font-black tracking-tight">Sign in</h1>
-              <p className="text-sm text-muted-foreground mt-1">
-                Access your rental account or admin portal
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-sm font-medium">
-                  Email
-                </Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@company.com"
-                    className="pl-9 bg-background border-border"
-                    required
-                    autoComplete="email"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-sm font-medium">
-                  Password
-                </Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    id="password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="pl-9 bg-background border-border"
-                    required
-                    autoComplete="current-password"
-                  />
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-11"
-                disabled={loading}
-              >
-                {loading ? "Signing in..." : "Sign In"}
-              </Button>
-            </form>
-          </div>
-
-          <div className="mt-4 text-center">
-            <a href="/forgot-password" className="text-xs text-muted-foreground hover:text-primary transition-colors">
-              Forgot your password?
-            </a>
-          </div>
-          <p className="text-center text-xs text-muted-foreground mt-4">
-            Don't have an account?{" "}
-            <Link href="/signup" className="text-primary hover:underline">
-              Create one
-            </Link>
-          </p>
-          <p className="text-center text-xs text-muted-foreground mt-2">
-            New here?{" "}
-            <Link href="/#trailers" className="text-primary hover:underline">
-              Choose a trailer and apply
-            </Link>
-            . You do not need an account to apply.
-          </p>
-        </div>
-      </div>
-    </div>
+    </PageShell>
   );
 }

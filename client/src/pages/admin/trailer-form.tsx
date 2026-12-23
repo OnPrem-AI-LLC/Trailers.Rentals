@@ -4,7 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import Header from "@/components/header";
+import { Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
+import { AdminPage, AuditList } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,20 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import {
-  ArrowLeft,
-  Plus,
-  Trash2,
-  Upload,
-  Star,
-  StarOff,
-  Loader2,
-  ImageOff,
-  QrCode,
-  Link as LinkIcon,
-  Shield,
-  Clock,
-} from "lucide-react";
+import { Plus, Trash2, Upload, Star, Loader2, ImageOff, QrCode, Link as LinkIcon } from "lucide-react";
 import type { TrailerWithPhotos } from "@shared/schema";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -308,59 +297,38 @@ export default function TrailerForm() {
   if (!user || user.role !== "admin") { navigate(loginPath()); return null; }
   if (isEdit && loadingTrailers && !initialized) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-3xl mx-auto w-full px-4 py-12 space-y-4">
-          {[1,2,3,4].map(i => <Skeleton key={i} className="h-20 w-full rounded-xl" />)}
-        </div>
-      </div>
+      <PageShell width="medium" footer={false} className="space-y-4">
+        {[1,2,3,4].map(i => <Skeleton key={i} className="h-20 w-full" />)}
+      </PageShell>
     );
   }
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
-
-      <div className="max-w-3xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 mb-8">
-          <Link href="/admin/inventory">
-            <Button variant="ghost" size="sm" className="text-muted-foreground gap-2 -ml-1">
-              <ArrowLeft className="w-4 h-4" />
-              Inventory
-            </Button>
-          </Link>
-          <span className="text-muted-foreground/40">/</span>
-          <span className="text-sm font-semibold">{isEdit ? "Edit Trailer" : "Add Trailer"}</span>
-        </div>
-
-        <div className="flex items-center justify-between mb-8">
-          <h1 className="text-3xl font-black tracking-tight">
-            {isEdit ? "Edit Trailer" : "Add New Trailer"}
-          </h1>
-          {isEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2"
-              onClick={() => {
-                const a = document.createElement("a");
-                a.href = `/api/admin/trailers/${id}/qr`;
-                a.download = `trailer-${form.vin || id}-qr.png`;
-                a.click();
-              }}
-            >
-              <QrCode className="w-4 h-4" />
-              Download QR
-            </Button>
-          )}
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-8">
+    <AdminPage
+      title={isEdit ? "Edit Trailer" : "Add New Trailer"}
+      back={{ href: "/admin/inventory", label: "Inventory" }}
+      width="medium"
+      footer={false}
+      actions={isEdit && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            const a = document.createElement("a");
+            a.href = `/api/admin/trailers/${id}/qr`;
+            a.download = `trailer-${form.vin || id}-qr.png`;
+            a.click();
+          }}
+        >
+          <QrCode /> Download QR
+        </Button>
+      )}
+    >
+        <form onSubmit={handleSubmit} className="space-y-5">
           {/* ── Basic Info ─────────────────────────────────────────────── */}
-          <section className="bg-card border border-border rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Basic Info</h2>
+          <Panel title="Basic Info">
+            <div className="space-y-4">
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
@@ -370,7 +338,7 @@ export default function TrailerForm() {
                   value={form.vin}
                   onChange={e => setForm(f => ({ ...f, vin: e.target.value }))}
                   placeholder="1XPBDP9X0ND123456"
-                  className="font-mono"
+                 
                   required
                 />
               </div>
@@ -421,11 +389,12 @@ export default function TrailerForm() {
                 </Select>
               </div>
             </div>
-          </section>
+            </div>
+          </Panel>
 
           {/* ── Pricing ────────────────────────────────────────────────── */}
-          <section className="bg-card border border-border rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Pricing</h2>
+          <Panel title="Pricing">
+            <div className="space-y-4">
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="priceMonthly">Monthly Rate (USD) *</Label>
@@ -460,15 +429,16 @@ export default function TrailerForm() {
                       step="0.01"
                     />
                   </div>
-                  <p className="text-xs text-muted-foreground">Leave blank: reefer engine hours are included in the monthly rate. A value here puts this unit on per-hour billing and shows the rate on its listing.</p>
+                  <p className="text-[0.8125rem] text-muted-foreground">Leave blank: reefer engine hours are included in the monthly rate. A value here puts this unit on per-hour billing and shows the rate on its listing.</p>
                 </div>
               )}
             </div>
-          </section>
+            </div>
+          </Panel>
 
           {/* ── Description & Features ─────────────────────────────────── */}
-          <section className="bg-card border border-border rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Description & Features</h2>
+          <Panel title="Description & Features">
+            <div className="space-y-4">
 
             <div className="space-y-1.5">
               <Label htmlFor="location">Yard / Location</Label>
@@ -478,7 +448,7 @@ export default function TrailerForm() {
                 onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
                 placeholder="e.g. Inwood, WV"
               />
-              <p className="text-xs text-muted-foreground">The yard or city where this trailer is based.</p>
+              <p className="text-[0.8125rem] text-muted-foreground">The yard or city where this trailer is based.</p>
             </div>
 
             <div className="space-y-1.5">
@@ -490,7 +460,7 @@ export default function TrailerForm() {
                 placeholder="One or two factual lines: length, reefer unit, floor, doors, build date…"
                 rows={4}
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[0.8125rem] text-muted-foreground">
                 Shown under the headline on the public card. Keep it to specs a renter can verify; skip condition
                 adjectives ("clean", "good condition"), branding notes, plate numbers and anything the headline or
                 status already says.
@@ -499,7 +469,7 @@ export default function TrailerForm() {
 
             <div className="space-y-2">
               <Label>Features</Label>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[0.8125rem] text-muted-foreground">
                 One spec per entry, e.g. "53 ft", "Thermo King reefer unit", "Aluminum T-floor", "Roll-up rear door".
               </p>
               <div className="flex gap-2">
@@ -519,7 +489,7 @@ export default function TrailerForm() {
                 <Button
                   type="button"
                   variant="outline"
-                  className="gap-1 flex-shrink-0"
+                  className="shrink-0"
                   onClick={() => {
                     const v = newFeature.trim();
                     if (v && !features.includes(v)) setFeatures(f => [...f, v]);
@@ -533,28 +503,29 @@ export default function TrailerForm() {
               {features.length > 0 && (
                 <ul className="mt-2 space-y-1.5">
                   {features.map((feat, i) => (
-                    <li key={i} className="flex items-center justify-between bg-secondary rounded-lg px-3 py-2 text-sm">
+                    <li key={i} className="flex items-center justify-between border border-border bg-background pl-3 text-sm">
                       <span>{feat}</span>
                       <button
                         type="button"
                         onClick={() => setFeatures(f => f.filter((_, fi) => fi !== i))}
-                        className="text-muted-foreground hover:text-destructive ml-2"
+                        className="grid h-11 w-11 shrink-0 place-items-center text-destructive hover:bg-danger-soft"
                         aria-label="Remove feature"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </li>
                   ))}
                 </ul>
               )}
             </div>
-          </section>
+            </div>
+          </Panel>
 
           {/* ── Photos ─────────────────────────────────────────────────── */}
-          <section className="bg-card border border-border rounded-xl p-6 space-y-5">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Photos</h2>
-            <p className="text-xs text-muted-foreground">
-              Upload files (requires Cloudinary) or paste image URLs. Hover a photo to set it as primary (★) or remove it.
+          <Panel title="Photos">
+            <div className="space-y-4">
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Upload files (requires Cloudinary) or paste image URLs. Use the star under a photo to make it the primary one, or the bin to remove it.
             </p>
 
             {/* Upload + URL row */}
@@ -570,7 +541,6 @@ export default function TrailerForm() {
               <Button
                 type="button"
                 variant="outline"
-                className="gap-2"
                 onClick={() => fileRef.current?.click()}
               >
                 <Upload className="w-4 h-4" />
@@ -585,7 +555,7 @@ export default function TrailerForm() {
                   placeholder="Or paste image URL…"
                   className="flex-1"
                 />
-                <Button type="button" variant="outline" className="gap-2 flex-shrink-0" onClick={addPhotoByUrl}>
+                <Button type="button" variant="outline" className="shrink-0" onClick={addPhotoByUrl}>
                   <LinkIcon className="w-4 h-4" />
                   Add
                 </Button>
@@ -598,10 +568,9 @@ export default function TrailerForm() {
                 {photos.map((photo, idx) => (
                   <div
                     key={idx}
-                    className={`relative aspect-video rounded-lg overflow-hidden border-2 transition-colors ${
-                      photo.isPrimary ? "border-primary" : "border-border"
-                    }`}
+                    className={`border-4 bg-card ${photo.isPrimary ? "border-maroon" : "border-border"}`}
                   >
+                    <div className="relative aspect-video">
                     {photo.uploading ? (
                       <div className="w-full h-full bg-muted flex items-center justify-center">
                         <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
@@ -610,113 +579,91 @@ export default function TrailerForm() {
                       <img src={photo.url} alt={`Photo ${idx + 1}`} className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full bg-muted flex items-center justify-center">
-                        <ImageOff className="w-6 h-6 text-muted-foreground/30" />
+                        <ImageOff className="w-6 h-6 text-muted-foreground" />
                       </div>
                     )}
 
-                    {/* Overlay controls */}
-                    <div className="absolute inset-0 bg-black/0 hover:bg-black/50 transition-colors flex items-center justify-center gap-2 opacity-0 hover:opacity-100">
+                    {photo.isPrimary && (
+                      <span className="lettering absolute left-0 top-0 bg-maroon px-2 py-1 text-base text-cream">Primary</span>
+                    )}
+                    </div>
+
+                    {/* Controls: always in view, so they work without a mouse */}
+                    <div className="flex justify-between border-t border-border">
                       <button
                         type="button"
                         onClick={() => setPrimary(idx)}
-                        className="p-1.5 rounded-full bg-black/70 text-white hover:bg-primary transition-colors"
+                        className="grid h-11 w-11 place-items-center text-primary hover:bg-accent"
                         title={photo.isPrimary ? "Primary photo" : "Set as primary"}
+                        aria-label={photo.isPrimary ? "Primary photo" : "Set as primary"}
                       >
-                        {photo.isPrimary ? <Star className="w-4 h-4 fill-current" /> : <StarOff className="w-4 h-4" />}
+                        <Star className={`h-5 w-5 ${photo.isPrimary ? "fill-current" : ""}`} />
                       </button>
                       <button
                         type="button"
                         onClick={() => removePhoto(idx)}
-                        className="p-1.5 rounded-full bg-black/70 text-white hover:bg-destructive transition-colors"
+                        className="grid h-11 w-11 place-items-center text-destructive hover:bg-danger-soft"
                         title="Remove photo"
+                        aria-label="Remove photo"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="h-5 w-5" />
                       </button>
                     </div>
-
-                    {photo.isPrimary && (
-                      <div className="absolute top-1.5 left-1.5 text-[10px] font-bold bg-primary text-white px-1.5 py-0.5 rounded uppercase tracking-wide pointer-events-none">
-                        Primary
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
             ) : (
               <div
-                className="border-2 border-dashed border-border rounded-xl py-10 flex flex-col items-center gap-3 text-muted-foreground cursor-pointer hover:border-primary/40 transition-colors"
+                className="flex cursor-pointer flex-col items-center gap-2 border-2 border-dashed border-input px-4 py-10 text-center hover:bg-secondary"
                 onClick={() => fileRef.current?.click()}
               >
-                <Upload className="w-8 h-8 opacity-40" />
+                <Upload className="h-7 w-7 text-primary" />
                 <p className="text-sm">Click to upload or paste a URL above</p>
-                <p className="text-xs opacity-60">PNG, JPG, WebP up to 10 MB</p>
+                <p className="text-[0.8125rem] text-muted-foreground">PNG, JPG, WebP up to 10 MB</p>
               </div>
             )}
-          </section>
+            </div>
+          </Panel>
 
           {/* ── Submit ────────────────────────────────────────────────── */}
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="submit"
               size="lg"
-              className="bg-primary hover:bg-primary/90 text-white font-bold gap-2 h-12 px-8"
               disabled={submitting || photos.some(p => p.uploading)}
             >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {submitting && <Loader2 className="animate-spin" />}
               {isEdit ? "Save Changes" : "Create Trailer"}
             </Button>
-            <Link href="/admin/inventory">
-              <Button variant="ghost" size="lg" type="button" className="text-muted-foreground">
-                Cancel
-              </Button>
-            </Link>
+            <Button asChild variant="ghost" size="lg"><Link href="/admin/inventory">Cancel</Link></Button>
           </div>
 
           {/* ── Audit Trail (edit mode only) ───────────────────────────── */}
           {isEdit && (
-            <section className="pt-2">
-              <div className="flex items-center gap-2 mb-3">
-                <Shield className="w-4 h-4 text-primary" />
-                <h3 className="text-sm font-bold uppercase tracking-wider">Trailer Audit Trail</h3>
-                <span className="text-xs text-muted-foreground">({auditLogs?.length ?? 0} entries)</span>
-              </div>
-              <div className="bg-card border border-border rounded-xl overflow-hidden">
-                {!auditLogs ? (
-                  <div className="p-4 space-y-2">
-                    {[1, 2, 3].map(i => <Skeleton key={i} className="h-4 w-full" />)}
-                  </div>
-                ) : auditLogs.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-muted-foreground">
-                    No audit events recorded for this trailer yet.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-border/50 max-h-72 overflow-y-auto">
-                    {auditLogs.map(log => (
-                      <div key={log.id} className="flex items-start gap-3 px-4 py-2.5 hover:bg-secondary/20 transition-colors">
-                        <div className="flex items-center gap-1 text-muted-foreground min-w-[120px] pt-0.5">
-                          <Clock className="w-3 h-3 flex-shrink-0" />
-                          <span className="text-[10px] tabular-nums">
-                            {new Date(log.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" })}
-                            {" "}
-                            {new Date(log.createdAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
-                          </span>
-                        </div>
-                        <span className="font-mono text-[10px] bg-secondary/40 px-1.5 py-0.5 rounded text-foreground/70 whitespace-nowrap">
-                          {log.actionType}
-                        </span>
-                        <span className="text-xs text-foreground/90 flex-1">{log.description}</span>
-                        {log.actorName && (
-                          <span className="text-[10px] text-muted-foreground whitespace-nowrap">{log.actorName}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
+            <Panel title="Trailer Audit Trail" as="h3" action={<span className="text-sm text-muted-foreground">{auditLogs?.length ?? 0} entries</span>}>
+              {!auditLogs ? (
+                <div className="space-y-2">
+                  {[1, 2, 3].map(i => <Skeleton key={i} className="h-4 w-full" />)}
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No audit events recorded for this trailer yet.</p>
+              ) : (
+                <AuditList
+                  entries={auditLogs.map(log => ({
+                    id: log.id,
+                    date: `${new Date(log.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" })} ${new Date(log.createdAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`,
+                    text: (
+                      <>
+                        <strong>{log.actionType.replace(/_/g, " ")}</strong>: {log.description}
+                        {log.actorName && <span className="text-muted-foreground"> ({log.actorName})</span>}
+                      </>
+                    ),
+                  }))}
+                />
+              )}
+            </Panel>
           )}
         </form>
-      </div>
-    </div>
+    </AdminPage>
   );
 }

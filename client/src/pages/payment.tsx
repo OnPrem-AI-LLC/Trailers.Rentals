@@ -2,15 +2,13 @@ import { useState, useEffect, useRef } from "react";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import { ShieldCheck, Lock, ChevronLeft, CheckCircle, Truck, AlertTriangle } from "lucide-react";
-import { loadStripe } from "@stripe/stripe-js";
+import { ShieldCheck, Lock, ChevronLeft, CheckCircle, AlertTriangle } from "lucide-react";
+import { loadStripe, type Appearance } from "@stripe/stripe-js";
 import {
   Elements,
   PaymentElement,
@@ -20,6 +18,9 @@ import {
 import { RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
 import { firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import UnitHeading from "@/components/unit-heading";
+import { Notice, PageTitle, Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -52,6 +53,31 @@ const ACCEPTED_OUTCOMES = ["activated", "recorded", "already_paid"];
 
 type PaymentResult = "active" | "activating" | "processing" | "refund";
 
+// Stripe draws its fields in its own frame, which cannot read the site's CSS
+// variables or fonts, so the paper colours from index.css are repeated here.
+const STRIPE_APPEARANCE: Appearance = {
+  theme: "stripe",
+  variables: {
+    colorPrimary: "#4D242A",
+    colorBackground: "#FFFBF1",
+    colorText: "#1C1512",
+    colorTextSecondary: "#5A473C",
+    colorTextPlaceholder: "#5A473C",
+    colorDanger: "#A3221B",
+    fontFamily: "Arial, Helvetica, sans-serif",
+    fontSizeBase: "16px",
+    borderRadius: "0px",
+  },
+  rules: {
+    ".Input": { border: "1px solid #7D6250", boxShadow: "none" },
+    ".Input:focus": { border: "1px solid #4D242A", boxShadow: "0 0 0 2px #8A5E10" },
+    ".Label": { fontWeight: "600" },
+    ".Tab": { border: "1px solid #7D6250", boxShadow: "none" },
+    ".Tab--selected": { border: "2px solid #4D242A", boxShadow: "none" },
+    ".Block": { border: "1px solid #7D6250", boxShadow: "none" },
+  },
+};
+
 // ── Shared pieces of the checkout layout ────────────────────────────────────
 
 // The first payment is what enrols the renter in automatic monthly billing
@@ -71,18 +97,18 @@ function RenewalConsentBox({
 }) {
   const checkboxId = "deposit-renewal-consent";
   return (
-    <div className="border border-border rounded-xl p-4 space-y-3 text-sm text-foreground">
+    <div className="space-y-2 border-2 border-maroon bg-card p-4 text-base">
       <p className="leading-relaxed">
         <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(monthlyRate, servicePlanMonthly)}
       </p>
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-start gap-3">
         <Checkbox
           id={checkboxId}
           checked={agreed}
           onCheckedChange={v => onAgreedChange(v === true)}
-          className="mt-0.5"
+          className="mt-3"
         />
-        <label htmlFor={checkboxId} className="leading-snug cursor-pointer">
+        <label htmlFor={checkboxId} className="flex min-h-11 cursor-pointer items-center font-bold leading-snug">
           I agree to these automatic renewal terms
         </label>
       </div>
@@ -92,12 +118,12 @@ function RenewalConsentBox({
 
 function PaymentSummary({ rental, hoursIncluded }: { rental: PricedRental; hoursIncluded: boolean }) {
   return (
-    <div className="bg-secondary/40 border border-border rounded-xl p-4 space-y-3">
+    <Panel title="First payment">
       <FirstPaymentLines rental={rental} totalLabel="Total due today" />
-      <p className="text-xs text-muted-foreground">
+      <p className="mt-3 text-[0.9375rem] text-muted-foreground">
         Only the security deposit is refundable, on return of the trailer in satisfactory condition. No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
       </p>
-    </div>
+    </Panel>
   );
 }
 
@@ -105,11 +131,12 @@ function PayButton({ total, disabled, processing }: { total: number; disabled: b
   return (
     <Button
       type="submit"
-      size="lg"
-      className="w-full bg-primary hover:bg-primary/90 text-white font-bold gap-2"
+      variant="rent"
+      size="xl"
+      className="w-full"
       disabled={disabled}
     >
-      <Lock className="w-4 h-4" />
+      <Lock />
       {processing ? "Processing payment…" : `Pay ${formatCents(total)} securely`}
     </Button>
   );
@@ -117,12 +144,12 @@ function PayButton({ total, disabled, processing }: { total: number; disabled: b
 
 function TrustLine() {
   return (
-    <div className="flex items-center justify-center gap-4 text-xs text-muted-foreground">
-      <span className="flex items-center gap-1"><ShieldCheck className="w-3 h-3" /> SSL encrypted</span>
-      <span>·</span>
+    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+      <span className="flex items-center gap-1"><ShieldCheck className="h-4 w-4" /> SSL encrypted</span>
+      <span aria-hidden>·</span>
       <span>Powered by Stripe</span>
-      <span>·</span>
-      <span className="flex items-center gap-1"><Lock className="w-3 h-3" /> PCI compliant</span>
+      <span aria-hidden>·</span>
+      <span className="flex items-center gap-1"><Lock className="h-4 w-4" /> PCI compliant</span>
     </div>
   );
 }
@@ -153,16 +180,15 @@ function PreConsentForm({
     <form onSubmit={e => e.preventDefault()} className="space-y-6">
       <PaymentSummary rental={priced} hoursIncluded={hoursIncluded} />
 
-      <div className="bg-background border border-border rounded-xl p-4">
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Card Details</p>
+      <Panel title="Card details">
         {preparing ? (
-          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-24" />
         ) : (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-[0.9375rem]">
             Card details load after you agree to the automatic renewal terms below.
           </p>
         )}
-      </div>
+      </Panel>
 
       <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
 
@@ -241,20 +267,16 @@ function CheckoutForm({
       <PaymentSummary rental={intentData} hoursIncluded={hoursIncluded} />
 
       {/* Stripe card element */}
-      <div className="bg-background border border-border rounded-xl p-4">
-        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Card Details</p>
+      <Panel title="Card details">
         <PaymentElement
           options={{
             layout: "tabs",
           }}
         />
-      </div>
+      </Panel>
 
       {errorMsg && (
-        <div className="flex items-start gap-2 p-3 bg-red-950/40 border border-red-900 rounded-lg text-sm text-red-300">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-          {errorMsg}
-        </div>
+        <Notice tone="danger" title={errorMsg} />
       )}
 
       <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
@@ -390,7 +412,7 @@ export default function PaymentPage() {
 
   if (authLoading || !user) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <Skeleton className="h-8 w-48" />
       </div>
     );
@@ -400,122 +422,90 @@ export default function PaymentPage() {
   const servicePlanMonthly = rental?.servicePlanMonthly ?? 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
-      <div className="max-w-lg mx-auto w-full px-4 py-12">
-        {/* Back link */}
-        <button
-          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6"
-          onClick={() => navigate("/dashboard")}
-        >
-          <ChevronLeft className="w-4 h-4" /> Back to dashboard
-        </button>
+    <PageShell width="narrow">
+      {/* Back link */}
+      <Button variant="link" className="mb-2 px-0" onClick={() => navigate("/dashboard")}>
+        <ChevronLeft /> Back to dashboard
+      </Button>
 
-        {/* Success state */}
-        {result ? (
-          <div className="text-center py-12">
+      {/* Success state */}
+      {result ? (
+        <div className="border-4 border-maroon bg-card p-1">
+          <div className="border border-maroon px-4 py-8 text-center sm:px-8">
             {result === "refund"
-              ? <AlertTriangle className="w-16 h-16 text-yellow-400 mx-auto mb-4" />
-              : <CheckCircle className="w-16 h-16 text-green-400 mx-auto mb-4" />}
-            <h1 className="text-2xl font-black mb-2">{RESULT_COPY[result].title}</h1>
-            <p className="text-muted-foreground mb-6">{RESULT_COPY[result].body}</p>
-            <Button
-              className="bg-primary hover:bg-primary/90 text-white"
-              onClick={() => navigate("/dashboard")}
-            >
-              Go to Dashboard
-            </Button>
+              ? <AlertTriangle className="mx-auto mb-4 h-14 w-14 text-warning" />
+              : <CheckCircle className="mx-auto mb-4 h-14 w-14 text-success" />}
+            <h1 className="mb-3 text-3xl leading-tight">{RESULT_COPY[result].title}</h1>
+            <p className="mb-6 text-[1.0625rem]">{RESULT_COPY[result].body}</p>
+            <Button size="lg" onClick={() => navigate("/dashboard")}>Go to Dashboard</Button>
           </div>
-        ) : (
-          <>
-            {/* Header */}
-            <div className="mb-8">
-              <div className="flex items-center gap-2 mb-2">
-                <Truck className="w-5 h-5 text-primary" />
-                <span className="text-sm font-bold uppercase tracking-wider text-primary">First Payment</span>
-              </div>
-              <h1 className="text-3xl font-black tracking-tight">
-                {rental?.trailerLabel ?? "Trailer Rental"}
-              </h1>
-              <p className="text-muted-foreground text-sm mt-1">
-                First month's rent and a refundable deposit, due before pickup
-              </p>
-            </div>
+        </div>
+      ) : (
+        <>
+          {/* Header */}
+          <PageTitle
+            title="First Payment"
+            lead="First month's rent and a refundable deposit, due before pickup"
+            className="mb-5"
+          />
+          <div className="mb-5"><UnitHeading as="h2" label={rental?.trailerLabel ?? "Trailer Rental"} /></div>
 
-            {/* Trust badges */}
-            <div className="flex gap-3 mb-6">
-              {[
-                { icon: ShieldCheck, text: "No mileage fees" },
-                { icon: Lock, text: "Secure payment" },
-                { icon: CheckCircle, text: "Refundable one-month deposit" },
-              ].map(({ icon: Icon, text }) => (
-                <div key={text} className="flex items-center gap-1.5 text-xs text-muted-foreground bg-secondary/40 border border-border rounded-lg px-3 py-2">
-                  <Icon className="w-3 h-3 text-primary flex-shrink-0" />
-                  {text}
-                </div>
-              ))}
-            </div>
+          {/* Trust badges */}
+          <ul className="mb-6 flex flex-wrap gap-x-5 gap-y-1.5 border-y border-brass py-2.5 text-[0.9375rem] font-semibold">
+            {[
+              { icon: ShieldCheck, text: "No mileage fees" },
+              { icon: Lock, text: "Secure payment" },
+              { icon: CheckCircle, text: "Refundable one-month deposit" },
+            ].map(({ icon: Icon, text }) => (
+              <li key={text} className="flex items-center gap-1.5">
+                <Icon className="h-4 w-4 shrink-0 text-primary" />
+                {text}
+              </li>
+            ))}
+          </ul>
 
-            {/* Error state */}
-            {intentError ? (
-              <div className="bg-red-950/40 border border-red-900 rounded-xl p-6 text-center">
-                <AlertTriangle className="w-8 h-8 text-red-400 mx-auto mb-3" />
-                <p className="text-red-300 font-medium">{intentError}</p>
-                <Button
-                  variant="outline"
-                  className="mt-4"
-                  onClick={() => navigate("/dashboard")}
-                >
-                  Return to Dashboard
-                </Button>
-              </div>
-            ) : !stripePromise || !rental ? (
-              <div className="space-y-4">
-                <Skeleton className="h-24 rounded-xl" />
-                <Skeleton className="h-32 rounded-xl" />
-                <Skeleton className="h-12 rounded-xl" />
-              </div>
-            ) : !intentData ? (
-              <PreConsentForm
+          {/* Error state */}
+          {intentError ? (
+            <Notice tone="danger" title={intentError}>
+              <Button className="mt-3" onClick={() => navigate("/dashboard")}>
+                Return to Dashboard
+              </Button>
+            </Notice>
+          ) : !stripePromise || !rental ? (
+            <div className="space-y-4">
+              <Skeleton className="h-24" />
+              <Skeleton className="h-32" />
+              <Skeleton className="h-12" />
+            </div>
+          ) : !intentData ? (
+            <PreConsentForm
+              hoursIncluded={rental.engineHoursIncluded}
+              monthlyRate={monthlyRate}
+              servicePlanMonthly={servicePlanMonthly}
+              agreed={agreed}
+              onAgreedChange={setAgreed}
+              preparing={agreed}
+            />
+          ) : (
+            <Elements
+              stripe={stripePromise}
+              options={{
+                clientSecret: intentData.clientSecret,
+                appearance: STRIPE_APPEARANCE,
+              }}
+            >
+              <CheckoutForm
+                rentalId={rentalId!}
                 hoursIncluded={rental.engineHoursIncluded}
-                monthlyRate={monthlyRate}
-                servicePlanMonthly={servicePlanMonthly}
+                intentData={intentData}
                 agreed={agreed}
                 onAgreedChange={setAgreed}
-                preparing={agreed}
+                onDone={handleDone}
               />
-            ) : (
-              <Elements
-                stripe={stripePromise}
-                options={{
-                  clientSecret: intentData.clientSecret,
-                  appearance: {
-                    theme: "night",
-                    variables: {
-                      colorPrimary: "#e63946",
-                      colorBackground: "#0f0608",
-                      colorText: "#f8fafc",
-                      colorDanger: "#ef4444",
-                      fontFamily: "system-ui, sans-serif",
-                      borderRadius: "8px",
-                    },
-                  },
-                }}
-              >
-                <CheckoutForm
-                  rentalId={rentalId!}
-                  hoursIncluded={rental.engineHoursIncluded}
-                  intentData={intentData}
-                  agreed={agreed}
-                  onAgreedChange={setAgreed}
-                  onDone={handleDone}
-                />
-              </Elements>
-            )}
-          </>
-        )}
-      </div>
-      <Footer />
-    </div>
+            </Elements>
+          )}
+        </>
+      )}
+    </PageShell>
   );
 }

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { CheckCircle, ChevronRight, ListTodo } from "lucide-react";
+import { CheckCircle, ChevronRight } from "lucide-react";
+import { Panel } from "@/components/brand";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { COMPANY } from "@shared/constants";
 
@@ -21,36 +23,31 @@ function when(group: QueueGroup, date: string | null): string {
 
 export default function WaitingQueue() {
   const { data, isLoading, isError } = useQuery<QueueGroup[]>({ queryKey: ["/api/admin/queue"], refetchOnMount: "always" });
-  if (isLoading) return <Skeleton className="h-32 rounded-xl mb-10" />;
+  if (isLoading) return <Skeleton className="mb-6 h-32" />;
   const groups = data?.filter((g) => g.items.length > 0) ?? [];
   const total = groups.reduce((n, g) => n + g.items.length, 0);
 
   return (
-    <section className="bg-card border border-border rounded-xl p-5 mb-10" aria-labelledby="waiting-title">
-      <div className="flex items-center gap-2 mb-4">
-        <ListTodo className="w-4 h-4 text-primary" />
-        <h2 id="waiting-title" className="font-bold">Waiting on you</h2>
-        {total > 0 && <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-primary/15 text-primary">{total}</span>}
-      </div>
+    <Panel title="Waiting on you" action={total > 0 && <Badge>{total}</Badge>} className="mb-6">
       {isError ? (
-        <p className="text-sm text-red-400">This list could not be loaded. Reload the page.</p>
+        <p className="text-[0.9375rem] font-semibold text-destructive">This list could not be loaded. Reload the page.</p>
       ) : total === 0 ? (
-        <p className="text-sm text-muted-foreground flex items-center gap-2"><CheckCircle className="w-4 h-4 text-green-400" /> Nothing is waiting.</p>
+        <p className="flex items-center gap-2 text-[0.9375rem]"><CheckCircle className="h-5 w-5 text-success" /> Nothing is waiting.</p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-2">
           {groups.map((g) => (
-            <div key={g.key}>
-              <h3 className="text-xs font-bold text-muted-foreground mb-1.5">{g.title} ({g.items.length})</h3>
-              <ul>
+            <div key={g.key} className="min-w-0">
+              <h3 className="mb-0.5 text-[0.9375rem]">{g.title} ({g.items.length})</h3>
+              <ul className="divide-y divide-border border-y border-border">
                 {g.items.map((item) => (
                   <li key={item.id}>
-                    <Link href={item.href} className="flex items-center gap-2 py-1.5 text-sm hover:text-primary">
-                      <span className="flex-1 min-w-0 truncate">
-                        <span className="font-semibold">{item.label}</span>
+                    <Link href={item.href} className="group flex min-h-11 items-center gap-2 px-1 py-1.5 text-sm hover:bg-secondary focus-visible:-outline-offset-2 md:min-h-9">
+                      <span className="min-w-0 flex-1">
+                        <span className="font-bold underline-offset-2 group-hover:underline">{item.label}</span>
                         <span className="text-muted-foreground"> · {item.detail}</span>
                       </span>
-                      <span className="text-xs text-muted-foreground flex-shrink-0">{when(g, item.date)}</span>
-                      <ChevronRight className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
+                      <span className="shrink-0 text-[0.8125rem] font-semibold text-muted-foreground">{when(g, item.date)}</span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-primary" />
                     </Link>
                   </li>
                 ))}
@@ -59,6 +56,6 @@ export default function WaitingQueue() {
           ))}
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

@@ -2,8 +2,8 @@ import { useState } from "react";
 import QRCode from "qrcode";
 import { useLocation, Link, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
+import { Notice, Panel } from "@/components/brand";
+import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, RentalStatusBadge, SUCCESS_OUTLINE } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,22 +11,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { Input } from "@/components/ui/input";
-import {
-  Truck, Building2, ChevronLeft, FileText, ExternalLink, CheckCircle,
-  CreditCard, Calendar, Clock, AlertTriangle, Receipt, Download,
-  Activity, DollarSign, User, Hash, Mail, Phone, PlusCircle, XCircle,
-  Gauge, Send, Pencil, Archive, Trash2, QrCode, PackageCheck, RotateCcw, Camera,
-} from "lucide-react";
+import { FileText, ExternalLink, CheckCircle, CreditCard, Clock, Download, Phone, PlusCircle, XCircle, Send, Pencil, Archive, Trash2, QrCode, RotateCcw } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import type { Rental, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
 import { STATUS_MOVES, canBeSigned, isClosed, isLive, needsNewSignature, trailerIsOut } from "@shared/rental-rules";
 import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
-import { docLabel } from "@shared/documents";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
 import EditRentalDialog from "@/components/admin/edit-rental-dialog";
+import DocumentRow from "@/components/admin/document-row";
 import RentalNotes from "@/components/admin/rental-notes";
 import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
 import {
@@ -59,6 +54,8 @@ interface InvoiceData {
     description: string; createdAt: string; invoiceUrl: string | null; pdfUrl: string | null;
   }[];
 }
+
+const QUICK_LINK = "flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 hover:decoration-2";
 
 export default function AdminRentalDetail() {
   const { id: rentalId } = useParams<{ id: string }>();
@@ -324,76 +321,56 @@ export default function AdminRentalDetail() {
   if (user.role !== "admin") { navigate("/dashboard"); return null; }
 
   const { rental, company, trailer, docs, auditLogs, deletable, account, stripeLinks } = data ?? {};
-  const s = rental ? RENTAL_STATUS_STYLES[rental.status] ?? { label: rental.status, cls: "text-muted-foreground bg-muted border-border" } : null;
+
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
-      <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-        {/* Breadcrumb */}
-        <div className="flex items-center gap-2 mb-6">
-          <Link href="/admin/rentals">
-            <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground">
-              <ChevronLeft className="w-4 h-4" /> Rentals
-            </Button>
-          </Link>
-          {rental && (
-            <span className="text-xs text-muted-foreground font-mono">#{rental.id.slice(-8).toUpperCase()}</span>
-          )}
-        </div>
-
+    <AdminPage
+      title={rental ? company?.name ?? "Unknown Company" : "Rental"}
+      back={{ href: "/admin/rentals", label: "Rentals" }}
+      lead={rental && `${trailer ? `${formatUnitLabel(trailer)}, VIN ${trailer.vin}` : "Trailer details unavailable"}. Rental #${rental.id.slice(-8).toUpperCase()}`}
+      actions={rental && (
+        <>
+          {rental.archivedAt && <Badge variant="outline">Archived</Badge>}
+          <RentalStatusBadge status={rental.status} />
+        </>
+      )}
+    >
         {isLoading || !rental ? (
           <div className="space-y-4">
-            <Skeleton className="h-24 w-full rounded-xl" />
-            <Skeleton className="h-48 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-48 w-full" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
             {/* Main column */}
-            <div className="lg:col-span-2 space-y-5">
+            <div className="min-w-0 space-y-5 lg:col-span-2">
 
               {/* Rental header */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <div className="flex items-start justify-between flex-wrap gap-3">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <Building2 className="w-4 h-4 text-primary" />
-                      <span className="font-black text-lg">{company?.name ?? "Unknown Company"}</span>
-                    </div>
-                    <div className="text-sm text-muted-foreground">
-                      {trailer ? `${formatUnitLabel(trailer)}, VIN ${trailer.vin}` : "Trailer details unavailable"}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {rental.archivedAt && <Badge variant="outline" className="text-xs">Archived</Badge>}
-                    {s && <Badge className={`text-xs border ${s.cls}`}>{s.label}</Badge>}
-                  </div>
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditOpen(true)}>
-                    <Pencil className="w-3.5 h-3.5" /> {isClosed(rental) ? "Add Note" : "Edit Rental"}
+              <Panel>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+                    <Pencil /> {isClosed(rental) ? "Add Note" : "Edit Rental"}
                   </Button>
                   {!isClosed(rental) && (
-                    <Button size="sm" variant="outline" className="gap-1.5 text-red-400" onClick={() => setCancelOpen(true)}>
-                      <XCircle className="w-3.5 h-3.5" /> Cancel Rental
+                    <Button size="sm" variant="outline" className={DANGER_OUTLINE} onClick={() => setCancelOpen(true)}>
+                      <XCircle /> Cancel Rental
                     </Button>
                   )}
                   {isClosed(rental) && (
                     <Button
-                      size="sm" variant="outline" className="gap-1.5" disabled={actionMut.isPending}
+                      size="sm" variant="outline" disabled={actionMut.isPending}
                       onClick={() => actionMut.mutate(rental.archivedAt
                         ? { path: `/api/admin/rentals/${rental.id}/unarchive`, done: "Rental is back in the main list" }
                         : { path: `/api/admin/rentals/${rental.id}/archive`, done: "Rental archived" })}
                     >
-                      <Archive className="w-3.5 h-3.5" /> {rental.archivedAt ? "Unarchive" : "Archive"}
+                      <Archive /> {rental.archivedAt ? "Unarchive" : "Archive"}
                     </Button>
                   )}
                   {deletable && (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button size="sm" variant="outline" className="gap-1.5 text-red-400" disabled={deleteMut.isPending}>
-                          <Trash2 className="w-3.5 h-3.5" /> {deleteMut.isPending ? "Deleting…" : "Delete"}
+                        <Button size="sm" variant="outline" className={DANGER_OUTLINE} disabled={deleteMut.isPending}>
+                          <Trash2 /> {deleteMut.isPending ? "Deleting…" : "Delete"}
                         </Button>
                       </AlertDialogTrigger>
                       <AlertDialogContent>
@@ -413,119 +390,98 @@ export default function AdminRentalDetail() {
                 </div>
 
                 {needsNewSignature(rental) && (
-                  <p className="mt-4 text-xs text-orange-300 flex gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <Notice tone="warning" className="mt-4">
                     The terms changed on {new Date(rental.agreementResignRequestedAt!).toLocaleDateString()} and the renter has not signed the new agreement yet.
-                  </p>
+                  </Notice>
                 )}
                 {rental.cancelWhenBillingEnds && isLive(rental) && (
-                  <p className="mt-4 text-xs text-orange-300 flex gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <Notice tone="warning" className="mt-4">
                     {rental.stripeSubscriptionId
                       ? `Set to end on ${rental.subscriptionEndsAt ? new Date(rental.subscriptionEndsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone }) : "the end of the paid period"}.`
                       : "Billing has ended. The rental closes when the trailer's return is confirmed."}
                     {rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
-                  </p>
+                  </Notice>
                 )}
                 {rental.status === "cancelled" && (
-                  <p className="mt-4 text-xs text-muted-foreground">
+                  <p className="mt-4 text-[0.9375rem]">
                     Cancelled{rental.cancelledAt ? ` ${new Date(rental.cancelledAt).toLocaleDateString()}` : ""}.{rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
                     {trailerIsOut(rental) ? " The trailer has not been returned yet: confirm it with the return QR code below." : ""}
                   </p>
                 )}
 
                 {/* Company info grid */}
-                <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                <dl className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 text-[0.9375rem] sm:grid-cols-2">
                   {company?.email && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Mail className="w-3 h-3" />
-                      <a href={`mailto:${company.email}`} className="hover:text-foreground">{company.email}</a>
+                    <div className="min-w-0">
+                      <dt className={CAPTION}>Email</dt>
+                      <dd><a href={`mailto:${company.email}`} className="inline-flex min-h-11 items-center break-all font-semibold text-primary underline underline-offset-4 hover:decoration-2 md:min-h-0">{company.email}</a></dd>
                     </div>
                   )}
-                  {company?.phone && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Phone className="w-3 h-3" />
-                      <span>{company.phone}</span>
-                    </div>
-                  )}
-                  {company?.dotNumber && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Hash className="w-3 h-3" />
-                      <span>DOT {company.dotNumber}</span>
-                    </div>
-                  )}
-                  {company?.mcNumber && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Hash className="w-3 h-3" />
-                      <span>MC {company.mcNumber}</span>
-                    </div>
-                  )}
-                </div>
+                  {company?.phone && <div><dt className={CAPTION}>Phone</dt><dd>{company.phone}</dd></div>}
+                  {company?.dotNumber && <div><dt className={CAPTION}>DOT</dt><dd>{company.dotNumber}</dd></div>}
+                  {company?.mcNumber && <div><dt className={CAPTION}>MC</dt><dd>{company.mcNumber}</dd></div>}
+                </dl>
 
                 {/* Dates */}
-                <div className="mt-4 grid grid-cols-3 gap-3 text-xs text-muted-foreground">
+                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-3 text-[0.9375rem] sm:grid-cols-3">
                   <div>
-                    <div className="text-[10px] uppercase tracking-wide mb-0.5">Created</div>
+                    <div className={CAPTION}>Created</div>
                     <div>{new Date(rental.createdAt).toLocaleDateString()}</div>
                   </div>
                   {rental.agreementSignedAt && (
                     <div>
-                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Signed</div>
+                      <div className={CAPTION}>Signed</div>
                       <div>{new Date(rental.agreementSignedAt).toLocaleDateString()}</div>
                     </div>
                   )}
                   {rental.pickupDate && (
                     <div>
-                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Pickup</div>
-                      <div className="text-orange-300">{new Date(rental.pickupDate).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>
+                      <div className={CAPTION}>Pickup</div>
+                      <div className="font-bold">{new Date(rental.pickupDate).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>
                     </div>
                   )}
                   {rental.startDate && (
                     <div>
-                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Started</div>
+                      <div className={CAPTION}>Started</div>
                       <div>{new Date(rental.startDate).toLocaleDateString()}</div>
                     </div>
                   )}
                   {rental.endDate && (
                     <div>
-                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Return due</div>
+                      <div className={CAPTION}>Return due</div>
                       <div>{new Date(rental.endDate).toLocaleDateString()}</div>
                     </div>
                   )}
                 </div>
-              </div>
+              </Panel>
 
               {/* Payment info */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <DollarSign className="w-4 h-4 text-primary" />
-                  <h2 className="font-bold text-sm uppercase tracking-wider">Payment</h2>
-                </div>
+              <Panel title="Payment">
                 <div className="grid grid-cols-2 gap-4 text-sm">
                   <div>
-                    <div className="text-xs text-muted-foreground mb-0.5">Monthly Rate</div>
-                    <div className="font-bold text-lg">${(rental.monthlyRate / 100).toLocaleString()}<span className="text-sm font-normal text-muted-foreground">/mo</span></div>
+                    <div className={CAPTION}>Monthly Rate</div>
+                    <div className="text-lg font-bold">${(rental.monthlyRate / 100).toLocaleString()}<span className="text-sm font-medium text-muted-foreground">/mo</span></div>
                   </div>
                   {(rental.servicePlanMonthly ?? 0) > 0 && (
                     <div>
-                      <div className="text-xs text-muted-foreground mb-0.5">{SERVICE_PLAN.name}</div>
-                      <div className="font-bold text-lg">{formatCents(rental.servicePlanMonthly)}<span className="text-sm font-normal text-muted-foreground">/mo · {formatCents(monthlyTotalCents(rental))} total</span></div>
+                      <div className={CAPTION}>{SERVICE_PLAN.name}</div>
+                      <div className="text-lg font-bold">{formatCents(rental.servicePlanMonthly)}<span className="text-sm font-medium text-muted-foreground">/mo · {formatCents(monthlyTotalCents(rental))} total</span></div>
                     </div>
                   )}
                   <div>
-                    <div className="text-xs text-muted-foreground mb-0.5">First Payment</div>
+                    <div className={CAPTION}>First Payment</div>
                     {rental.depositPaid ? (
-                      <div className="flex items-center gap-1 text-green-400 font-semibold"><CheckCircle className="w-4 h-4" /> Paid</div>
+                      <div className="flex items-center gap-1 text-success font-semibold"><CheckCircle className="w-4 h-4" /> Paid</div>
                     ) : (
-                      <div className="flex items-center gap-1 text-orange-400 font-semibold"><Clock className="w-4 h-4" /> Not paid</div>
+                      <div className="flex items-center gap-1 text-warning font-semibold"><Clock className="h-4 w-4" /> Not paid</div>
                     )}
                   </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground mb-0.5">Subscription</div>
+                  <div className="min-w-0">
+                    <div className={CAPTION}>Subscription</div>
                     {rental.stripeSubscriptionId ? (
-                      <div className="flex items-center gap-1 text-green-400 text-xs font-mono truncate"><CheckCircle className="w-3 h-3 flex-shrink-0" />{rental.stripeSubscriptionId}</div>
+                      <div className="flex items-center gap-1 font-semibold text-success"><CheckCircle className="h-4 w-4 shrink-0" /><span className="truncate">{rental.stripeSubscriptionId}</span></div>
                     ) : (
-                      <div className="text-muted-foreground text-xs">Not set up</div>
+                      <div>Not set up</div>
                     )}
                   </div>
                 </div>
@@ -537,9 +493,9 @@ export default function AdminRentalDetail() {
                     // What was collected, not what today's rate would give
                     <div className="space-y-1 text-sm">
                       {rental.firstPaymentAmount != null && (
-                        <div className="flex justify-between"><span className="text-muted-foreground">First payment collected</span><span>{formatCents(rental.firstPaymentAmount)}</span></div>
+                        <div className="flex justify-between gap-4"><span className="text-muted-foreground">First payment collected</span><span>{formatCents(rental.firstPaymentAmount)}</span></div>
                       )}
-                      <div className="flex justify-between">
+                      <div className="flex justify-between gap-4">
                         <span className="text-muted-foreground">Refundable security deposit</span>
                         <span>{rental.depositAmount != null ? formatCents(rental.depositAmount) : "Not recorded; see the signed agreement"}</span>
                       </div>
@@ -550,15 +506,15 @@ export default function AdminRentalDetail() {
                 {isClosed(rental) && rental.depositPaid && (
                   <div className="mt-4 pt-4 border-t border-border text-sm">
                     {rental.depositSettledAt ? (
-                      <p className="flex items-center gap-1.5 text-green-400"><CheckCircle className="w-4 h-4" /> Deposit settled {new Date(rental.depositSettledAt).toLocaleDateString()}</p>
+                      <p className="flex items-center gap-1.5 text-success"><CheckCircle className="w-4 h-4" /> Deposit settled {new Date(rental.depositSettledAt).toLocaleDateString()}</p>
                     ) : (
                       <div className="space-y-2">
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-sm">
                           The deposit is still to be settled. Refund it in Stripe{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage.
                         </p>
-                        <div className="flex gap-2">
-                          <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="h-8 text-sm" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
-                          <Button size="sm" variant="outline" disabled={actionMut.isPending || settleNote.trim().length < 3}
+                        <div className="flex flex-wrap gap-2">
+                          <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="min-w-[200px] flex-1" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
+                          <Button variant="outline" disabled={actionMut.isPending || settleNote.trim().length < 3}
                             onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/settle-deposit`, body: { note: settleNote.trim() }, done: "Deposit marked as settled" })}>
                             Mark Settled
                           </Button>
@@ -571,72 +527,67 @@ export default function AdminRentalDetail() {
                 {/* Agreement link */}
                 {rental.agreementUrl && (
                   <div className="mt-4 pt-4 border-t border-border">
-                    <a href={rental.agreementUrl} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-sm text-primary hover:underline">
-                      <FileText className="w-4 h-4" /> View Signed Agreement
-                      <ExternalLink className="w-3 h-3" />
+                    <a href={rental.agreementUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-2 font-semibold text-primary underline underline-offset-4 hover:decoration-2 md:min-h-0">
+                      <FileText className="h-4 w-4" /> View Signed Agreement
                     </a>
                     {rental.signedByName && (
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground mt-1">
-                        <User className="w-3 h-3" /> Signed by {rental.signedByName}
+                      <div className="mt-1 text-sm text-muted-foreground">
+                        Signed by {rental.signedByName}
                       </div>
                     )}
                   </div>
                 )}
-              </div>
+              </Panel>
 
               {/* Stripe payment history */}
               {rental.stripeCustomerId && (
-                <div className="bg-card border border-border rounded-xl p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Receipt className="w-4 h-4 text-primary" />
-                    <h2 className="font-bold text-sm uppercase tracking-wider">Payment History</h2>
-                  </div>
+                <Panel title="Payment History">
                   {invoicesLoading ? (
                     <div className="space-y-2">
                       <Skeleton className="h-10 w-full" />
                       <Skeleton className="h-10 w-full" />
                     </div>
                   ) : !invoiceData || (invoiceData.charges.length === 0 && invoiceData.invoices.length === 0) ? (
-                    <p className="text-sm text-muted-foreground italic">No payment records found in Stripe.</p>
+                    <p className="text-sm text-muted-foreground">No payment records found in Stripe.</p>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="-my-2 divide-y divide-border">
                       {invoiceData.charges.map(c => (
-                        <div key={c.id} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0 text-sm">
+                        <div key={c.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                           <div>
-                            <div className="font-medium">{c.description ?? "Charge"}</div>
-                            <div className="text-xs text-muted-foreground">{new Date(c.createdAt).toLocaleDateString()}</div>
+                            <div className="font-semibold">{c.description ?? "Charge"}</div>
+                            <div className="text-[0.8125rem] text-muted-foreground">{new Date(c.createdAt).toLocaleDateString()}</div>
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className="font-semibold">${(c.amount / 100).toLocaleString()}</span>
+                            <span className="font-bold">${(c.amount / 100).toLocaleString()}</span>
                             {c.receiptUrl && (
-                              <a href={c.receiptUrl} target="_blank" rel="noreferrer" className="text-primary hover:text-primary/80">
-                                <Download className="w-3.5 h-3.5" />
+                              <a href={c.receiptUrl} target="_blank" rel="noreferrer" title="Receipt" aria-label="Open receipt" className="grid h-11 w-11 place-items-center text-primary hover:bg-accent">
+                                <Download className="h-4 w-4" />
                               </a>
                             )}
                           </div>
                         </div>
                       ))}
                       {invoiceData.invoices.map(inv => (
-                        <div key={inv.id} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0 text-sm">
+                        <div key={inv.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                           <div>
-                            <div className="font-medium">{inv.description}</div>
-                            <div className="text-xs text-muted-foreground">{new Date(inv.createdAt).toLocaleDateString()}</div>
+                            <div className="font-semibold">{inv.description}</div>
+                            <div className="text-[0.8125rem] text-muted-foreground">{new Date(inv.createdAt).toLocaleDateString()}</div>
                             {inv.status && (
-                              <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                inv.status === "paid" ? "bg-green-950 text-green-400" :
-                                inv.status === "open" ? "bg-orange-950 text-orange-400" :
-                                inv.status === "void" ? "bg-red-950 text-red-400" :
-                                "bg-muted text-muted-foreground"
-                              }`}>{inv.status}</span>
+                              <Badge
+                                className="mt-1"
+                                variant={inv.status === "paid" ? "success" : inv.status === "open" ? "warning" : inv.status === "void" ? "destructive" : "secondary"}
+                              >
+                                {inv.status}
+                              </Badge>
                             )}
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className={`font-semibold ${inv.status === "open" ? "text-orange-400" : ""}`}>
+                            <span className={`font-bold ${inv.status === "open" ? "text-warning" : ""}`}>
                               ${(inv.amount / 100).toLocaleString()}
                             </span>
                             {inv.invoiceUrl && (
-                              <a href={inv.invoiceUrl} target="_blank" rel="noreferrer" className="text-primary hover:text-primary/80">
-                                <ExternalLink className="w-3.5 h-3.5" />
+                              <a href={inv.invoiceUrl} target="_blank" rel="noreferrer" title="Invoice" aria-label="Open invoice" className="grid h-11 w-11 place-items-center text-primary hover:bg-accent">
+                                <ExternalLink className="h-4 w-4" />
                               </a>
                             )}
                           </div>
@@ -644,98 +595,58 @@ export default function AdminRentalDetail() {
                       ))}
                     </div>
                   )}
-                </div>
+                </Panel>
               )}
 
               {/* Documents */}
               {docs && docs.length > 0 && (
-                <div className="bg-card border border-border rounded-xl p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <FileText className="w-4 h-4 text-primary" />
-                    <h2 className="font-bold text-sm uppercase tracking-wider">Documents</h2>
-                  </div>
+                <Panel title="Documents">
                   <div className="space-y-2">
-                    {docs.map(doc => (
-                      <div key={doc.id} className="flex items-center gap-3 text-sm">
-                        <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs text-muted-foreground">{docLabel(doc.type)}</p>
-                          <a href={doc.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline truncate">
-                            <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                            <span className="truncate">{doc.fileName}</span>
-                          </a>
-                        </div>
-                        <span className="text-xs text-muted-foreground">{new Date(doc.createdAt).toLocaleDateString()}</span>
-                      </div>
-                    ))}
+                    {docs.map(doc => <DocumentRow key={doc.id} doc={doc} />)}
                   </div>
-                </div>
+                </Panel>
               )}
 
               <RentalNotes rentalId={rental.id} renterName={company?.name ?? "Renter"} renterUserId={account?.userId ?? null} />
 
               {/* Audit log */}
               {auditLogs && auditLogs.length > 0 && (
-                <div className="bg-card border border-border rounded-xl p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Activity className="w-4 h-4 text-primary" />
-                    <h2 className="font-bold text-sm uppercase tracking-wider">Audit Log</h2>
-                  </div>
-                  <div className="space-y-3">
-                    {auditLogs.map(log => (
-                      <div key={log.id} className="flex gap-3 text-xs">
-                        <div className="w-1.5 h-1.5 rounded-full bg-primary/40 mt-1.5 flex-shrink-0" />
-                        <div>
-                          <span className="text-muted-foreground">{new Date(log.createdAt).toLocaleString()}</span>
-                          <span className="mx-2 text-border">·</span>
-                          <span>{log.description}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <Panel title="Audit Log">
+                  <AuditList entries={auditLogs.map(log => ({ id: log.id, date: new Date(log.createdAt).toLocaleString(), text: log.description }))} />
+                </Panel>
               )}
 
               {/* QR Code Pickup / Return */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <div className="flex items-center gap-2 mb-4">
-                  <QrCode className="w-4 h-4 text-primary" />
-                  <h2 className="font-bold text-sm uppercase tracking-wider">Pickup &amp; Return QR Codes</h2>
-                </div>
+              <Panel title="Pickup &amp; Return QR Codes">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Pickup QR */}
-                  <div className="bg-secondary/20 border border-border rounded-xl p-4 flex flex-col items-center gap-3">
-                    <div className="flex items-center gap-1.5 text-amber-400">
-                      <PackageCheck className="w-4 h-4" />
-                      <span className="text-xs font-bold uppercase tracking-wider">Pickup</span>
-                    </div>
+                  <div className="flex min-w-0 flex-col items-center gap-3 border border-border bg-background p-4">
+                    <h3 className="lettering text-xl">Pickup</h3>
                     {rental?.pickupConfirmedAt ? (
                       <div className="flex flex-col items-center gap-1 text-center">
-                        <CheckCircle className="w-8 h-8 text-green-400" />
-                        <span className="text-xs text-green-400 font-semibold">Picked Up</span>
-                        <span className="text-[10px] text-muted-foreground">{new Date(rental.pickupConfirmedAt).toLocaleString()}</span>
+                        <CheckCircle className="w-8 h-8 text-success" />
+                        <span className="font-bold text-success">Picked Up</span>
+                        <span className="text-[0.8125rem] text-muted-foreground">{new Date(rental.pickupConfirmedAt).toLocaleString()}</span>
                       </div>
                     ) : pickupQR ? (
                       <>
-                        <img src={pickupQR.dataUrl} alt="Pickup QR Code" className="rounded-lg w-40 h-40 bg-white p-1" />
-                        <p className="text-[10px] text-muted-foreground text-center break-all">{pickupQR.url}</p>
-                        <div className="flex gap-2">
+                        <img src={pickupQR.dataUrl} alt="Pickup QR Code" className="w-40 h-40 bg-white p-1" />
+                        <p className="break-all text-center text-[0.8125rem] text-muted-foreground">{pickupQR.url}</p>
+                        <div className="flex flex-wrap justify-center gap-2">
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-6 text-[10px] gap-1"
                             onClick={() => window.open(`/api/admin/rentals/${rental!.id}/qr/pickup`, "_blank")}
                           >
-                            <Download className="w-3 h-3" />Download
+                            <Download />Download
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-6 text-[10px] text-muted-foreground gap-1"
                             onClick={() => genPickupQRMut.mutate()}
                             disabled={genPickupQRMut.isPending}
                           >
-                            <RotateCcw className="w-3 h-3" />Refresh
+                            <RotateCcw />Refresh
                           </Button>
                         </div>
                       </>
@@ -743,49 +654,43 @@ export default function AdminRentalDetail() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="border-amber-800 text-amber-400 hover:bg-amber-950 text-xs gap-1.5"
                         disabled={genPickupQRMut.isPending}
                         onClick={() => genPickupQRMut.mutate()}
                       >
-                        <QrCode className="w-3.5 h-3.5" />
+                        <QrCode />
                         {genPickupQRMut.isPending ? "Generating…" : "Generate Pickup QR"}
                       </Button>
                     )}
                   </div>
 
                   {/* Return QR */}
-                  <div className="bg-secondary/20 border border-border rounded-xl p-4 flex flex-col items-center gap-3">
-                    <div className="flex items-center gap-1.5 text-blue-400">
-                      <RotateCcw className="w-4 h-4" />
-                      <span className="text-xs font-bold uppercase tracking-wider">Return</span>
-                    </div>
+                  <div className="flex min-w-0 flex-col items-center gap-3 border border-border bg-background p-4">
+                    <h3 className="lettering text-xl">Return</h3>
                     {rental?.returnConfirmedAt ? (
                       <div className="flex flex-col items-center gap-1 text-center">
-                        <CheckCircle className="w-8 h-8 text-green-400" />
-                        <span className="text-xs text-green-400 font-semibold">Returned</span>
-                        <span className="text-[10px] text-muted-foreground">{new Date(rental.returnConfirmedAt).toLocaleString()}</span>
+                        <CheckCircle className="w-8 h-8 text-success" />
+                        <span className="font-bold text-success">Returned</span>
+                        <span className="text-[0.8125rem] text-muted-foreground">{new Date(rental.returnConfirmedAt).toLocaleString()}</span>
                       </div>
                     ) : returnQR ? (
                       <>
-                        <img src={returnQR.dataUrl} alt="Return QR Code" className="rounded-lg w-40 h-40 bg-white p-1" />
-                        <p className="text-[10px] text-muted-foreground text-center break-all">{returnQR.url}</p>
-                        <div className="flex gap-2">
+                        <img src={returnQR.dataUrl} alt="Return QR Code" className="w-40 h-40 bg-white p-1" />
+                        <p className="break-all text-center text-[0.8125rem] text-muted-foreground">{returnQR.url}</p>
+                        <div className="flex flex-wrap justify-center gap-2">
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-6 text-[10px] gap-1"
                             onClick={() => window.open(`/api/admin/rentals/${rental!.id}/qr/return`, "_blank")}
                           >
-                            <Download className="w-3 h-3" />Download
+                            <Download />Download
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-6 text-[10px] text-muted-foreground gap-1"
                             onClick={() => genReturnQRMut.mutate()}
                             disabled={genReturnQRMut.isPending}
                           >
-                            <RotateCcw className="w-3 h-3" />Refresh
+                            <RotateCcw />Refresh
                           </Button>
                         </div>
                       </>
@@ -793,95 +698,80 @@ export default function AdminRentalDetail() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="border-blue-800 text-blue-400 hover:bg-blue-950 text-xs gap-1.5"
                         disabled={genReturnQRMut.isPending}
                         onClick={() => genReturnQRMut.mutate()}
                       >
-                        <QrCode className="w-3.5 h-3.5" />
+                        <QrCode />
                         {genReturnQRMut.isPending ? "Generating…" : "Generate Return QR"}
                       </Button>
                     )}
                   </div>
                 </div>
-              </div>
+              </Panel>
 
               {/* Pre-Inspection Photos */}
               {checkinPhotos.length > 0 && (
-                <div className="bg-card border border-border rounded-xl p-5">
-                  <div className="flex items-center gap-2 mb-4">
-                    <Camera className="w-4 h-4 text-primary" />
-                    <h2 className="font-bold text-sm uppercase tracking-wider">Pre-Inspection Photos</h2>
-                    <span className="text-xs text-muted-foreground ml-auto">{checkinPhotos.length} photo{checkinPhotos.length !== 1 ? "s" : ""}</span>
-                  </div>
+                <Panel title="Pre-Inspection Photos" action={<span className="text-sm text-muted-foreground">{checkinPhotos.length} photo{checkinPhotos.length !== 1 ? "s" : ""}</span>}>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {checkinPhotos.map(photo => (
-                      <a key={photo.id} href={photo.url} target="_blank" rel="noreferrer" className="group relative rounded-xl overflow-hidden border border-border bg-secondary/20 aspect-square">
-                        <img src={photo.url} alt={photo.label || "Pre-inspection"} className="w-full h-full object-cover group-hover:opacity-80 transition-opacity" />
-                        <div className="absolute bottom-0 left-0 right-0 bg-black/60 px-2 py-1 text-[10px] text-white">
+                      <a key={photo.id} href={photo.url} target="_blank" rel="noreferrer" className="flex flex-col border-2 border-maroon bg-maroon">
+                        <img src={photo.url} alt={photo.label || "Pre-inspection"} className="aspect-square w-full object-cover" />
+                        <div className="px-2 py-1 text-xs text-cream">
                           {photo.label ? photo.label.toUpperCase() : "INSPECTION"} · {new Date(photo.createdAt).toLocaleString()}
                         </div>
                       </a>
                     ))}
                   </div>
-                </div>
+                </Panel>
               )}
 
               {/* Engine hours: reefers, and rentals that have readings from an earlier trailer */}
-              {(hasEngineHours(trailer) || engineHours.length > 0) && <div className="bg-card border border-border rounded-xl p-5">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <Gauge className="w-4 h-4 text-primary" />
-                    <h2 className="font-bold text-sm uppercase tracking-wider">Engine Hours</h2>
-                  </div>
-                  {hasEngineHours(trailer) && <div className="flex items-center gap-2">
+              {(hasEngineHours(trailer) || engineHours.length > 0) && <Panel title="Engine Hours" action={hasEngineHours(trailer) && <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 text-xs gap-1.5 border-border"
                       disabled={requestHoursMut.isPending}
                       onClick={() => requestHoursMut.mutate()}
                     >
-                      <Send className="w-3 h-3" />
+                      <Send />
                       {requestHoursMut.isPending ? "Sending…" : "Request Reading"}
                     </Button>
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 text-xs gap-1.5 border-border"
                       onClick={() => setShowManualHoursForm((v) => !v)}
                     >
-                      <PlusCircle className="w-3 h-3" />
+                      <PlusCircle />
                       Manual Entry
                     </Button>
-                  </div>}
-                </div>
+                  </div>}>
 
                 {/* Manual entry form */}
                 {showManualHoursForm && (
-                  <div className="mb-4 p-3 bg-secondary/30 rounded-lg space-y-2 border border-border">
-                    <p className="text-xs text-muted-foreground">Enter the current engine hour reading from the trailer.</p>
+                  <div className={`mb-4 space-y-2 ${INSET}`}>
+                    <p className="text-sm">Enter the current engine hour reading from the trailer.</p>
                     <div className="flex items-center gap-2">
                       <Input
                         type="number"
                         min={0}
+                        aria-label="Engine hour reading"
                         placeholder="e.g. 12450"
                         value={manualReading}
                         onChange={(e) => setManualReading(e.target.value)}
-                        className="h-8 text-sm w-36"
+                        className="w-36"
                       />
-                      <span className="text-xs text-muted-foreground">hours</span>
+                      <span className="text-[0.8125rem] text-muted-foreground">hours</span>
                     </div>
                     <Textarea
+                      aria-label="Notes"
                       placeholder="Notes (optional)"
                       value={manualNotes}
                       onChange={(e) => setManualNotes(e.target.value)}
                       rows={2}
-                      className="text-sm"
                     />
                     <div className="flex gap-2">
                       <Button
                         size="sm"
-                        className="bg-primary hover:bg-primary/90 text-white"
                         disabled={manualEntryMut.isPending || !manualReading}
                         onClick={() => {
                           const val = parseInt(manualReading, 10);
@@ -905,39 +795,38 @@ export default function AdminRentalDetail() {
                 {hoursLoading ? (
                   <div className="space-y-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div>
                 ) : engineHours.length === 0 ? (
-                  <p className="text-sm text-muted-foreground italic">No engine hour readings recorded yet.</p>
+                  <p className="text-sm text-muted-foreground">No engine hour readings recorded yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {engineHours.map((entry) => (
-                      <div key={entry.id} className="flex items-start justify-between gap-3 p-3 bg-secondary/20 rounded-lg border border-border/50">
+                      <div key={entry.id} className={`flex flex-wrap items-start justify-between gap-3 ${INSET}`}>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-base">{entry.currentReading.toLocaleString()} hrs</span>
-                            <Badge className={`text-[10px] ${entry.entryType === "admin_manual" ? "bg-purple-950 border-purple-800 text-purple-300" : "bg-blue-950 border-blue-800 text-blue-300"}`}>
+                            <Badge variant={entry.entryType === "admin_manual" ? "secondary" : "info"}>
                               {entry.entryType === "admin_manual" ? "Admin" : "Renter"}
                             </Badge>
                           </div>
                           {entry.hoursUsed != null && (
-                            <div className="text-xs text-muted-foreground mt-0.5">
+                            <div className="text-[0.8125rem] text-muted-foreground mt-0.5">
                               {entry.hoursUsed} hrs used
                               {entry.calculatedCharge != null && (
-                                <span className="ml-1.5 text-amber-400 font-medium">
+                                <span className="ml-1.5 font-semibold text-warning">
                                   → ${(entry.calculatedCharge / 100).toFixed(2)} surcharge
                                 </span>
                               )}
                               {entry.stripeInvoiceItemId && (
-                                <span className="ml-1.5 text-green-400">✓ Billed</span>
+                                <span className="ml-1.5 font-semibold text-success">Billed</span>
                               )}
                             </div>
                           )}
-                          {entry.notes && <div className="text-xs text-muted-foreground mt-0.5 italic">"{entry.notes}"</div>}
-                          <div className="text-xs text-muted-foreground mt-0.5">{new Date(entry.createdAt).toLocaleString()}</div>
+                          {entry.notes && <div className="text-[0.8125rem] text-muted-foreground mt-0.5">"{entry.notes}"</div>}
+                          <div className="text-[0.8125rem] text-muted-foreground mt-0.5">{new Date(entry.createdAt).toLocaleString()}</div>
                         </div>
                         {/* Bill button */}
                         {entry.calculatedCharge != null && entry.calculatedCharge > 0 && !entry.stripeInvoiceItemId && rental?.stripeCustomerId && (
                           <Button
                             size="sm"
-                            className="h-7 text-xs bg-amber-700 hover:bg-amber-600 text-white flex-shrink-0"
                             disabled={billHoursMut.isPending}
                             onClick={() => billHoursMut.mutate(entry.id)}
                           >
@@ -948,15 +837,14 @@ export default function AdminRentalDetail() {
                     ))}
                   </div>
                 )}
-              </div>}
+              </Panel>}
             </div>
 
             {/* Right sidebar — admin controls */}
-            <div className="space-y-5">
+            <div className="min-w-0 space-y-5">
 
               {/* Status update: only the moves an admin makes by hand */}
-              {(STATUS_MOVES[rental.status]?.length ?? 0) > 0 && <div className="bg-card border border-border rounded-xl p-5">
-                <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Update Status</h2>
+              {(STATUS_MOVES[rental.status]?.length ?? 0) > 0 && <Panel title="Update Status">
                 <div className="space-y-2">
                   {[rental.status, ...STATUS_MOVES[rental.status]].map(st => {
                     const info = RENTAL_STATUS_STYLES[st];
@@ -967,10 +855,10 @@ export default function AdminRentalDetail() {
                     return (
                       <button
                         key={st}
-                        className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                        className={`min-h-11 w-full border-2 border-primary px-3 py-2 text-left text-sm font-bold transition-colors ${
                           isCurrent
-                            ? `${info.cls} opacity-100`
-                            : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground hover:bg-secondary"
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-card text-primary hover:bg-accent"
                         }`}
                         onClick={() => {
                           if (!isCurrent) {
@@ -985,15 +873,15 @@ export default function AdminRentalDetail() {
                       >
                         {info.label}
                         {isPending && !isCurrent && !needsReason && (
-                          <span className="ml-2 text-primary font-bold">← Click again to confirm</span>
+                          <span className="ml-2">← Click again to confirm</span>
                         )}
-                        {isCurrent && <span className="ml-2 opacity-60">current</span>}
+                        {isCurrent && <span className="ml-2 font-medium">(current)</span>}
                       </button>
                     );
                   })}
                   {pendingStatus === "active" && rental.status === "pending_payment" && !rental.depositPaid && (
-                    <div className="space-y-2 p-3 bg-orange-950/30 border border-orange-900 rounded-lg">
-                      <p className="text-xs text-orange-300">
+                    <div className="space-y-2 border border-l-8 border-warning bg-warning-soft p-3">
+                      <p className="text-sm">
                         The first payment of {formatCents(firstPaymentCents(rental))} has not been received. If the renter paid by check or wire, use
                         "Record offline payment" below instead. A rental activated here cannot be billed through the site until its first payment is recorded.
                       </p>
@@ -1004,7 +892,6 @@ export default function AdminRentalDetail() {
                         onChange={(e) => setActivationReason(e.target.value)}
                         rows={2}
                         maxLength={500}
-                        className="text-sm"
                       />
                       <Button
                         size="sm"
@@ -1018,36 +905,35 @@ export default function AdminRentalDetail() {
                   )}
                   {pendingStatus && (
                     <button
-                      className="w-full text-xs text-muted-foreground hover:text-foreground py-1"
+                      className="min-h-11 w-full text-sm font-semibold text-primary underline underline-offset-4"
                       onClick={() => setPendingStatus(null)}
                     >
                       Cancel
                     </button>
                   )}
                 </div>
-              </div>}
+              </Panel>}
 
               {/* Payment controls */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Payment Controls</h2>
+              <Panel title="Payment Controls">
                 <div className="space-y-3">
                   {rental.depositPaid ? (
-                    <div className="flex items-center gap-2 text-green-400 text-sm">
+                    <div className="flex items-center gap-2 font-semibold text-success">
                       <CheckCircle className="w-4 h-4" />
                       First payment recorded
                     </div>
                   ) : ["pending_payment", "active", "active_in_use"].includes(rental.status) ? (
                     <div className="space-y-2">
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-sm">
                         Card payments are recorded automatically. If one is missing, check Stripe. Record a check, wire or cash payment by hand.
                       </p>
                       <Button
                         size="sm"
-                        className="w-full bg-green-700 hover:bg-green-600 text-white gap-2"
+                        className="w-full"
                         disabled={confirmDepositMut.isPending}
                         onClick={() => confirmDepositMut.mutate(undefined)}
                       >
-                        <CreditCard className="w-4 h-4" />
+                        <CreditCard />
                         {confirmDepositMut.isPending ? "Checking…" : "Check Stripe for payment"}
                       </Button>
                       {!showOfflineForm ? (
@@ -1055,15 +941,15 @@ export default function AdminRentalDetail() {
                           Record offline payment
                         </Button>
                       ) : (
-                        <div className="space-y-2 p-3 bg-secondary/30 border border-border rounded-lg">
-                          <p className="text-xs text-muted-foreground">
+                        <div className={`space-y-2 ${INSET}`}>
+                          <p className="text-sm">
                             Confirms you received the full {formatCents(firstPaymentCents(rental))} outside Stripe. The renter's card payment page is closed, and they start monthly billing from their dashboard.
                           </p>
-                          <Input aria-label="Payment method" placeholder="Method (check, wire, cash)" maxLength={60} className="h-8 text-sm"
+                          <Input aria-label="Payment method" placeholder="Method (check, wire, cash)" maxLength={60}
                             value={offline.method} onChange={(e) => setOffline((o) => ({ ...o, method: e.target.value }))} />
-                          <Input aria-label="Payment reference" placeholder="Reference (optional, e.g. check number)" maxLength={120} className="h-8 text-sm"
+                          <Input aria-label="Payment reference" placeholder="Reference (optional, e.g. check number)" maxLength={120}
                             value={offline.reference} onChange={(e) => setOffline((o) => ({ ...o, reference: e.target.value }))} />
-                          <Input aria-label="Reason" placeholder="Reason it was not paid online" maxLength={500} className="h-8 text-sm"
+                          <Input aria-label="Reason" placeholder="Reason it was not paid online" maxLength={500}
                             value={offline.reason} onChange={(e) => setOffline((o) => ({ ...o, reason: e.target.value }))} />
                           <div className="flex gap-2">
                             <Button
@@ -1084,7 +970,7 @@ export default function AdminRentalDetail() {
                       )}
                     </div>
                   ) : (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-sm">
                       {rental.status === "pending_agreement"
                         ? "The first payment can be made once the renter signs the agreement."
                         : "No first payment was recorded for this rental."}
@@ -1094,24 +980,24 @@ export default function AdminRentalDetail() {
                   {rental.stripeCustomerId && (
                     <div className="pt-2 border-t border-border space-y-2">
                       <div>
-                        <div className="text-xs text-muted-foreground mb-0.5">Stripe Customer</div>
+                        <div className={CAPTION}>Stripe Customer</div>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs text-muted-foreground truncate">{rental.stripeCustomerId}</span>
+                          <span className="min-w-0 truncate text-sm">{rental.stripeCustomerId}</span>
                           {stripeLinks?.customer && (
-                            <a href={stripeLinks.customer} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
-                              <ExternalLink className="w-3 h-3" />
+                            <a href={stripeLinks.customer} target="_blank" rel="noreferrer" title="Open in Stripe" aria-label="Open in Stripe" className="grid h-11 w-11 shrink-0 place-items-center text-primary hover:bg-accent md:h-8 md:w-8">
+                              <ExternalLink className="h-4 w-4" />
                             </a>
                           )}
                         </div>
                       </div>
                       {rental.stripeSubscriptionId && (
                         <div>
-                          <div className="text-xs text-muted-foreground mb-0.5">Monthly Subscription</div>
+                          <div className={CAPTION}>Monthly Subscription</div>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs text-green-400 truncate">{rental.stripeSubscriptionId}</span>
+                            <span className="min-w-0 truncate text-sm text-success">{rental.stripeSubscriptionId}</span>
                             {stripeLinks?.subscription && (
-                              <a href={stripeLinks.subscription} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
-                                <ExternalLink className="w-3 h-3" />
+                              <a href={stripeLinks.subscription} target="_blank" rel="noreferrer" title="Open in Stripe" aria-label="Open in Stripe" className="grid h-11 w-11 shrink-0 place-items-center text-primary hover:bg-accent md:h-8 md:w-8">
+                              <ExternalLink className="h-4 w-4" />
                               </a>
                             )}
                           </div>
@@ -1119,12 +1005,12 @@ export default function AdminRentalDetail() {
                       )}
                       {rental.stripeDepositIntentId && (
                         <div>
-                          <div className="text-xs text-muted-foreground mb-0.5">First Payment (rent and deposit)</div>
+                          <div className={CAPTION}>First Payment (rent and deposit)</div>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-xs text-muted-foreground truncate">{rental.stripeDepositIntentId}</span>
+                            <span className="min-w-0 truncate text-sm">{rental.stripeDepositIntentId}</span>
                             {stripeLinks?.payment && (
-                              <a href={stripeLinks.payment} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
-                                <ExternalLink className="w-3 h-3" />
+                              <a href={stripeLinks.payment} target="_blank" rel="noreferrer" title="Open in Stripe" aria-label="Open in Stripe" className="grid h-11 w-11 shrink-0 place-items-center text-primary hover:bg-accent md:h-8 md:w-8">
+                              <ExternalLink className="h-4 w-4" />
                               </a>
                             )}
                           </div>
@@ -1132,9 +1018,8 @@ export default function AdminRentalDetail() {
                       )}
                       {invoiceData?.nextBillingDate && (
                         <div>
-                          <div className="text-xs text-muted-foreground mb-0.5">Next Billing Date</div>
-                          <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-primary" />
+                          <div className={CAPTION}>Next Billing Date</div>
+                          <div className="font-bold">
                             {new Date(invoiceData.nextBillingDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: COMPANY.timeZone })}
                           </div>
                         </div>
@@ -1142,12 +1027,11 @@ export default function AdminRentalDetail() {
                     </div>
                   )}
                 </div>
-              </div>
+              </Panel>
 
               {/* Admin Billing Actions */}
               {rental.stripeCustomerId && (
-                <div className="bg-card border border-border rounded-xl p-5">
-                  <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Billing Actions</h2>
+                <Panel title="Billing Actions">
                   <div className="space-y-3">
 
                     {/* One-off invoice */}
@@ -1155,38 +1039,39 @@ export default function AdminRentalDetail() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="w-full gap-2 border-border"
+                        className="w-full"
                         onClick={() => setShowInvoiceForm(true)}
                       >
-                        <PlusCircle className="w-4 h-4" />
+                        <PlusCircle />
                         Create One-Off Invoice
                       </Button>
                     ) : (
                       <div className="space-y-2">
-                        <p className="text-xs text-muted-foreground">Enter amount and description. The customer will receive an emailed Stripe invoice due in 7 days.</p>
+                        <p className="text-sm">Enter amount and description. The customer will receive an emailed Stripe invoice due in 7 days.</p>
                         <div className="flex items-center gap-1.5">
                           <span className="text-sm font-medium text-muted-foreground">$</span>
                           <Input
                             type="number"
+                            aria-label="Invoice amount in dollars"
                             min="1"
                             step="0.01"
                             placeholder="0.00"
                             value={invoiceAmount}
                             onChange={e => setInvoiceAmount(e.target.value)}
-                            className="h-8 text-sm w-28"
+                            className="w-28"
                           />
                         </div>
                         <Input
+                          aria-label="Invoice description"
                           placeholder="Description (e.g. Damage fee)"
                           value={invoiceDesc}
                           onChange={e => setInvoiceDesc(e.target.value)}
-                          className="h-8 text-sm"
                           maxLength={200}
                         />
                         <div className="flex gap-2">
                           <Button
                             size="sm"
-                            className="flex-1 bg-primary hover:bg-primary/90 text-white"
+                            className="flex-1"
                             disabled={createInvoiceMut.isPending || !invoiceAmount || !invoiceDesc}
                             onClick={() => {
                               const cents = Math.round(parseFloat(invoiceAmount) * 100);
@@ -1209,14 +1094,13 @@ export default function AdminRentalDetail() {
                     {/* Retry subscription if missing on active rental */}
                     {rental.depositPaid && !rental.stripeSubscriptionId && isLive(rental) && (
                       <div className="pt-2 border-t border-border">
-                        <div className="flex items-start gap-2 p-2 bg-orange-950/20 border border-orange-900/50 rounded-lg text-xs text-orange-300 mb-2">
-                          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                        <Notice tone="warning" className="mb-2">
                           No monthly subscription on file. Auto-creation may have failed. Retry below.
-                        </div>
+                        </Notice>
                         <Button
                           size="sm"
                           variant="outline"
-                          className="w-full gap-2 border-green-700 text-green-400 hover:text-green-300 hover:bg-green-950/20"
+                          className={`w-full ${SUCCESS_OUTLINE}`}
                           disabled={createSubMut.isPending}
                           onClick={() => createSubMut.mutate()}
                         >
@@ -1232,19 +1116,20 @@ export default function AdminRentalDetail() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="w-full gap-2 text-red-400 hover:text-red-300 hover:bg-red-950/30"
+                            className="w-full text-destructive hover:bg-danger-soft hover:text-destructive"
                             onClick={() => setCancelSubConfirm(true)}
                           >
-                            <XCircle className="w-4 h-4" />
+                            <XCircle />
                             Cancel Monthly Subscription
                           </Button>
                         ) : (
                           <div className="space-y-2">
-                            <p className="text-xs text-orange-300">This immediately cancels the subscription and stops future billing. Confirm?</p>
+                            <p className="text-sm font-semibold">This immediately cancels the subscription and stops future billing. Confirm?</p>
                             <div className="flex gap-2">
                               <Button
                                 size="sm"
-                                className="flex-1 bg-red-800 hover:bg-red-700 text-white"
+                                variant="destructive"
+                                className="flex-1"
                                 disabled={cancelSubMut.isPending}
                                 onClick={() => cancelSubMut.mutate()}
                               >
@@ -1259,95 +1144,77 @@ export default function AdminRentalDetail() {
                       </div>
                     )}
                   </div>
-                </div>
+                </Panel>
               )}
 
               {/* Communications / Email Log */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <h2 className="font-bold text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-muted-foreground" /> Communications
-                </h2>
+              <Panel title="Communications">
                 <div className="space-y-2 mb-4">
                   {account?.state === "invited" && company && (
                     <>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-sm">
                         The renter has not created their account yet.
                         {account.inviteExpiresAt ? ` Their invite ${new Date(account.inviteExpiresAt) < new Date() ? "expired" : "expires"} ${new Date(account.inviteExpiresAt).toLocaleString()}.` : ""}
                       </p>
-                      <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                      <Button size="sm" variant="outline" className="w-full" disabled={actionMut.isPending}
                         onClick={() => actionMut.mutate({ path: `/api/admin/companies/${company.id}/resend-invite`, done: "Invite sent. The new link works for 48 hours" })}>
-                        <Send className="w-3.5 h-3.5" /> Resend Invite
+                        <Send /> Resend Invite
                       </Button>
                     </>
                   )}
                   {canBeSigned(rental) && (
-                    <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                    <Button size="sm" variant="outline" className="w-full" disabled={actionMut.isPending}
                       onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/send-agreement`, done: "Agreement sent" })}>
-                      <Send className="w-3.5 h-3.5" /> {rental.agreementSentAt ? "Resend Agreement" : "Send Agreement"}
+                      <Send /> {rental.agreementSentAt ? "Resend Agreement" : "Send Agreement"}
                     </Button>
                   )}
                   {rental.status === "pending_payment" && !rental.depositPaid && (
-                    <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                    <Button size="sm" variant="outline" className="w-full" disabled={actionMut.isPending}
                       onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/send-payment-link`, done: "Payment link sent" })}>
-                      <Send className="w-3.5 h-3.5" /> Resend Payment Link
+                      <Send /> Resend Payment Link
                     </Button>
                   )}
                 </div>
                 {emailLogs.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No emails sent for this rental yet.</p>
+                  <p className="text-sm">No emails sent for this rental yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {emailLogs.map((log) => (
-                      <div key={log.id} className="text-xs border border-border rounded-lg p-3 space-y-0.5">
+                      <div key={log.id} className="space-y-0.5 border border-border bg-background p-3 text-[0.8125rem]">
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded font-semibold ${log.status === "sent" ? "bg-green-900/40 text-green-400" : log.status === "failed" ? "bg-red-900/40 text-red-400" : "bg-yellow-900/40 text-yellow-400"}`}>
-                            {log.status}
-                          </span>
-                          <span className="text-muted-foreground text-[10px] truncate">{log.template}</span>
+                          <Badge variant={log.status === "sent" ? "success" : log.status === "failed" ? "destructive" : "warning"}>{log.status}</Badge>
+                          <span className="truncate text-muted-foreground">{log.template}</span>
                         </div>
-                        <p className="text-foreground truncate leading-snug">{log.subject}</p>
+                        <p className="truncate text-sm font-semibold">{log.subject}</p>
                         {log.sender && <p className="text-muted-foreground truncate">From: {log.sender}</p>}
                         <p className="text-muted-foreground truncate">To: {log.recipient}</p>
-                        <p className="text-muted-foreground text-[10px]">{new Date(log.sentAt).toLocaleString()}</p>
-                        {log.error && <p className="text-red-400 text-[10px] truncate">Error: {log.error}</p>}
+                        <p className="text-muted-foreground">{new Date(log.sentAt).toLocaleString()}</p>
+                        {log.error && <p className="break-words font-semibold text-destructive">Error: {log.error}</p>}
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
+              </Panel>
 
               {/* Quick links */}
-              <div className="bg-card border border-border rounded-xl p-5">
-                <h2 className="font-bold text-sm uppercase tracking-wider mb-3">Quick Links</h2>
-                <div className="space-y-2 text-sm">
+              <Panel title="Quick Links">
+                <div className="-my-2 divide-y divide-border">
                   {rental.agreementUrl && (
-                    <a href={rental.agreementUrl} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-primary hover:underline">
-                      <FileText className="w-4 h-4" /> Signed Agreement
-                    </a>
+                    <a href={rental.agreementUrl} target="_blank" rel="noreferrer" className={QUICK_LINK}>Signed Agreement</a>
                   )}
                   {rental.applicationId && (
-                    <Link href={`/admin/requests/${rental.applicationId}`}>
-                      <span className="flex items-center gap-2 text-primary hover:underline cursor-pointer">
-                        <Calendar className="w-4 h-4" /> View Application
-                      </span>
-                    </Link>
+                    <Link href={`/admin/requests/${rental.applicationId}`} className={QUICK_LINK}>View Application</Link>
                   )}
                   {trailer && (
-                    <Link href={`/admin/inventory/${trailer.id}`}>
-                      <span className="flex items-center gap-2 text-primary hover:underline cursor-pointer">
-                        <Truck className="w-4 h-4" /> Manage Trailer
-                      </span>
-                    </Link>
+                    <Link href={`/admin/inventory/${trailer.id}`} className={QUICK_LINK}>Manage Trailer</Link>
                   )}
                 </div>
-              </div>
+              </Panel>
             </div>
           </div>
         )}
-      </div>
       {rental && editOpen && <EditRentalDialog rental={rental} onClose={() => setEditOpen(false)} />}
       {rental && cancelOpen && <CancelRentalDialog rental={rental} onClose={() => setCancelOpen(false)} />}
-      <Footer />
-    </div>
+    </AdminPage>
   );
 }

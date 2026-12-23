@@ -11,7 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { CheckCircle, Loader2, AlertTriangle, Lock, CreditCard, User } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { Notice, PageTitle, Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 import { COMPANY } from "@shared/constants";
 
 const registerSchema = z.object({
@@ -40,6 +42,11 @@ function serverMessage(err: Error, fallback: string): string {
     return err.message || fallback;
   }
 }
+
+// Form type: body lettering at a size that reads like a printed form.
+const LABEL = "block text-[0.9375rem] font-bold leading-snug";
+const TEXT_LINK = "font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
+const ERROR = "mt-1 text-[0.9375rem] font-bold text-destructive";
 
 interface InviteInfo {
   email: string;
@@ -110,188 +117,163 @@ export default function Register() {
 
   if (inviteLoading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
-      </div>
+      <PageShell width="narrow">
+        <Loader2 className="mx-auto mt-12 h-8 w-8 animate-spin text-primary" />
+      </PageShell>
     );
   }
 
   if (inviteError || !inviteInfo) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <div className="max-w-md w-full text-center">
-          <div className="bg-card border border-red-800 rounded-2xl p-8">
-            <AlertTriangle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-            <h1 className="text-2xl font-black mb-2 text-red-400">Invalid Invite</h1>
-            <p className="text-muted-foreground mb-6">
-              {inviteError instanceof Error ? inviteError.message : "This invite link is invalid or has expired."}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Please contact <a href={`mailto:${COMPANY.email}`} className="text-primary hover:underline">{COMPANY.email}</a> for assistance.
-            </p>
-          </div>
-        </div>
-      </div>
+      <PageShell width="narrow">
+        <PageTitle title="Invalid Invite" />
+        <Notice tone="danger" className="text-base">
+          {inviteError instanceof Error ? inviteError.message : "This invite link is invalid or has expired."}
+        </Notice>
+        <p className="mt-4">
+          Please contact <a href={`mailto:${COMPANY.email}`} className={TEXT_LINK}>{COMPANY.email}</a> for assistance.
+        </p>
+      </PageShell>
     );
   }
 
   if (done) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <div className="max-w-md w-full text-center">
-          <div className="bg-card border border-green-800 rounded-2xl p-10">
-            <CheckCircle className="w-14 h-14 text-green-400 mx-auto mb-4" />
-            <h1 className="text-2xl font-black mb-2 text-green-400">Account Created!</h1>
-            <p className="text-muted-foreground">Redirecting to your dashboard…</p>
-          </div>
-        </div>
-      </div>
+      <PageShell width="narrow">
+        <PageTitle title="Account Created!" />
+        <Notice tone="success" className="text-base">Redirecting to your dashboard…</Notice>
+      </PageShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <div className="max-w-lg w-full">
-        {/* Brand header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 mb-3">
-            <div className="w-8 h-8 bg-primary rounded-sm flex items-center justify-center">
-              <span className="text-white font-black text-xs">DL</span>
-            </div>
-            <span className="font-black text-lg tracking-tight">DELUXE LOGISTICS</span>
-          </div>
-          <h1 className="text-3xl font-black tracking-tight">Create Your Account</h1>
-          <p className="text-muted-foreground mt-2">
-            Welcome, <strong>{inviteInfo.companyName}</strong>! Complete registration to access your renter portal.
-          </p>
+    <PageShell width="narrow">
+      <PageTitle
+        title="Create Your Account"
+        lead={<>Welcome, <strong>{inviteInfo.companyName}</strong>! Complete registration to access your renter portal.</>}
+      />
+
+      <Panel>
+        {/* Email (read-only) */}
+        <div className="mb-4">
+          <Label className={`mb-1.5 ${LABEL}`}>Account Email</Label>
+          <Input value={inviteInfo.email} readOnly className="cursor-not-allowed bg-secondary md:text-base" />
         </div>
 
-        <div className="bg-card border border-border rounded-2xl p-8">
-          {/* Email (read-only) */}
-          <div className="mb-5">
-            <Label className="text-xs text-muted-foreground mb-1.5 block">Account Email</Label>
+        <form onSubmit={form.handleSubmit(d => registerMut.mutate(d))} className="space-y-4">
+          {/* Name row */}
+          <div className="grid gap-4 min-[420px]:grid-cols-2">
+            <div>
+              <Label className={`mb-1.5 ${LABEL}`}>First Name</Label>
+              <Input
+                {...form.register("firstName")}
+                placeholder="John"
+                className="md:text-base"
+              />
+              {form.formState.errors.firstName && (
+                <p className={ERROR}>{form.formState.errors.firstName.message}</p>
+              )}
+            </div>
+            <div>
+              <Label className={`mb-1.5 ${LABEL}`}>Last Name</Label>
+              <Input
+                {...form.register("lastName")}
+                placeholder="Smith"
+                className="md:text-base"
+              />
+              {form.formState.errors.lastName && (
+                <p className={ERROR}>{form.formState.errors.lastName.message}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Password */}
+          <div>
+            <Label className={`mb-1.5 ${LABEL}`}>
+              Password
+            </Label>
             <Input
-              value={inviteInfo.email}
-              readOnly
-              className="bg-muted border-border text-muted-foreground cursor-not-allowed"
+              {...form.register("password")}
+              type="password"
+              placeholder="Minimum 8 characters"
+              className="md:text-base"
             />
+            {form.formState.errors.password && (
+              <p className={ERROR}>{form.formState.errors.password.message}</p>
+            )}
           </div>
 
-          <form onSubmit={form.handleSubmit(d => registerMut.mutate(d))} className="space-y-4">
-            {/* Name row */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs text-muted-foreground mb-1.5 block">First Name</Label>
-                <Input
-                  {...form.register("firstName")}
-                  placeholder="John"
-                  className="bg-background border-border"
-                />
-                {form.formState.errors.firstName && (
-                  <p className="text-xs text-red-400 mt-1">{form.formState.errors.firstName.message}</p>
-                )}
-              </div>
-              <div>
-                <Label className="text-xs text-muted-foreground mb-1.5 block">Last Name</Label>
-                <Input
-                  {...form.register("lastName")}
-                  placeholder="Smith"
-                  className="bg-background border-border"
-                />
-                {form.formState.errors.lastName && (
-                  <p className="text-xs text-red-400 mt-1">{form.formState.errors.lastName.message}</p>
-                )}
-              </div>
-            </div>
+          <div>
+            <Label className={`mb-1.5 ${LABEL}`}>
+              Confirm Password
+            </Label>
+            <Input
+              {...form.register("confirmPassword")}
+              type="password"
+              placeholder="Repeat password"
+              className="md:text-base"
+            />
+            {form.formState.errors.confirmPassword && (
+              <p className={ERROR}>{form.formState.errors.confirmPassword.message}</p>
+            )}
+          </div>
 
-            {/* Password */}
-            <div>
-              <Label className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <Lock className="w-3 h-3" /> Password
-              </Label>
-              <Input
-                {...form.register("password")}
-                type="password"
-                placeholder="Minimum 8 characters"
-                className="bg-background border-border"
+          {/* Driver's License */}
+          <div>
+            <Label className={`mb-1.5 ${LABEL}`}>
+              Driver's License Number
+            </Label>
+            <Input
+              {...form.register("driverLicenseNumber")}
+              placeholder="e.g. WV123456789"
+              className="md:text-base"
+            />
+            {form.formState.errors.driverLicenseNumber && (
+              <p className={ERROR}>{form.formState.errors.driverLicenseNumber.message}</p>
+            )}
+          </div>
+
+          {/* Required docs note */}
+          <Notice tone="info" title="Documents required after registration:">
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              <li>Certificate of Insurance (COI) — naming Deluxe Logistics Inc.</li>
+              <li>Certificate of Authority</li>
+            </ul>
+            <p className="mt-2">You can upload these from your dashboard.</p>
+          </Notice>
+
+          {/* Age attestation */}
+          <div>
+            <div className="flex items-center">
+              <Checkbox
+                id="ageConfirmed"
+                checked={ageConfirmed}
+                onCheckedChange={v => form.setValue("ageConfirmed", v === true, { shouldValidate: true })}
+                className="h-6 w-6"
               />
-              {form.formState.errors.password && (
-                <p className="text-xs text-red-400 mt-1">{form.formState.errors.password.message}</p>
-              )}
-            </div>
-
-            <div>
-              <Label className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <Lock className="w-3 h-3" /> Confirm Password
+              <Label htmlFor="ageConfirmed" className="flex min-h-11 flex-1 cursor-pointer items-center pl-3 text-base font-semibold leading-snug">
+                I confirm that I am 18 years of age or older
               </Label>
-              <Input
-                {...form.register("confirmPassword")}
-                type="password"
-                placeholder="Repeat password"
-                className="bg-background border-border"
-              />
-              {form.formState.errors.confirmPassword && (
-                <p className="text-xs text-red-400 mt-1">{form.formState.errors.confirmPassword.message}</p>
-              )}
             </div>
+            {form.formState.errors.ageConfirmed && (
+              <p className={ERROR}>{form.formState.errors.ageConfirmed.message}</p>
+            )}
+          </div>
 
-            {/* Driver's License */}
-            <div>
-              <Label className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1.5">
-                <CreditCard className="w-3 h-3" /> Driver's License Number
-              </Label>
-              <Input
-                {...form.register("driverLicenseNumber")}
-                placeholder="e.g. WV123456789"
-                className="bg-background border-border font-mono"
-              />
-              {form.formState.errors.driverLicenseNumber && (
-                <p className="text-xs text-red-400 mt-1">{form.formState.errors.driverLicenseNumber.message}</p>
-              )}
-            </div>
-
-            {/* Required docs note */}
-            <div className="bg-blue-950/30 border border-blue-800 rounded-lg p-3 text-sm text-blue-300">
-              <p className="font-semibold mb-1">Documents required after registration:</p>
-              <ul className="space-y-0.5 text-blue-400 text-xs list-disc list-inside">
-                <li>Certificate of Insurance (COI) — naming Deluxe Logistics Inc.</li>
-                <li>Certificate of Authority</li>
-              </ul>
-              <p className="text-xs text-muted-foreground mt-2">You can upload these from your dashboard.</p>
-            </div>
-
-            {/* Age attestation */}
-            <div>
-              <div className="flex items-start gap-2.5">
-                <Checkbox
-                  id="ageConfirmed"
-                  checked={ageConfirmed}
-                  onCheckedChange={v => form.setValue("ageConfirmed", v === true, { shouldValidate: true })}
-                  className="mt-0.5"
-                />
-                <Label htmlFor="ageConfirmed" className="text-sm font-normal leading-snug cursor-pointer">
-                  I confirm that I am 18 years of age or older
-                </Label>
-              </div>
-              {form.formState.errors.ageConfirmed && (
-                <p className="text-xs text-red-400 mt-1">{form.formState.errors.ageConfirmed.message}</p>
-              )}
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-3 gap-2"
-              disabled={registerMut.isPending || !ageConfirmed}
-            >
-              {registerMut.isPending ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> Creating Account…</>
-              ) : (
-                <><User className="w-4 h-4" /> Create Account & Go to Dashboard</>
-              )}
-            </Button>
-          </form>
-        </div>
-      </div>
-    </div>
+          <Button
+            type="submit"
+            size="lg"
+            className="h-auto min-h-14 w-full whitespace-normal px-4 py-2 leading-[1.1]"
+            disabled={registerMut.isPending || !ageConfirmed}
+          >
+            {registerMut.isPending ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> Creating Account…</>
+            ) : (
+              "Create Account & Go to Dashboard"
+            )}
+          </Button>
+        </form>
+      </Panel>
+    </PageShell>
   );
 }

@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { useLocation, useParams } from "wouter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Notice, PageTitle } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
@@ -27,30 +28,24 @@ export default function VerifyEmailPage() {
   }, [user?.id, isLoading, navigate, mutate]);
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Confirm your email</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {isSuccess ? (
-            <p className="flex items-start gap-2 text-sm">
-              <CheckCircle2 className="w-5 h-5 text-green-500 flex-shrink-0" />
-              Your email is confirmed. Your applications and rentals are on your dashboard.
-            </p>
-          ) : isError ? (
-            <p className="flex items-start gap-2 text-sm">
-              <AlertCircle className="w-5 h-5 text-destructive flex-shrink-0" />
-              {serverMessage(error, "This link could not be confirmed. Please try again.")}
-            </p>
-          ) : (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="w-4 h-4 animate-spin" /> Confirming…
-            </p>
-          )}
-          {(isSuccess || isError) && <Button onClick={() => navigate("/dashboard")}>Go to your dashboard</Button>}
-        </CardContent>
-      </Card>
-    </div>
+    <PageShell width="narrow">
+      <PageTitle title="Confirm your email" />
+      <div className="space-y-4">
+        {isSuccess ? (
+          <Notice tone="success" className="text-base">
+            Your email is confirmed. Your applications and rentals are on your dashboard.
+          </Notice>
+        ) : isError ? (
+          <Notice tone="danger" className="text-base">
+            {serverMessage(error, "This link could not be confirmed. Please try again.")}
+          </Notice>
+        ) : (
+          <p className="flex items-center gap-2 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" /> Confirming…
+          </p>
+        )}
+        {(isSuccess || isError) && <Button size="lg" onClick={() => navigate("/dashboard")}>Go to your dashboard</Button>}
+      </div>
+    </PageShell>
   );
 }

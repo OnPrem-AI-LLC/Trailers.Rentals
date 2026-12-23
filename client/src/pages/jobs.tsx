@@ -3,8 +3,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
+import { Notice, PageTitle, Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,18 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import type { JobListing } from "@shared/schema";
-import {
-  Truck,
-  MapPin,
-  Clock,
-  DollarSign,
-  CheckCircle,
-  ChevronDown,
-  Loader2,
-  BadgeCheck,
-  Briefcase,
-  ArrowRight,
-} from "lucide-react";
+import { ChevronDown, Loader2 } from "lucide-react";
 
 const US_STATES = [
   "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME",
@@ -89,6 +78,23 @@ function serverMessage(err: Error, fallback: string): string {
 }
 
 type FormValues = z.infer<typeof formSchema>;
+
+/** Lettered head over a heavy rule, then a dashed list. */
+function Sheet({ title, items }: { title: string; items: readonly string[] }) {
+  return (
+    <div className="min-w-0">
+      <h2 className="lettering border-b-[3px] border-maroon pb-1.5 text-[1.8125rem]">{title}</h2>
+      <ul className="mt-1.5 text-[1.0625rem]">
+        {items.map((line) => (
+          <li key={line} className="flex gap-2.5 py-1.5 leading-snug">
+            <span aria-hidden="true" className="mt-2.5 h-[3px] w-[18px] shrink-0 bg-rule" />
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export default function Jobs() {
   const { toast } = useToast();
@@ -153,405 +159,314 @@ export default function Jobs() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
-
-      {/* Hero */}
-      <section className="relative px-4 sm:px-6 lg:px-8 pt-14 pb-16 overflow-hidden">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 80% 60% at 50% -10%, hsl(352 65% 20% / 0.35), transparent)",
-          }}
-        />
-        <div className="max-w-5xl mx-auto relative">
-          <div className="flex items-center gap-2 mb-5">
-            <div className="w-8 h-px bg-primary" />
-            <span className="text-xs font-bold uppercase tracking-[0.25em] text-primary">
-              Now Hiring
-            </span>
-          </div>
-          <h1 className="text-5xl sm:text-6xl font-black leading-none tracking-tight mb-5">
-            Drive for{" "}
-            <span className="text-primary">Deluxe.</span>
-          </h1>
-          <p className="text-lg text-muted-foreground max-w-xl mb-8 leading-relaxed">
-            We're looking for professional Class A CDL drivers who take pride in their work.
-            Good equipment, fair pay, and a company that treats you like a professional.
-          </p>
-          <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-primary" />
-              Inwood / Martinsburg, WV area
-            </div>
-            <div className="flex items-center gap-2">
-              <Truck className="w-4 h-4 text-primary" />
-              OTR & Regional routes
-            </div>
-            <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-primary" />
-              Full-time positions
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div className="h-px bg-border mx-4 sm:mx-8 lg:mx-16" />
+    <PageShell>
+      <PageTitle
+        className="mb-4"
+        kicker="Now Hiring"
+        title="Drive for Deluxe."
+        lead="We're looking for professional Class A CDL drivers who take pride in their work. Good equipment, fair pay, and a company that treats you like a professional."
+      />
+      <ul className="lettering flex flex-wrap gap-x-8 gap-y-2 text-[1.375rem] !leading-[1.1] text-heading">
+        <li>Inwood / Martinsburg, WV area</li>
+        <li>OTR & Regional routes</li>
+        <li>Full-time positions</li>
+      </ul>
 
       {/* Dynamic job listings */}
       {(listingsLoading || listings.length > 0) && (
-        <section className="py-14 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-5xl mx-auto">
-            <h2 className="text-2xl font-black mb-1">Open Positions</h2>
-            <p className="text-muted-foreground text-sm mb-8">
-              Click a position to apply. Don't see what you're looking for?{" "}
-              <button
-                onClick={() => applyNow()}
-                className="text-primary underline underline-offset-2 hover:no-underline"
-              >
-                Submit a general application
-              </button>
-              .
-            </p>
+        <section className="mt-9">
+          <h2 className="border-b-[3px] border-maroon pb-2 text-[clamp(1.375rem,3vw,1.75rem)] leading-[1.15]">Open Positions</h2>
+          <p className="mb-5 mt-3 text-[1.0625rem]">
+            Click a position to apply. Don't see what you're looking for?{" "}
+            <button
+              type="button"
+              onClick={() => applyNow()}
+              className="font-bold text-primary underline underline-offset-4 hover:decoration-2"
+            >
+              Submit a general application
+            </button>
+            .
+          </p>
 
-            {listingsLoading ? (
-              <div className="space-y-3">
-                {[...Array(3)].map((_, i) => (
-                  <Skeleton key={i} className="h-24 w-full rounded-xl" />
-                ))}
-              </div>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-4">
-                {listings.map((listing) => (
-                  <div
-                    key={listing.id}
-                    className="bg-card border border-border rounded-xl p-6 flex flex-col gap-4 hover:border-primary/50 transition-colors group"
-                  >
-                    <div className="flex-1">
-                      <div className="flex items-start gap-3 mb-2">
-                        <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                          <Briefcase className="w-4 h-4 text-primary" />
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-foreground leading-tight">{listing.title}</h3>
-                          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-3 h-3" />{listing.location}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Clock className="w-3 h-3" />{TYPE_LABEL[listing.type] ?? listing.type}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <p className="text-sm text-muted-foreground line-clamp-3 leading-relaxed">
-                        {listing.description}
-                      </p>
-                    </div>
-                    <Button
-                      onClick={() => applyNow(listing)}
-                      className="w-full bg-primary hover:bg-primary/90 text-white font-bold gap-2 group-hover:gap-3 transition-all"
-                    >
-                      Apply Now <ArrowRight className="w-4 h-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {listingsLoading ? (
+            <div className="grid gap-5 sm:grid-cols-2" aria-busy="true">
+              {[...Array(2)].map((_, i) => (
+                <Skeleton key={i} className="h-44 w-full" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid gap-5 sm:grid-cols-2">
+              {listings.map((listing) => (
+                <Panel key={listing.id} className="flex flex-col">
+                  <h3 className="break-words font-label text-[1.8125rem] font-normal leading-[1.05] tracking-[0.02em]">{listing.title}</h3>
+                  <p className="mt-1 font-semibold">{listing.location} · {TYPE_LABEL[listing.type] ?? listing.type}</p>
+                  <p className="mb-4 mt-2 line-clamp-3 flex-1 leading-relaxed">{listing.description}</p>
+                  <Button onClick={() => applyNow(listing)} className="w-full">Apply Now</Button>
+                </Panel>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
-      {(listingsLoading || listings.length > 0) && (
-        <div className="h-px bg-border mx-4 sm:mx-8 lg:mx-16" />
-      )}
+      {/* Requirements + benefits */}
+      <div className="mt-9 grid gap-x-12 gap-y-7 md:grid-cols-2">
+        <Sheet title="Requirements" items={REQUIREMENTS} />
+        <Sheet title="What We Offer" items={BENEFITS} />
+      </div>
 
-      {/* Requirements + Benefits */}
-      <section className="py-14 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-5xl mx-auto">
-          <div className="grid md:grid-cols-2 gap-10 mb-14">
-            <div>
-              <h2 className="text-xl font-black mb-5">Requirements</h2>
-              <ul className="space-y-3">
-                {REQUIREMENTS.map((req) => (
-                  <li key={req} className="flex items-start gap-3 text-sm text-foreground">
-                    <CheckCircle className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
-                    {req}
-                  </li>
-                ))}
-              </ul>
+      {/* Application form */}
+      <div ref={formRef} className="mt-10 scroll-mt-20">
+        {submitted ? (
+          <Panel className="text-center">
+            <div role="status" className="py-6">
+              <h2 className="text-[1.75rem] leading-tight">Application Submitted!</h2>
+              <p className="mx-auto mt-2 max-w-lg text-[1.0625rem]">
+                We've received your application and sent a confirmation to your email. We review every
+                application and will be in touch within 2 business days if you're a strong fit.
+              </p>
             </div>
-            <div>
-              <h2 className="text-xl font-black mb-5">What We Offer</h2>
-              <ul className="space-y-3">
-                {BENEFITS.map((b) => (
-                  <li key={b} className="flex items-start gap-3 text-sm text-foreground">
-                    <DollarSign className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
-                    {b}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* Application form */}
-          <div ref={formRef}>
-            {submitted ? (
-              <div className="bg-card border border-border rounded-xl p-10 text-center">
-                <BadgeCheck className="w-14 h-14 text-primary mx-auto mb-4" />
-                <h2 className="text-2xl font-black mb-2">Application Submitted!</h2>
-                <p className="text-muted-foreground text-sm max-w-md mx-auto">
-                  We've received your application and sent a confirmation to your email. We review every
-                  application and will be in touch within 2 business days if you're a strong fit.
-                </p>
+          </Panel>
+        ) : (
+          <div className="border-2 border-maroon bg-card">
+            {/* Collapsed CTA header */}
+            <button
+              type="button"
+              onClick={() => setFormOpen((o) => !o)}
+              aria-expanded={formOpen}
+              className="band flex w-full items-center justify-between gap-4 p-5 text-left hover:text-gilt sm:px-7"
+            >
+              <div className="min-w-0">
+                <h2 className="break-words text-[clamp(1.375rem,3vw,1.875rem)] leading-[1.15]">
+                  {selectedListing ? `Apply: ${selectedListing.title}` : "Ready to Apply?"}
+                </h2>
+                <span className="mt-1 block text-[1.0625rem]">
+                  {selectedListing
+                    ? `${selectedListing.location} · ${TYPE_LABEL[selectedListing.type] ?? selectedListing.type}`
+                    : "Fill out the form below — takes about 3 minutes."}
+                </span>
               </div>
-            ) : (
-              <div className="bg-card border border-border rounded-xl overflow-hidden">
-                {/* Collapsed CTA header */}
-                <button
-                  onClick={() => setFormOpen((o) => !o)}
-                  className="w-full flex items-center justify-between p-8 text-left hover:bg-muted/30 transition-colors"
-                >
-                  <div>
-                    <h2 className="text-2xl font-black mb-1">
-                      {selectedListing ? `Apply: ${selectedListing.title}` : "Ready to Apply?"}
-                    </h2>
-                    <p className="text-muted-foreground text-sm">
-                      {selectedListing
-                        ? `${selectedListing.location} · ${TYPE_LABEL[selectedListing.type] ?? selectedListing.type}`
-                        : "Fill out the form below — takes about 3 minutes."}
-                    </p>
-                  </div>
-                  <ChevronDown
-                    className={`w-6 h-6 text-muted-foreground transition-transform ${formOpen ? "rotate-180" : ""}`}
-                  />
-                </button>
+              <ChevronDown aria-hidden="true" className={`h-7 w-7 shrink-0 text-gilt ${formOpen ? "rotate-180" : ""}`} />
+            </button>
 
-                {formOpen && (
-                  <div className="px-8 pb-8 border-t border-border">
-                    {selectedListing && (
-                      <div className="mt-6 mb-2 px-4 py-3 bg-primary/5 border border-primary/20 rounded-lg text-sm">
-                        <span className="font-semibold text-primary">Applying for:</span>{" "}
-                        <span className="text-foreground">{selectedListing.title}</span>
-                        <span className="text-muted-foreground"> · {selectedListing.location}</span>
-                        <button
-                          onClick={() => setSelectedListing(null)}
-                          className="ml-3 text-xs text-muted-foreground underline hover:no-underline"
-                        >
-                          Switch to general application
-                        </button>
-                      </div>
-                    )}
-                    <Form {...form}>
-                      <form onSubmit={form.handleSubmit(onSubmit)} className="mt-8 space-y-8">
+            {formOpen && (
+              <div className="px-4 pb-7 sm:px-7">
+                {selectedListing && (
+                  <Notice className="mt-6">
+                    <span className="font-bold">Applying for:</span> {selectedListing.title} · {selectedListing.location}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedListing(null)}
+                      className="flex min-h-11 items-center font-bold text-primary underline underline-offset-4 hover:decoration-2"
+                    >
+                      Switch to general application
+                    </button>
+                  </Notice>
+                )}
+                <Form {...form}>
+                  <form onSubmit={form.handleSubmit(onSubmit)} className="mt-7 space-y-8">
 
-                        {/* Personal Info */}
-                        <div>
-                          <h3 className="text-sm font-bold uppercase tracking-widest text-primary mb-4">Personal Information</h3>
-                          <div className="grid sm:grid-cols-2 gap-4">
-                            <FormField control={form.control} name="fullName" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Full Name *</FormLabel>
-                                <FormControl><Input placeholder="John Smith" {...field} /></FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="email" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Email *</FormLabel>
-                                <FormControl><Input type="email" placeholder="john@email.com" {...field} /></FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="phone" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Phone *</FormLabel>
-                                <FormControl><Input placeholder="(304) 555-0100" {...field} /></FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="desiredPosition" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Desired Position</FormLabel>
-                                <Select onValueChange={field.onChange} value={field.value ?? ""}>
-                                  <FormControl>
-                                    <SelectTrigger>
-                                      <SelectValue placeholder="Select position" />
-                                    </SelectTrigger>
-                                  </FormControl>
-                                  <SelectContent>
-                                    <SelectItem value="otr">OTR (Over the Road)</SelectItem>
-                                    <SelectItem value="regional">Regional</SelectItem>
-                                    <SelectItem value="local">Local</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                          </div>
-                        </div>
-
-                        {/* CDL Info */}
-                        <div>
-                          <h3 className="text-sm font-bold uppercase tracking-widest text-primary mb-4">CDL Information</h3>
-                          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                            <FormField control={form.control} name="cdlClass" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>CDL Class *</FormLabel>
-                                <Select onValueChange={field.onChange} value={field.value}>
-                                  <FormControl>
-                                    <SelectTrigger>
-                                      <SelectValue placeholder="Class" />
-                                    </SelectTrigger>
-                                  </FormControl>
-                                  <SelectContent>
-                                    <SelectItem value="A">Class A</SelectItem>
-                                    <SelectItem value="B">Class B</SelectItem>
-                                    <SelectItem value="C">Class C</SelectItem>
-                                  </SelectContent>
-                                </Select>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="cdlState" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Issuing State *</FormLabel>
-                                <Select onValueChange={field.onChange} value={field.value}>
-                                  <FormControl>
-                                    <SelectTrigger>
-                                      <SelectValue placeholder="State" />
-                                    </SelectTrigger>
-                                  </FormControl>
-                                  <SelectContent>
-                                    {US_STATES.map((s) => (
-                                      <SelectItem key={s} value={s}>{s}</SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="cdlNumber" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>CDL Number *</FormLabel>
-                                <FormControl><Input placeholder="123456789" {...field} /></FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="yearsExperience" render={({ field }) => (
-                              <FormItem>
-                                <FormLabel>Years Experience *</FormLabel>
-                                <FormControl><Input type="number" min={0} max={60} {...field} /></FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )} />
-                          </div>
-                        </div>
-
-                        {/* Endorsements */}
-                        <div>
-                          <h3 className="text-sm font-bold uppercase tracking-widest text-primary mb-4">Endorsements &amp; Credentials</h3>
-                          <div className="flex flex-wrap gap-6">
-                            <FormField control={form.control} name="hasTwic" render={({ field }) => (
-                              <FormItem className="flex items-center gap-2 space-y-0">
-                                <FormControl>
-                                  <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                                </FormControl>
-                                <FormLabel className="font-normal cursor-pointer">TWIC Card</FormLabel>
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="hasHazmat" render={({ field }) => (
-                              <FormItem className="flex items-center gap-2 space-y-0">
-                                <FormControl>
-                                  <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                                </FormControl>
-                                <FormLabel className="font-normal cursor-pointer">Hazmat Endorsement</FormLabel>
-                              </FormItem>
-                            )} />
-                            <FormField control={form.control} name="hasTanker" render={({ field }) => (
-                              <FormItem className="flex items-center gap-2 space-y-0">
-                                <FormControl>
-                                  <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                                </FormControl>
-                                <FormLabel className="font-normal cursor-pointer">Tanker Endorsement</FormLabel>
-                              </FormItem>
-                            )} />
-                          </div>
-                        </div>
-
-                        {/* References + Cover Letter */}
-                        <div className="grid sm:grid-cols-2 gap-4">
-                          <FormField control={form.control} name="references" render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>References</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Name, company, phone — one per line"
-                                  className="min-h-[120px] resize-none"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )} />
-                          <FormField control={form.control} name="coverLetter" render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Brief Introduction</FormLabel>
-                              <FormControl>
-                                <Textarea
-                                  placeholder="Tell us a bit about yourself and why you want to drive for Deluxe..."
-                                  className="min-h-[120px] resize-none"
-                                  {...field}
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )} />
-                        </div>
-
-                        {/* Age attestation */}
-                        <FormField control={form.control} name="ageConfirmed" render={({ field }) => (
+                    {/* Personal Info */}
+                    <div>
+                      <h3 className="lettering mb-4 border-b border-maroon pb-1.5 text-2xl">Personal Information</h3>
+                      <div className="grid sm:grid-cols-2 gap-4">
+                        <FormField control={form.control} name="fullName" render={({ field }) => (
                           <FormItem>
-                            <div className="flex items-start gap-2.5">
-                              <FormControl>
-                                <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} className="mt-0.5" />
-                              </FormControl>
-                              <FormLabel className="font-normal cursor-pointer leading-snug">
-                                I confirm that I am 18 years of age or older
-                              </FormLabel>
-                            </div>
+                            <FormLabel>Full Name *</FormLabel>
+                            <FormControl><Input placeholder="John Smith" {...field} /></FormControl>
                             <FormMessage />
                           </FormItem>
                         )} />
+                        <FormField control={form.control} name="email" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Email *</FormLabel>
+                            <FormControl><Input type="email" placeholder="john@email.com" {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="phone" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Phone *</FormLabel>
+                            <FormControl><Input placeholder="(304) 555-0100" {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="desiredPosition" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Desired Position</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value ?? ""}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Select position" />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectItem value="otr">OTR (Over the Road)</SelectItem>
+                                <SelectItem value="regional">Regional</SelectItem>
+                                <SelectItem value="local">Local</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                      </div>
+                    </div>
 
-                        <Button
-                          type="submit"
-                          size="lg"
-                          disabled={submitMut.isPending || !ageConfirmed}
-                          className="bg-primary hover:bg-primary/90 text-white font-bold gap-2 h-12 px-10"
-                        >
-                          {submitMut.isPending ? (
-                            <><Loader2 className="w-4 h-4 animate-spin" /> Submitting…</>
-                          ) : (
-                            <><Truck className="w-5 h-5" /> Submit Application</>
-                          )}
-                        </Button>
-                        <p className="text-xs text-muted-foreground">
-                          We'll respond within 2 business days. No spam, ever.
-                        </p>
-                      </form>
-                    </Form>
-                  </div>
-                )}
+                    {/* CDL Info */}
+                    <div>
+                      <h3 className="lettering mb-4 border-b border-maroon pb-1.5 text-2xl">CDL Information</h3>
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <FormField control={form.control} name="cdlClass" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>CDL Class *</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Class" />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectItem value="A">Class A</SelectItem>
+                                <SelectItem value="B">Class B</SelectItem>
+                                <SelectItem value="C">Class C</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="cdlState" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Issuing State *</FormLabel>
+                            <Select onValueChange={field.onChange} value={field.value}>
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue placeholder="State" />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                {US_STATES.map((s) => (
+                                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="cdlNumber" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>CDL Number *</FormLabel>
+                            <FormControl><Input placeholder="123456789" {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="yearsExperience" render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Years Experience *</FormLabel>
+                            <FormControl><Input type="number" min={0} max={60} {...field} /></FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )} />
+                      </div>
+                    </div>
+
+                    {/* Endorsements */}
+                    <div>
+                      <h3 className="lettering mb-4 border-b border-maroon pb-1.5 text-2xl">Endorsements &amp; Credentials</h3>
+                      <div className="flex flex-wrap gap-x-7">
+                        <FormField control={form.control} name="hasTwic" render={({ field }) => (
+                          <FormItem className="flex min-h-11 items-center gap-2.5 space-y-0">
+                            <FormControl>
+                              <Checkbox checked={field.value} onCheckedChange={field.onChange} />
+                            </FormControl>
+                            <FormLabel className="flex min-h-11 cursor-pointer items-center text-base">TWIC Card</FormLabel>
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="hasHazmat" render={({ field }) => (
+                          <FormItem className="flex min-h-11 items-center gap-2.5 space-y-0">
+                            <FormControl>
+                              <Checkbox checked={field.value} onCheckedChange={field.onChange} />
+                            </FormControl>
+                            <FormLabel className="flex min-h-11 cursor-pointer items-center text-base">Hazmat Endorsement</FormLabel>
+                          </FormItem>
+                        )} />
+                        <FormField control={form.control} name="hasTanker" render={({ field }) => (
+                          <FormItem className="flex min-h-11 items-center gap-2.5 space-y-0">
+                            <FormControl>
+                              <Checkbox checked={field.value} onCheckedChange={field.onChange} />
+                            </FormControl>
+                            <FormLabel className="flex min-h-11 cursor-pointer items-center text-base">Tanker Endorsement</FormLabel>
+                          </FormItem>
+                        )} />
+                      </div>
+                    </div>
+
+                    {/* References + Cover Letter */}
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <FormField control={form.control} name="references" render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>References</FormLabel>
+                          <FormControl>
+                            <Textarea
+                              placeholder="Name, company, phone — one per line"
+                              className="min-h-[120px] resize-none"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )} />
+                      <FormField control={form.control} name="coverLetter" render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Brief Introduction</FormLabel>
+                          <FormControl>
+                            <Textarea
+                              placeholder="Tell us a bit about yourself and why you want to drive for Deluxe..."
+                              className="min-h-[120px] resize-none"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )} />
+                    </div>
+
+                    {/* Age attestation */}
+                    <FormField control={form.control} name="ageConfirmed" render={({ field }) => (
+                      <FormItem>
+                        <div className="flex min-h-11 items-center gap-2.5">
+                          <FormControl>
+                            <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+                          </FormControl>
+                          <FormLabel className="flex min-h-11 cursor-pointer items-center text-base leading-snug">
+                            I confirm that I am 18 years of age or older
+                          </FormLabel>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    )} />
+
+                    <Button
+                      type="submit"
+                      size="lg"
+                      disabled={submitMut.isPending || !ageConfirmed}
+                      className="w-full sm:w-auto"
+                    >
+                      {submitMut.isPending ? (
+                        <><Loader2 className="animate-spin" /> Submitting…</>
+                      ) : (
+                        "Submit Application"
+                      )}
+                    </Button>
+                    <p className="text-[0.9375rem] text-muted-foreground">
+                      We'll respond within 2 business days. No spam, ever.
+                    </p>
+                  </form>
+                </Form>
               </div>
             )}
           </div>
-        </div>
-      </section>
-
-      <Footer />
-    </div>
+        )}
+      </div>
+    </PageShell>
   );
 }

@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useLocation, Link } from "wouter";
+import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, Clock, CheckCircle, AlertCircle } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { Band, Panel, PinstripeRule, PricePlate, RentButton, SectionHeading, SectionLink, UnitTag } from "@/components/brand";
 import TrailerGallery from "@/components/trailer-gallery";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
@@ -13,6 +14,8 @@ import { formatTrailerAlt } from "@shared/trailer-format";
 import { trailerTitle } from "@shared/seo";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
+
+const column = "mx-auto max-w-[1200px] px-5";
 
 export default function TrailerDetail() {
   const { id } = useParams();
@@ -32,13 +35,15 @@ export default function TrailerDetail() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="flex min-h-screen flex-col">
         <Header />
-        <div className="max-w-4xl mx-auto w-full px-4 py-12 space-y-6">
-          <Skeleton className="h-[360px] w-full rounded-xl" />
-          <Skeleton className="h-8 w-1/2" />
-          <Skeleton className="h-4 w-1/3" />
-        </div>
+        <main className={`${column} grid w-full flex-1 gap-x-10 gap-y-5 py-7 lg:grid-cols-2`} aria-busy="true">
+          <Skeleton className="aspect-[4/3] w-full border-4 border-maroon max-lg:order-last" />
+          <div className="space-y-4">
+            <Skeleton className="h-12 w-3/4" />
+            <Skeleton className="h-52 w-full" />
+          </div>
+        </main>
         <Footer />
       </div>
     );
@@ -46,152 +51,140 @@ export default function TrailerDetail() {
 
   if (isError || !trailer) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
+      <div className="flex min-h-screen flex-col">
         <Header />
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center space-y-4">
-            <AlertCircle className="w-12 h-12 text-destructive mx-auto" />
-            <h2 className="text-xl font-bold">This unit isn't listed right now</h2>
-            <p className="text-muted-foreground text-sm">It may have been rented or taken in for service.</p>
-            <Link href="/#trailers">
-              <Button variant="outline">See available trailers</Button>
-            </Link>
-          </div>
-        </div>
+        <main className="mx-auto w-full max-w-2xl flex-1 px-5 py-12">
+          <Panel className="text-center">
+            <h2 className="text-[1.75rem] leading-tight">This unit isn't listed right now</h2>
+            <p className="mb-5 mt-2 text-[1.0625rem]">It may have been rented or taken in for service.</p>
+            <RentButton href="/#trailers">See available trailers</RentButton>
+          </Panel>
+        </main>
         <Footer />
       </div>
     );
   }
 
   const isAvailable = trailer.status === "available";
+  const isReefer = trailer.type === "reefer";
   const features = trailer.features;
   const name = formatTrailerName(trailer);
-
+  const facts = [
+    trailer.vinLast6 ? `VIN ending ${trailer.vinLast6}` : null,
+    trailer.location,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const rent = () => navigate(`/apply/${trailer.id}`);
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="flex min-h-screen flex-col">
       <Header />
 
-      <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-        {/* Back */}
-        <Link href="/">
-          <Button variant="ghost" size="sm" className="text-muted-foreground gap-2 mb-6 -ml-1">
-            <ArrowLeft className="w-4 h-4" />
-            All trailers
-          </Button>
-        </Link>
+      <main className="flex-1">
+      <div className={`${column} pb-10 pt-2`}>
+        <SectionLink href="/" className="mb-1 inline-flex min-h-11 items-center gap-2 font-bold text-primary underline-offset-4 hover:underline">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          All trailers
+        </SectionLink>
 
-        <div className="grid lg:grid-cols-2 gap-10">
-          {/* Photos */}
-          <TrailerGallery photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
-
-          {/* Details */}
-          <div className="space-y-6">
-            <div>
-              <div className="flex items-center gap-3 mb-2">
-                <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
-                  trailer.type === "reefer" ? "bg-blue-950 text-blue-400" : "bg-red-950 text-red-400"
-                }`}>
-                  {formatTypeLabel(trailer.type)}
-                </span>
-                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                  isAvailable ? "bg-green-950 text-green-400" : "bg-yellow-950 text-yellow-400"
-                }`}>
-                  {isAvailable ? "Available" : trailer.status}
-                </span>
+        {/* Phone: name, price and rent button, then the photos. Desktop: photos on the left. */}
+        <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2 lg:grid-rows-[auto_auto_1fr]">
+          <div className="min-w-0">
+            <div className="flex items-start gap-3.5">
+              <UnitTag unit={trailer.unitNumber} />
+              <div className="min-w-0">
+                <h1 className="break-words text-[clamp(1.5rem,3.2vw,2.375rem)] leading-[1.1]">{name}</h1>
+                {facts && <p className="mt-1 text-[0.9375rem] text-muted-foreground">{facts}</p>}
               </div>
+            </div>
+            <PinstripeRule className="mt-3" />
+          </div>
 
-              <h1 className="text-3xl font-black tracking-tight">{name}</h1>
+          <PricePlate
+            as="p"
+            label={formatTypeLabel(trailer.type)}
+            price={formatPrice(trailer.priceMonthly)}
+            per="a month"
+            action={
+              isAvailable ? (
+                <Button variant="rent" size="xl" className="w-full" onClick={rent} disabled={authLoading}>
+                  Rent this trailer
+                </Button>
+              ) : (
+                <Button size="xl" className="w-full" variant="outline" disabled>
+                  Currently Unavailable
+                </Button>
+              )
+            }
+          />
 
-              {(trailer.unitNumber || trailer.vinLast6 || trailer.location) && (
-                <p className="text-sm text-muted-foreground font-mono mt-1">
-                  {[
-                    trailer.unitNumber ? `Unit ${trailer.unitNumber}` : null,
-                    trailer.vinLast6 ? `VIN ending ${trailer.vinLast6}` : null,
-                    trailer.location,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
+          <div className="min-w-0 lg:col-start-1 lg:row-span-3 lg:row-start-1">
+            <TrailerGallery photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
+          </div>
+
+          <div className="min-w-0 space-y-6">
+            <div className="space-y-3">
+              <p className="text-center font-semibold">Application typically reviewed within 24 hours</p>
+              {isAvailable && !authLoading && !user && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => navigate(`/login?redirect=/trailers/${trailer.id}`)}
+                >
+                  Sign In to Rent This Trailer
+                </Button>
               )}
             </div>
 
-            {/* Pricing */}
-            <div className="bg-card border border-border rounded-lg p-5 space-y-2">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-4xl font-black">{formatPrice(trailer.priceMonthly)}</span>
-                <span className="text-muted-foreground text-base">/month</span>
-              </div>
-              {trailer.type === "reefer" && (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Clock className="w-4 h-4" />
+            <div className="border-y border-maroon py-3">
+              {isReefer && (
+                <p className="text-[1.0625rem] font-bold">
                   {trailer.engineHourRate
                     ? `+ ${formatPrice(trailer.engineHourRate)} per reefer engine hour (billed separately)`
                     : "Reefer engine hours included"}
-                </div>
+                </p>
               )}
-              <p className="text-xs text-muted-foreground border-t border-border pt-2 mt-2">
-                No mileage fees · {trailer.type === "reefer" ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
+              <p className="leading-relaxed">
+                No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
               </p>
             </div>
 
-            {/* Description */}
-            {trailer.description && (
-              <p className="text-muted-foreground text-sm leading-relaxed">{trailer.description}</p>
-            )}
+            {trailer.description && <p className="text-[1.0625rem] leading-relaxed">{trailer.description}</p>}
 
-            {/* Features */}
             {features.length > 0 && (
               <div>
-                <h3 className="text-sm font-semibold mb-2 text-muted-foreground uppercase tracking-wider">
-                  Features
-                </h3>
-                <ul className="space-y-1.5">
+                <h3 className="lettering border-b-[3px] border-maroon pb-1.5 text-[1.625rem]">Features</h3>
+                <ul className="mt-1.5 text-[1.0625rem]">
                   {features.map((f, i) => (
-                    <li key={i} className="flex items-center gap-2 text-sm text-foreground">
-                      <CheckCircle className="w-4 h-4 text-primary flex-shrink-0" />
+                    <li key={i} className="flex gap-2.5 py-1.5 leading-snug">
+                      <span aria-hidden="true" className="mt-2.5 h-[3px] w-[18px] shrink-0 bg-rule" />
                       {f}
                     </li>
                   ))}
                 </ul>
               </div>
             )}
-
-            {/* CTA */}
-            {isAvailable ? (
-              <div className="space-y-3">
-                <Button
-                  size="lg"
-                  className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12"
-                  onClick={() => navigate(`/apply/${trailer.id}`)}
-                  disabled={authLoading}
-                >
-                  Apply to Rent This Trailer
-                </Button>
-                {!authLoading && !user && (
-                  <Button
-                    size="lg"
-                    variant="outline"
-                    className="w-full h-12 font-bold"
-                    onClick={() => navigate(`/login?redirect=/trailers/${trailer.id}`)}
-                  >
-                    Sign In to Rent This Trailer
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <Button size="lg" className="w-full" variant="outline" disabled>
-                Currently Unavailable
-              </Button>
-            )}
-            <p className="text-xs text-center text-muted-foreground">
-              Application typically reviewed within 24 hours
-            </p>
           </div>
         </div>
       </div>
 
-      <Footer />
+      {isAvailable && (
+        <Band>
+          <SectionHeading title={name} />
+          <div className="mx-auto max-w-xl text-center">
+            <p className="mb-3 font-label text-[1.6875rem] leading-tight tracking-[0.03em]">
+              <span className="font-display tracking-normal">{formatPrice(trailer.priceMonthly)}</span> a month
+            </p>
+            <Button variant="rent" size="xl" className="min-h-[66px] w-full text-[2.125rem]" onClick={rent} disabled={authLoading}>
+              Rent this trailer
+            </Button>
+          </div>
+        </Band>
+      )}
+      </main>
+
+      <Footer rule={!isAvailable} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { useLocation, Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { AdminPage, EmptyState, RULED } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,17 +18,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Briefcase,
-  MapPin,
-  Plus,
-  Pencil,
-  Trash2,
-  ArrowLeft,
-  Loader2,
-  ToggleLeft,
-  ToggleRight,
-} from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, ToggleLeft, ToggleRight } from "lucide-react";
 import type { JobListing } from "@shared/schema";
 
 const formSchema = z.object({
@@ -144,8 +135,8 @@ function JobForm({
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-          <Button type="submit" disabled={isPending} className="bg-primary hover:bg-primary/90 text-white font-bold">
-            {isPending ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Saving…</> : "Save Listing"}
+          <Button type="submit" disabled={isPending}>
+            {isPending ? <><Loader2 className="animate-spin" />Saving…</> : "Save Listing"}
           </Button>
         </DialogFooter>
       </form>
@@ -237,105 +228,68 @@ export default function AdminJobsPage() {
   const isPending = createMut.isPending || updateMut.isPending;
 
   return (
-    <div className="min-h-screen bg-background px-4 sm:px-6 lg:px-8 py-8">
-      <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <div className="flex items-center gap-4 mb-8">
-          <Link href="/admin">
-            <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="w-4 h-4" /> Admin
-            </Button>
-          </Link>
-          <div className="flex-1">
-            <h1 className="text-2xl font-black flex items-center gap-2">
-              <Briefcase className="w-6 h-6 text-primary" /> Job Listings
-            </h1>
-            <p className="text-sm text-muted-foreground mt-0.5">Manage open driving positions shown on the Jobs page</p>
-          </div>
-          <Button onClick={openNew} className="bg-primary hover:bg-primary/90 text-white font-bold gap-2">
-            <Plus className="w-4 h-4" /> Add Listing
-          </Button>
+    <AdminPage
+      title="Job Listings"
+      lead="Manage open driving positions shown on the Jobs page"
+      width="medium"
+      footer={false}
+      actions={<Button onClick={openNew}><Plus /> Add Listing</Button>}
+    >
+      {isLoading ? (
+        <div className="space-y-2">
+          {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-20 w-full" />)}
         </div>
-
-        {/* Listings */}
-        {isLoading ? (
-          <div className="space-y-3">
-            {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-20 w-full rounded-xl" />)}
-          </div>
-        ) : listings.length === 0 ? (
-          <div className="text-center py-20 text-muted-foreground border border-dashed border-border rounded-xl">
-            <Briefcase className="w-10 h-10 mx-auto mb-3 opacity-30" />
-            <p className="font-medium">No job listings yet</p>
-            <p className="text-sm mt-1 mb-4">Create your first listing to start attracting drivers.</p>
-            <Button onClick={openNew} variant="outline" className="gap-2">
-              <Plus className="w-4 h-4" /> Create First Listing
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {listings.map((listing) => (
-              <div
-                key={listing.id}
-                className={`bg-card border rounded-xl p-5 transition-colors ${
-                  listing.status === "inactive" ? "border-border opacity-60" : "border-border"
-                }`}
-              >
-                <div className="flex items-start gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <span className="font-bold text-foreground">{listing.title}</span>
-                      <Badge
-                        variant="outline"
-                        className={listing.status === "active"
-                          ? "text-green-600 border-green-300 bg-green-50 dark:bg-green-950"
-                          : "text-muted-foreground"}
-                      >
-                        {listing.status === "active" ? "Active" : "Inactive"}
-                      </Badge>
-                      <Badge variant="secondary" className="text-xs">{TYPE_LABEL[listing.type] ?? listing.type}</Badge>
-                    </div>
-                    <div className="flex items-center gap-1 text-sm text-muted-foreground mb-2">
-                      <MapPin className="w-3.5 h-3.5" />
-                      {listing.location}
-                    </div>
-                    <p className="text-sm text-muted-foreground line-clamp-2">{listing.description}</p>
+      ) : listings.length === 0 ? (
+        <EmptyState title="No job listings yet">
+          <p>Create your first listing to start attracting drivers.</p>
+          <Button onClick={openNew} variant="outline" className="mt-4"><Plus /> Create First Listing</Button>
+        </EmptyState>
+      ) : (
+        <div className={RULED}>
+          {listings.map((listing) => {
+            const active = listing.status === "active";
+            return (
+              <div key={listing.id} className={`flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3 ${active ? "" : "bg-secondary"}`}>
+                <div className="min-w-0 flex-1 basis-64">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <span className="font-bold">{listing.title}</span>
+                    <Badge variant={active ? "success" : "secondary"}>{active ? "Active" : "Inactive"}</Badge>
+                    <Badge variant="outline">{TYPE_LABEL[listing.type] ?? listing.type}</Badge>
                   </div>
+                  <p className="text-sm text-muted-foreground">{listing.location}</p>
+                  <p className="mt-1 line-clamp-2 text-sm">{listing.description}</p>
+                </div>
 
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => toggleStatus(listing)}
-                      title={listing.status === "active" ? "Deactivate" : "Activate"}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {listing.status === "active"
-                        ? <ToggleRight className="w-5 h-5 text-green-500" />
-                        : <ToggleLeft className="w-5 h-5" />}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEdit(listing)}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setDeleteConfirm(listing.id)}
-                      className="text-muted-foreground hover:text-red-500"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="[&_svg]:size-6"
+                    onClick={() => toggleStatus(listing)}
+                    title={active ? "Deactivate" : "Activate"}
+                    aria-label={active ? "Deactivate" : "Activate"}
+                  >
+                    {active ? <ToggleRight className="text-success" /> : <ToggleLeft />}
+                  </Button>
+                  <Button variant="ghost" size="icon" title="Edit" aria-label="Edit listing" onClick={() => openEdit(listing)}>
+                    <Pencil />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="text-destructive hover:text-destructive"
+                    title="Delete"
+                    aria-label="Delete listing"
+                    onClick={() => setDeleteConfirm(listing.id)}
+                  >
+                    <Trash2 />
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Create / Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) { setDialogOpen(false); setEditing(null); } }}>
@@ -375,11 +329,11 @@ export default function AdminJobsPage() {
               disabled={deleteMut.isPending}
               onClick={() => deleteConfirm && deleteMut.mutate(deleteConfirm)}
             >
-              {deleteMut.isPending ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Deleting…</> : "Delete Listing"}
+              {deleteMut.isPending ? <><Loader2 className="animate-spin" />Deleting…</> : "Delete Listing"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminPage>
   );
 }

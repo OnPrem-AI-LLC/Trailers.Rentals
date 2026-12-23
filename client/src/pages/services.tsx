@@ -1,10 +1,9 @@
-import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
-import { Truck, Thermometer, ArrowRight, CheckCircle2 } from "lucide-react";
+import { Band, PageTitle, PricePlate, RentButton, SectionHeading, SectionLink } from "@/components/brand";
 import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, servicePlanWork } from "@shared/pricing";
-import { LANDINGS, SERVICES_TITLE } from "@shared/seo";
+import { LANDINGS, LANDING_LIST, SERVICES_TITLE } from "@shared/seo";
 import { usePageTitle } from "@/hooks/use-page-title";
 
 const REEFER_RATE = formatCents(LIST_PRICE_CENTS.reefer);
@@ -14,11 +13,11 @@ const TRAILER_TYPES = [
   {
     id: "reefers",
     landing: LANDINGS.reefer,
-    icon: Thermometer,
+    photo: { src: "/attached_assets/5213/5213-1.jpg", alt: "Reefer 5213, Deluxe Logistics Inc. lettered on its side", caption: "Reefer 5213" },
     name: "Refrigerated (Reefer) Trailers",
     tagline: "Temperature-controlled freight, all year long.",
     rate: REEFER_RATE,
-    rateNote: "/month, flat. Engine hours included.",
+    rateNote: "Engine hours included.",
     description:
       `Produce, meat, dairy, frozen. Every reefer on the lot runs a ${REEFER_UNIT} unit, and the engine hours are included in the rate, so run it the way the load needs.`,
     specs: [
@@ -33,11 +32,11 @@ const TRAILER_TYPES = [
   {
     id: "dry-vans",
     landing: LANDINGS.dry_van,
-    icon: Truck,
+    photo: { src: "/attached_assets/5821/5821-2.jpg", alt: "Dry van 5821, a white 53-foot van trailer", caption: "Dry van 5821" },
     name: "Dry Van Trailers",
     tagline: "The workhorse of freight — ready when you are.",
     rate: DRY_VAN_RATE,
-    rateNote: "/month, flat. Unlimited miles.",
+    rateNote: "Unlimited miles.",
     description:
       `Standard 53' dry vans for general freight at ${DRY_VAN_RATE} a month, flat. No frills, no surprises: unlimited miles, month to month. Ideal for box goods, palletized freight, and general merchandise.`,
     specs: [
@@ -60,157 +59,119 @@ const WHY_LIST = [
   "Pick up in Inwood, WV, right off I-81 at exit 5",
 ];
 
+const column = "mx-auto max-w-[1200px] px-5";
+
+/** Lettered head over a rule, then a dashed list. */
+function Sheet({ title, items }: { title: string; items: readonly string[] }) {
+  return (
+    <div className="min-w-0">
+      <h3 className="lettering border-b-[3px] border-maroon pb-1.5 text-[1.625rem]">{title}</h3>
+      <DashList items={items} />
+    </div>
+  );
+}
+
+function DashList({ items }: { items: readonly string[] }) {
+  return (
+    <ul className="mt-1.5 text-[1.0625rem]">
+      {items.map((line) => (
+        <li key={line} className="flex gap-2.5 py-1.5 leading-snug">
+          <span aria-hidden="true" className="mt-2.5 h-[3px] w-[18px] shrink-0 bg-rule" />
+          {line}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function ServicesPage() {
   usePageTitle(SERVICES_TITLE);
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground">
+    <div className="flex min-h-screen flex-col">
       <Header />
 
-      {/* Hero */}
-      <section className="relative px-4 sm:px-6 lg:px-8 pt-16 pb-16 overflow-hidden">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 80% 60% at 50% -10%, hsl(352 65% 20% / 0.3), transparent)",
-          }}
+      <main className="flex-1">
+      <div className={`${column} pb-7 pt-7`}>
+        <PageTitle
+          className="mb-0"
+          kicker="Equipment & Services"
+          title="The right trailer for your load."
+          lead={<>Reefers {REEFER_RATE} a month. Dry vans {DRY_VAN_RATE}. Flat. Reefer hours included. No mileage fees. No BS.</>}
+          actions={TRAILER_TYPES.map(({ id, landing }) => (
+            <Button key={id} asChild variant="outline"><a href={`#${id}`}>{landing.nav}</a></Button>
+          ))}
         />
-        <div className="max-w-7xl mx-auto relative">
-          <div className="flex items-center gap-2 mb-5">
-            <div className="w-8 h-px bg-primary" />
-            <span className="text-xs font-bold uppercase tracking-[0.25em] text-primary">
-              Equipment & Services
-            </span>
+      </div>
+
+      {/* Trailer types */}
+      {TRAILER_TYPES.map(({ id, landing, photo, name, tagline, rate, rateNote, description, specs, useCases }, idx) => (
+        <section key={id} id={id} className={`border-t-[5px] border-maroon ${idx % 2 === 0 ? "bg-secondary" : ""}`}>
+          <div className={`${column} grid items-start gap-x-10 gap-y-6 pb-10 pt-7 ${idx % 2 === 0 ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]" : "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"}`}>
+            <div className={`grid gap-4 sm:max-lg:grid-cols-2 ${idx % 2 === 1 ? "lg:order-2" : ""}`}>
+              <figure className="flex flex-col bg-maroon p-1.5 sm:p-2">
+                <div className="flex-1 bg-cream p-1 sm:p-[7px]">
+                  <img src={photo.src} alt={photo.alt} loading="lazy" className="block aspect-[4/3] h-full w-full object-cover object-[50%_35%]" />
+                </div>
+                <figcaption className="lettering px-1 pb-1 pt-2.5 text-center text-[1.375rem] text-cream">{photo.caption}</figcaption>
+              </figure>
+              <PricePlate
+                as="p"
+                label={landing.nouns}
+                price={rate}
+                per="a month, flat"
+                note={rateNote}
+                action={<RentButton href={landing.path} size="xl" className="w-full">{landing.cta}</RentButton>}
+              />
+            </div>
+
+            <div className="min-w-0">
+              <p className="lettering text-[1.625rem] !leading-[1.1] text-heading">{name}</p>
+              <h2 className="mt-1.5 text-[clamp(1.5rem,3.2vw,2.125rem)] leading-[1.15]">{tagline}</h2>
+              <p className="mt-3 text-[1.0625rem] leading-relaxed">{description}</p>
+              <div className="mt-6 grid gap-x-8 gap-y-6 sm:grid-cols-2">
+                <Sheet title="Specifications" items={specs} />
+                <Sheet title="Common Uses" items={useCases} />
+              </div>
+              <SectionLink href="/#trailers" className="mt-4 inline-flex min-h-11 items-center font-bold text-primary underline underline-offset-4 hover:decoration-2">
+                Browse all available units
+              </SectionLink>
+            </div>
           </div>
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black leading-tight tracking-tight mb-5 max-w-3xl">
-            The right trailer for{" "}
-            <span className="text-primary">your load.</span>
-          </h1>
-          <p className="text-lg text-muted-foreground max-w-xl leading-relaxed mb-8">
-            Reefers {REEFER_RATE} a month. Dry vans {DRY_VAN_RATE}. Flat.
-            Reefer hours included. No mileage fees. No BS.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <a href="#reefers">
-              <Button variant="outline" size="sm" className="gap-2">
-                <Thermometer className="w-3.5 h-3.5" /> Reefers
-              </Button>
-            </a>
-            <a href="#dry-vans">
-              <Button variant="outline" size="sm" className="gap-2">
-                <Truck className="w-3.5 h-3.5" /> Dry Vans
-              </Button>
-            </a>
+        </section>
+      ))}
+
+      {/* Why Deluxe */}
+      <section className="border-t-[5px] border-maroon bg-secondary">
+        <div className={`${column} pb-10 pt-6`}>
+          <SectionHeading title="One flat rate. One invoice. No surprises." />
+          <div className="mx-auto max-w-3xl">
+            <DashList items={WHY_LIST} />
+            <div className="mt-5 flex flex-wrap gap-3">
+              <Button asChild><SectionLink href="/#trailers">Browse Inventory</SectionLink></Button>
+              <Button asChild variant="outline"><SectionLink href="/#contact">Contact Us</SectionLink></Button>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Trailer Types */}
-      <section className="border-t border-border py-16 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto space-y-20">
-          {TRAILER_TYPES.map(({ id, landing, icon: Icon, name, tagline, rate, rateNote, description, specs, useCases }, idx) => (
-            <div
-              key={id}
-              id={id}
-              className={`grid lg:grid-cols-2 gap-10 items-start ${idx % 2 === 1 ? "lg:flex-row-reverse" : ""}`}
-            >
-              {/* Visual */}
-              <div className={`bg-card border border-border rounded-2xl p-10 flex items-center justify-center min-h-[200px] ${idx % 2 === 1 ? "lg:order-2" : ""}`}>
-                <Icon className="w-20 h-20 text-primary/20" strokeWidth={1} />
-              </div>
-
-              {/* Info */}
-              <div className={idx % 2 === 1 ? "lg:order-1" : ""}>
-                <div className="flex items-center gap-2 mb-3">
-                  <Icon className="w-4 h-4 text-primary" />
-                  <span className="text-xs font-bold uppercase tracking-widest text-primary">
-                    {name}
-                  </span>
-                </div>
-                <h2 className="text-2xl font-black tracking-tight mb-3">{tagline}</h2>
-                <div className="flex items-baseline gap-1.5 mb-4">
-                  <span className="text-3xl font-black">{rate}</span>
-                  <span className="text-sm text-muted-foreground">{rateNote}</span>
-                </div>
-                <p className="text-sm text-muted-foreground leading-relaxed mb-6">{description}</p>
-
-                <div className="grid sm:grid-cols-2 gap-6 mb-6">
-                  <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Specifications</h4>
-                    <ul className="space-y-1.5">
-                      {specs.map((s) => (
-                        <li key={s} className="flex items-start gap-2 text-sm">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-primary mt-0.5 flex-shrink-0" />
-                          {s}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Common Uses</h4>
-                    <ul className="space-y-1.5">
-                      {useCases.map((u) => (
-                        <li key={u} className="flex items-start gap-2 text-sm">
-                          <ArrowRight className="w-3.5 h-3.5 text-primary mt-0.5 flex-shrink-0" />
-                          {u}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4">
-                  <Link href={landing.path}>
-                    <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
-                      <Icon className="w-4 h-4" />
-                      {landing.cta}
-                    </Button>
-                  </Link>
-                  <Link href="/#trailers" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-                    Browse all available units <ArrowRight className="w-4 h-4" />
-                  </Link>
-                </div>
-              </div>
+      {/* Closing: rent */}
+      <Band>
+        <SectionHeading title="Ready to rent?" />
+        <div className="grid gap-x-7 gap-y-5 md:grid-cols-2">
+          {LANDING_LIST.map((l) => (
+            <div key={l.path}>
+              <p className="mb-2 text-center font-label text-[clamp(1.375rem,2.4vw,1.6875rem)] leading-tight tracking-[0.03em]">
+                <span className="uppercase">{l.nav}</span>{" "}
+                <span className="font-display tracking-normal">{formatCents(LIST_PRICE_CENTS[l.type])}</span> a month, {l.type === "reefer" ? "hours included" : "unlimited miles"}
+              </p>
+              <RentButton href={l.path} size="xl" className="min-h-[66px] w-full text-[2.125rem]">{l.cta}</RentButton>
             </div>
           ))}
         </div>
-      </section>
+      </Band>
+      </main>
 
-      {/* Why Deluxe */}
-      <section className="border-t border-border py-16 px-4 sm:px-6 lg:px-8 bg-card">
-        <div className="max-w-7xl mx-auto">
-          <div className="max-w-2xl">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="w-6 h-px bg-primary" />
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary">Why Deluxe</span>
-            </div>
-            <h2 className="text-2xl font-black tracking-tight mb-6">One flat rate. One invoice. No surprises.</h2>
-            <ul className="space-y-3 mb-8">
-              {WHY_LIST.map((item) => (
-                <li key={item} className="flex items-center gap-3 text-sm">
-                  <CheckCircle2 className="w-4 h-4 text-primary flex-shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-            <div className="flex flex-wrap gap-3">
-              <Link href="/#trailers">
-                <Button className="bg-primary hover:bg-primary/90 text-white gap-2">
-                  <Truck className="w-4 h-4" /> Browse Inventory
-                </Button>
-              </Link>
-              <a href="/#contact">
-                <Button variant="outline" className="gap-2">
-                  Contact Us
-                </Button>
-              </a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <Footer />
+      <Footer rule={false} />
     </div>
   );
 }

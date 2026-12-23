@@ -1,20 +1,15 @@
 import { useRef, useState, useEffect, useCallback } from "react";
+import type { ReactNode } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import {
-  CheckCircle, FileText, Loader2, Truck, DollarSign, CalendarDays,
-  AlertTriangle, Shield, Hash, Building2, PenLine, Type, Trash2,
-  AlertCircle, Calendar, Wrench
-} from "lucide-react";
+import { CheckCircle, FileText, Loader2, AlertTriangle, PenLine, Type, Trash2, AlertCircle } from "lucide-react";
 import type { Rental, Company } from "@shared/schema";
 import { agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
@@ -22,6 +17,9 @@ import { SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, se
 import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
 import { canBeSigned, isClosed, needsNewSignature } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import UnitHeading from "@/components/unit-heading";
+import { PageTitle, Panel, PinstripeRule } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 
 interface TrailerInfo {
   id: string;
@@ -45,6 +43,9 @@ interface AgreementData {
 type SignMode = "draw" | "type";
 
 // ── Canvas Signature Pad ─────────────────────────────────────────────────────
+// The saved image keeps its white ink: the signed agreement the server writes
+// sets it on a dark box (.sig-img in server/routes.ts). Only the pad on screen
+// is inverted, so it reads as dark ink on paper.
 function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
@@ -103,12 +104,12 @@ function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => v
   }
 
   return (
-    <div className="relative">
+    <div className="relative border-2 border-dashed border-maroon bg-background">
       <canvas
         ref={canvasRef}
         width={600}
         height={160}
-        className="w-full rounded-lg border-2 border-dashed border-border bg-zinc-900 cursor-crosshair touch-none select-none"
+        className="block w-full cursor-crosshair touch-none select-none invert"
         style={{ aspectRatio: "600/160" }}
         onMouseDown={startDraw}
         onMouseMove={draw}
@@ -119,17 +120,18 @@ function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => v
         onTouchEnd={endDraw}
       />
       {!hasContent && (
-        <p className="absolute inset-0 flex items-center justify-center text-muted-foreground/40 text-sm pointer-events-none select-none">
+        <p className="absolute inset-0 flex items-center justify-center text-muted-foreground text-base pointer-events-none select-none">
           Draw your signature here
         </p>
       )}
       {hasContent && (
         <button
           onClick={clear}
-          className="absolute top-2 right-2 text-muted-foreground hover:text-foreground p-1.5 rounded bg-zinc-800/80 hover:bg-zinc-700/80 transition-colors"
+          className="absolute right-1 top-1 grid h-11 w-11 place-items-center border border-input bg-card text-primary hover:bg-accent"
           title="Clear and redraw"
+          aria-label="Clear and redraw"
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="h-5 w-5" />
         </button>
       )}
     </div>
@@ -160,6 +162,46 @@ function renderTypedSignature(name: string): string {
   ctx.lineWidth = 1.5;
   ctx.stroke();
   return canvas.toDataURL("image/png");
+}
+
+// ── Layout pieces ────────────────────────────────────────────────────────────
+
+/** A page with one message on it: signed, nothing to sign, not found. */
+function MessagePage({ children }: { children: ReactNode }) {
+  return (
+    <PageShell width="medium">
+      <div className="mx-auto max-w-2xl border-4 border-maroon bg-card p-1">
+        <div className="border border-maroon px-4 py-8 text-center sm:px-8 sm:py-10">{children}</div>
+      </div>
+    </PageShell>
+  );
+}
+
+/** One ruled section of the agreement document. */
+function DocSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="border-t border-maroon px-4 py-5 sm:px-8 sm:py-6">
+      <h3 className="lettering mb-3 text-2xl font-normal">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <div className="min-w-0 border-t border-border pt-2">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="font-bold [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  );
+}
+
+function Missing({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 text-[0.9375rem] font-semibold text-warning">
+      <AlertCircle className="h-4 w-4 shrink-0" /> {children}
+    </p>
+  );
 }
 
 export default function AgreementPage() {
@@ -239,7 +281,7 @@ export default function AgreementPage() {
 
   if (authLoading || !user) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
@@ -247,29 +289,22 @@ export default function AgreementPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-4xl mx-auto w-full px-4 py-10 space-y-4">
-          <Skeleton className="h-10 w-64" />
-          <Skeleton className="h-64 w-full" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      </div>
+      <PageShell width="medium" footer={false} className="space-y-4">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </PageShell>
     );
   }
 
   if (error || !data) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-2xl mx-auto w-full px-4 py-16 text-center">
-          <AlertTriangle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-2xl font-black mb-2 text-red-400">Agreement Not Found</h1>
-          <p className="text-muted-foreground mb-6">{error instanceof Error ? error.message : "Unable to load agreement."}</p>
-          <Button onClick={() => navigate("/dashboard")} variant="outline">Back to Dashboard</Button>
-        </div>
-        <Footer />
-      </div>
+      <MessagePage>
+        <AlertTriangle className="mx-auto mb-4 h-12 w-12 text-destructive" />
+        <h1 className="mb-3 text-3xl leading-tight">Agreement Not Found</h1>
+        <p className="mb-6 text-[1.0625rem]">{error instanceof Error ? error.message : "Unable to load agreement."}</p>
+        <Button size="lg" onClick={() => navigate("/dashboard")}>Back to Dashboard</Button>
+      </MessagePage>
     );
   }
 
@@ -287,55 +322,45 @@ export default function AgreementPage() {
   // The link in an earlier email still opens after the rental has ended.
   if (!signed && isClosed(rental)) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-2xl mx-auto w-full px-4 py-16 text-center">
-          <FileText className="w-14 h-14 text-muted-foreground mx-auto mb-4" />
-          <h1 className="text-3xl font-black mb-3">Nothing to Sign</h1>
-          <p className="text-muted-foreground mb-6 text-lg">
-            {rental.status === "cancelled" ? "This rental was cancelled." : "This rental is completed."}
-          </p>
-          <Button className="gap-2" onClick={() => navigate("/dashboard")}>
-            <Building2 className="w-4 h-4" /> Go to Dashboard
-          </Button>
-        </div>
-        <Footer />
-      </div>
+      <MessagePage>
+        <FileText className="mx-auto mb-4 h-12 w-12 text-primary" />
+        <h1 className="mb-3 text-3xl leading-tight">Nothing to Sign</h1>
+        <p className="mb-6 text-[1.0625rem]">
+          {rental.status === "cancelled" ? "This rental was cancelled." : "This rental is completed."}
+        </p>
+        <Button size="lg" onClick={() => navigate("/dashboard")}>Go to Dashboard</Button>
+      </MessagePage>
     );
   }
 
   // Success / already signed state
   if (signed || isAlreadySigned) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-2xl mx-auto w-full px-4 py-16 text-center">
-          <CheckCircle className="w-14 h-14 text-green-400 mx-auto mb-4" />
-          <h1 className="text-3xl font-black mb-3 text-green-400">Agreement Signed</h1>
-          <p className="text-muted-foreground mb-2 text-lg">
-            {isAlreadySigned && !signed
-              ? "This agreement was previously signed."
-              : `Signed by ${legalName || (rental.signedByName ?? "you")}.`}
-          </p>
-          {awaitingPayment && (
-            <div className="max-w-md mx-auto text-left bg-card border border-border rounded-xl p-5 my-6">
-              <p className="text-sm text-muted-foreground mb-4">Your first payment activates the rental. Only the security deposit is refundable.</p>
-              <FirstPaymentLines rental={rental} totalLabel="Total due before pickup" />
-            </div>
-          )}
-          <div className="flex flex-wrap justify-center gap-3 mt-6">
-            {awaitingPayment && (
-              <Button className="bg-primary hover:bg-primary/90 text-white gap-2" onClick={() => navigate(`/dashboard/payment/${rental.id}`)}>
-                <DollarSign className="w-4 h-4" /> Make First Payment
-              </Button>
-            )}
-            <Button variant={awaitingPayment ? "outline" : "default"} className="gap-2" onClick={() => navigate("/dashboard")}>
-              <Building2 className="w-4 h-4" /> Go to Dashboard
-            </Button>
+      <MessagePage>
+        <CheckCircle className="mx-auto mb-4 h-14 w-14 text-success" />
+        <h1 className="mb-3 text-3xl leading-tight">Agreement Signed</h1>
+        <p className="text-[1.0625rem]">
+          {isAlreadySigned && !signed
+            ? "This agreement was previously signed."
+            : `Signed by ${legalName || (rental.signedByName ?? "you")}.`}
+        </p>
+        {awaitingPayment && (
+          <div className="mx-auto mt-6 max-w-md border-t border-brass pt-5 text-left">
+            <p className="mb-3">Your first payment activates the rental. Only the security deposit is refundable.</p>
+            <FirstPaymentLines rental={rental} totalLabel="Total due before pickup" />
           </div>
+        )}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {awaitingPayment && (
+            <Button variant="rent" size="lg" onClick={() => navigate(`/dashboard/payment/${rental.id}`)}>
+              Make First Payment
+            </Button>
+          )}
+          <Button variant={awaitingPayment ? "outline" : "default"} size="lg" onClick={() => navigate("/dashboard")}>
+            Go to Dashboard
+          </Button>
         </div>
-        <Footer />
-      </div>
+      </MessagePage>
     );
   }
 
@@ -343,321 +368,232 @@ export default function AgreementPage() {
   const isReady = hasSig && legalName.trim().split(" ").length >= 2 && (isAmendment || !!pickupDate) && agreed && !signMut.isPending;
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
+    <PageShell width="medium">
+      <PageTitle
+        kicker="Equipment Rental Agreement"
+        title={isAmendment ? "Sign Your Updated Rental Agreement" : "Sign Your Rental Agreement"}
+        lead={isAmendment
+          ? "The terms of your active rental have changed. Read the updated agreement below and sign it. It replaces the earlier one, and your rental carries on in the meantime."
+          : "Read the full agreement below, provide your signature, and choose a pickup date."}
+      />
 
-      <div className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-10">
-        {/* Title */}
-        <div className="mb-8">
-          <div className="flex items-center gap-2 text-muted-foreground text-sm mb-2">
-            <FileText className="w-4 h-4" />
-            <span>Equipment Rental Agreement</span>
-          </div>
-          <h1 className="text-3xl font-black tracking-tight">{isAmendment ? "Sign Your Updated Rental Agreement" : "Sign Your Rental Agreement"}</h1>
-          <p className="text-muted-foreground mt-1">
-            {isAmendment
-              ? "The terms of your active rental have changed. Read the updated agreement below and sign it. It replaces the earlier one, and your rental carries on in the meantime."
-              : "Read the full agreement below, provide your signature, and choose a pickup date."}
-          </p>
+      {/* Summary strip */}
+      <div className="mb-6 grid gap-x-6 gap-y-4 border-y border-brass py-4 md:grid-cols-[1.6fr_1fr_1fr]">
+        <UnitHeading as="p" label={formatUnitLabel(trailer)}>
+          <p className="mt-1 [overflow-wrap:anywhere]">VIN {trailer?.vin ?? "N/A"}</p>
+        </UnitHeading>
+        <div>
+          <p className="lettering text-lg text-muted-foreground">Lessee</p>
+          <p className="mt-1 font-bold">{company?.name ?? "—"}</p>
         </div>
-
-        {/* Summary strip */}
-        <div className="bg-card border border-border rounded-xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center flex-shrink-0">
-              <Building2 className="w-4 h-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Lessee</p>
-              <p className="font-semibold text-sm">{company?.name ?? "—"}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center flex-shrink-0">
-              <Truck className="w-4 h-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Equipment</p>
-              <p className="font-semibold text-sm">{formatUnitLabel(trailer)}</p>
-              <p className="text-xs text-muted-foreground font-mono">VIN {trailer?.vin ?? "N/A"}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-primary/20 flex items-center justify-center flex-shrink-0">
-              <DollarSign className="w-4 h-4 text-primary" />
-            </div>
-            <div>
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Monthly Rate</p>
-              <p className="font-semibold text-sm">
-                ${(rental.monthlyRate / 100).toLocaleString()}/mo{planCents > 0 ? ` + ${formatCents(planCents)} ${SERVICE_PLAN.name.toLowerCase()}` : ""}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Agreement document */}
-        <div className="bg-card border border-border rounded-2xl overflow-hidden mb-6">
-          <div className="bg-primary/10 border-b border-border px-8 py-6">
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <div>
-                <p className="font-black text-lg tracking-tight">{COMPANY.name.toUpperCase()}</p>
-                <p className="text-sm text-muted-foreground">Mailing address: {COMPANY.fullAddress}</p>
-                <p className="text-sm text-muted-foreground">Pickup and return yard: {YARD.fullAddress}, {YARD.landmark}</p>
-                <p className="text-sm text-muted-foreground">{COMPANY.email}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm text-muted-foreground">Date: {today}</p>
-                <p className="text-sm text-muted-foreground font-mono">Ref: {rental.id.slice(-8).toUpperCase()}{rental.agreementVersion > 1 ? `, version ${rental.agreementVersion}` : ""}</p>
-              </div>
-            </div>
-            <div className="mt-4 text-center">
-              <h2 className="text-xl font-black tracking-tight uppercase">Equipment Rental Agreement</h2>
-            </div>
-          </div>
-
-          {/* Parties */}
-          <div className="px-8 py-6 border-b border-border">
-            <h3 className="font-bold text-sm uppercase tracking-wider text-muted-foreground mb-4">Parties</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
-              <div>
-                <p className="font-bold mb-1">LESSOR (Owner)</p>
-                <p>{COMPANY.name}</p>
-                <p className="text-muted-foreground">Mailing address: {COMPANY.fullAddress}</p>
-                <p className="text-muted-foreground">Yard: {YARD.fullAddress}, {YARD.landmark}</p>
-              </div>
-              <div>
-                <p className="font-bold mb-1">LESSEE (Renter)</p>
-                <p>{company?.name ?? "N/A"}</p>
-                {company?.ownerName && <p className="text-muted-foreground">{company.ownerName}</p>}
-                {company?.address && <p className="text-muted-foreground">{company.address}</p>}
-                {company?.email && <p className="text-muted-foreground">{company.email}</p>}
-                {company?.dotNumber && <p className="text-muted-foreground">DOT: {company.dotNumber}</p>}
-              </div>
-            </div>
-          </div>
-
-          {/* Equipment */}
-          <div className="px-8 py-6 border-b border-border">
-            <h3 className="font-bold text-sm uppercase tracking-wider text-muted-foreground mb-4">Equipment</h3>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-              <div>
-                <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Truck className="w-3 h-3" />Type</p>
-                <p className="font-semibold">{trailer ? formatTypeLabel(trailer.type) : "N/A"}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Hash className="w-3 h-3" />VIN</p>
-                <p className="font-mono font-semibold">{trailer?.vin ?? "N/A"}</p>
-              </div>
-              {trailer?.make && (
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1">Make / Model</p>
-                  <p className="font-semibold">{trailer.make} {trailer.model ?? ""}</p>
-                </div>
-              )}
-              {trailer?.unitNumber && (
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1">Unit</p>
-                  <p className="font-semibold">{trailer.unitNumber}</p>
-                </div>
-              )}
-              {trailer?.year && (
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1">Year</p>
-                  <p className="font-semibold">{trailer.year}</p>
-                </div>
-              )}
-              <div>
-                <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><DollarSign className="w-3 h-3" />Monthly Rate</p>
-                <p className="font-semibold">${(rental.monthlyRate / 100).toLocaleString()}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Shield className="w-3 h-3" />Security Deposit</p>
-                <p className="font-semibold">{depositText}</p>
-              </div>
-              {planCents > 0 && (
-                <div>
-                  <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Wrench className="w-3 h-3" />{SERVICE_PLAN.name}</p>
-                  <p className="font-semibold">{formatCents(planCents)}/month · {formatCents(totalMonthly)} total</p>
-                  <p className="text-xs text-muted-foreground">{servicePlanSummary(trailer?.type)}</p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Terms */}
-          <div className="px-8 py-6 text-sm space-y-4 text-foreground/90 leading-relaxed max-h-80 overflow-y-auto">
-            <h3 className="font-bold text-sm uppercase tracking-wider text-muted-foreground">Terms &amp; Conditions</h3>
-            {agreementClauses(rental, trailer).map((clause, i) => (
-              <div key={clause.title}>
-                <p className="font-semibold mb-1 uppercase">{i + 1}. {clause.title}</p>
-                <p>{clause.text}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Signature section */}
-        <div className="bg-card border border-border rounded-2xl p-8 space-y-6">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <PenLine className="w-5 h-5 text-primary" /> Electronic Signature
-          </h2>
-
-          {/* Mode toggle */}
-          <div className="flex gap-2">
-            <button
-              onClick={() => setSignMode("draw")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
-                signMode === "draw"
-                  ? "bg-primary/20 border-primary/50 text-primary"
-                  : "bg-transparent border-border text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <PenLine className="w-4 h-4" /> Draw Signature
-            </button>
-            <button
-              onClick={() => setSignMode("type")}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
-                signMode === "type"
-                  ? "bg-primary/20 border-primary/50 text-primary"
-                  : "bg-transparent border-border text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Type className="w-4 h-4" /> Type Signature
-            </button>
-          </div>
-
-          {/* Signature input */}
-          {signMode === "draw" ? (
-            <div>
-              <SignatureCanvas onChange={setDrawDataUrl} />
-              <p className="text-xs text-muted-foreground mt-1.5">Draw your signature with mouse or touch. Click the trash icon to clear and redraw.</p>
-            </div>
-          ) : (
-            <div>
-              <Input
-                value={typedName}
-                onChange={e => setTypedName(e.target.value)}
-                placeholder="Type your name to generate a signature"
-                className="bg-zinc-900 border-border text-2xl h-16 text-center italic"
-                style={{ fontFamily: "Georgia, serif" }}
-              />
-              {typedName.trim() && (
-                <p className="text-xs text-muted-foreground mt-1.5 text-center">
-                  Preview — your name will be rendered as a signature image
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Legal name field */}
-          <div>
-            <label className="text-sm font-semibold mb-2 block">
-              Full Legal Name <span className="text-red-400">*</span>
-            </label>
-            <Input
-              value={legalName}
-              onChange={e => setLegalName(e.target.value)}
-              placeholder="Type your full legal name as it appears on your ID"
-              className="bg-background border-border text-base font-medium"
-              style={{ fontFamily: "Georgia, serif" }}
-            />
-            <p className="text-xs text-muted-foreground mt-1.5">
-              This will appear on the signed agreement. Enter first and last name.
-            </p>
-          </div>
-
-          {/* Pickup date/time */}
-          {!isAmendment && <div>
-            <label className="text-sm font-bold mb-2 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-primary" /> Preferred Pickup Date &amp; Time
-            </label>
-            <p className="text-xs text-muted-foreground mb-3">Pick up from our yard: {YARD.fullAddress}, {YARD.landmark} · {COMPANY.hours}</p>
-            <div className="flex flex-col sm:flex-row gap-4">
-              <div className="flex-1">
-                <label className="text-xs text-muted-foreground block mb-1.5">Date</label>
-                <Input
-                  type="date"
-                  value={pickupDate}
-                  min={new Date(Date.now() + 86400000).toISOString().split("T")[0]}
-                  onChange={e => setPickupDate(e.target.value)}
-                  className="bg-zinc-900 border-border"
-                />
-              </div>
-              <div className="w-full sm:w-40">
-                <label className="text-xs text-muted-foreground block mb-1.5">Time</label>
-                <Input
-                  type="time"
-                  value={pickupTime}
-                  min="08:00"
-                  max="17:00"
-                  onChange={e => setPickupTime(e.target.value)}
-                  className="bg-zinc-900 border-border"
-                />
-              </div>
-            </div>
-          </div>}
-
-          {/* Agreement checkbox */}
-          <div className="flex items-start gap-3 bg-muted/40 rounded-lg p-4">
-            <input
-              type="checkbox"
-              id="agree"
-              checked={agreed}
-              onChange={e => setAgreed(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-primary flex-shrink-0"
-            />
-            <label htmlFor="agree" className="text-sm cursor-pointer leading-relaxed">
-              I, <strong>{legalName.trim() || "[your full name]"}</strong>, representing{" "}
-              <strong>{company?.name ?? "my company"}</strong>, confirm that I have read and agree to all terms of this Rental Agreement. I understand that this constitutes a legally binding electronic signature under the Electronic Signatures in Global and National Commerce Act (ESIGN).
-            </label>
-          </div>
-
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CalendarDays className="w-4 h-4" />
-            <span>Date of signing: <strong className="text-foreground">{today}</strong></span>
-          </div>
-
-          {/* Validation hints */}
-          <div className="space-y-1">
-            {!hasSig && (
-              <p className="text-xs text-yellow-400 flex items-center gap-1.5">
-                <AlertCircle className="w-3 h-3" /> Signature required
-              </p>
-            )}
-            {legalName.trim().split(" ").length < 2 && (
-              <p className="text-xs text-yellow-400 flex items-center gap-1.5">
-                <AlertCircle className="w-3 h-3" /> Full legal name required (first and last)
-              </p>
-            )}
-            {!isAmendment && !pickupDate && (
-              <p className="text-xs text-yellow-400 flex items-center gap-1.5">
-                <AlertCircle className="w-3 h-3" /> Pickup date required
-              </p>
-            )}
-          </div>
-
-          {/* Submit */}
-          <Button
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold py-4 text-base gap-2"
-            onClick={() => signMut.mutate()}
-            disabled={!isReady}
-          >
-            {signMut.isPending ? (
-              <><Loader2 className="w-5 h-5 animate-spin" /> Submitting Signature…</>
-            ) : signMut.isSuccess ? (
-              <><CheckCircle className="w-5 h-5" /> Signed</>
-            ) : (
-              <><CheckCircle className="w-5 h-5" /> Sign Agreement &amp; Submit</>
-            )}
-          </Button>
-
-          <p className="text-xs text-center text-muted-foreground">
-            Your signature, IP address, and timestamp are recorded securely.
+        <div>
+          <p className="lettering text-lg text-muted-foreground">Monthly Rate</p>
+          <p className="mt-1 font-bold">
+            ${(rental.monthlyRate / 100).toLocaleString()}/mo{planCents > 0 ? ` + ${formatCents(planCents)} ${SERVICE_PLAN.name.toLowerCase()}` : ""}
           </p>
         </div>
       </div>
 
-      <Footer />
-    </div>
+      {/* Agreement document */}
+      <div className="mb-8 border-4 border-maroon bg-card p-1">
+        <div className="border border-maroon">
+          <div className="px-4 py-5 sm:px-8 sm:py-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 text-[0.9375rem]">
+              <div>
+                <p className="font-display text-xl text-heading">{COMPANY.name.toUpperCase()}</p>
+                <p>Mailing address: {COMPANY.fullAddress}</p>
+                <p>Pickup and return yard: {YARD.fullAddress}, {YARD.landmark}</p>
+                <p>{COMPANY.email}</p>
+              </div>
+              <div className="sm:text-right">
+                <p>Date: {today}</p>
+                <p>Ref: {rental.id.slice(-8).toUpperCase()}{rental.agreementVersion > 1 ? `, version ${rental.agreementVersion}` : ""}</p>
+              </div>
+            </div>
+            <PinstripeRule className="mt-5" />
+            <h2 className="mt-4 text-center text-2xl uppercase leading-tight">Equipment Rental Agreement</h2>
+          </div>
+
+          <DocSection title="Parties">
+            <div className="grid grid-cols-1 gap-6 text-[0.9375rem] md:grid-cols-2">
+              <div>
+                <p className="mb-1 font-bold">LESSOR (Owner)</p>
+                <p>{COMPANY.name}</p>
+                <p>Mailing address: {COMPANY.fullAddress}</p>
+                <p>Yard: {YARD.fullAddress}, {YARD.landmark}</p>
+              </div>
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <p className="mb-1 font-bold">LESSEE (Renter)</p>
+                <p>{company?.name ?? "N/A"}</p>
+                {company?.ownerName && <p>{company.ownerName}</p>}
+                {company?.address && <p>{company.address}</p>}
+                {company?.email && <p>{company.email}</p>}
+                {company?.dotNumber && <p>DOT: {company.dotNumber}</p>}
+              </div>
+            </div>
+          </DocSection>
+
+          <DocSection title="Equipment">
+            <dl className="grid grid-cols-2 gap-x-5 gap-y-4 text-[0.9375rem] md:grid-cols-4">
+              <Fact label="Type">{trailer ? formatTypeLabel(trailer.type) : "N/A"}</Fact>
+              <Fact label="VIN">{trailer?.vin ?? "N/A"}</Fact>
+              {trailer?.make && <Fact label="Make / Model">{trailer.make} {trailer.model ?? ""}</Fact>}
+              {trailer?.unitNumber && <Fact label="Unit">{trailer.unitNumber}</Fact>}
+              {trailer?.year && <Fact label="Year">{trailer.year}</Fact>}
+              <Fact label="Monthly Rate">${(rental.monthlyRate / 100).toLocaleString()}</Fact>
+              <Fact label="Security Deposit">{depositText}</Fact>
+              {planCents > 0 && (
+                <Fact label={SERVICE_PLAN.name}>
+                  {formatCents(planCents)}/month · {formatCents(totalMonthly)} total
+                  <span className="block text-sm font-medium">{servicePlanSummary(trailer?.type)}</span>
+                </Fact>
+              )}
+            </dl>
+          </DocSection>
+
+          <DocSection title="Terms &amp; Conditions">
+            <div className="max-h-96 space-y-4 overflow-y-auto border-2 border-input bg-background p-4 leading-relaxed">
+              {agreementClauses(rental, trailer).map((clause, i) => (
+                <div key={clause.title}>
+                  <p className="mb-1 font-bold uppercase">{i + 1}. {clause.title}</p>
+                  <p>{clause.text}</p>
+                </div>
+              ))}
+            </div>
+          </DocSection>
+        </div>
+      </div>
+
+      {/* Signature section */}
+      <Panel title="Electronic Signature" className="[&>*+*]:mt-6">
+        {/* Mode toggle */}
+        <div className="flex flex-wrap gap-2">
+          {([
+            { mode: "draw", icon: PenLine, label: "Draw Signature" },
+            { mode: "type", icon: Type, label: "Type Signature" },
+          ] as const).map(({ mode, icon: Icon, label }) => (
+            <Button
+              key={mode}
+              variant={signMode === mode ? "outline" : "secondary"}
+              className={signMode === mode ? "bg-accent" : ""}
+              aria-pressed={signMode === mode}
+              onClick={() => setSignMode(mode)}
+            >
+              <Icon /> {label}
+            </Button>
+          ))}
+        </div>
+
+        {/* Signature input */}
+        {signMode === "draw" ? (
+          <div>
+            <SignatureCanvas onChange={setDrawDataUrl} />
+            <p className="mt-1.5 text-sm text-muted-foreground">Draw your signature with mouse or touch. Click the trash icon to clear and redraw.</p>
+          </div>
+        ) : (
+          <div>
+            <Input
+              value={typedName}
+              onChange={e => setTypedName(e.target.value)}
+              placeholder="Type your name to generate a signature"
+              className="h-16 bg-background text-center font-serif text-2xl italic placeholder:text-base md:text-2xl"
+            />
+            {typedName.trim() && (
+              <p className="mt-1.5 text-center text-sm text-muted-foreground">
+                Preview — your name will be rendered as a signature image
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Legal name field */}
+        <div>
+          <label className="mb-2 block font-bold">
+            Full Legal Name <span className="text-destructive">*</span>
+          </label>
+          <Input
+            value={legalName}
+            onChange={e => setLegalName(e.target.value)}
+            placeholder="Type your full legal name as it appears on your ID"
+            className="md:text-base"
+          />
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            This will appear on the signed agreement. Enter first and last name.
+          </p>
+        </div>
+
+        {/* Pickup date/time */}
+        {!isAmendment && <div>
+          <p className="mb-1 font-bold">Preferred Pickup Date &amp; Time</p>
+          <p className="mb-3 text-[0.9375rem]">Pick up from our yard: {YARD.fullAddress}, {YARD.landmark} · {COMPANY.hours}</p>
+          <div className="flex flex-col gap-4 sm:flex-row">
+            <div className="flex-1">
+              <label className="mb-1.5 block text-sm font-semibold">Date</label>
+              <Input
+                type="date"
+                value={pickupDate}
+                min={new Date(Date.now() + 86400000).toISOString().split("T")[0]}
+                onChange={e => setPickupDate(e.target.value)}
+              />
+            </div>
+            <div className="w-full sm:w-40">
+              <label className="mb-1.5 block text-sm font-semibold">Time</label>
+              <Input
+                type="time"
+                value={pickupTime}
+                min="08:00"
+                max="17:00"
+                onChange={e => setPickupTime(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>}
+
+        {/* Agreement checkbox */}
+        <div className="flex items-start gap-3 border border-input bg-secondary p-4">
+          <input
+            type="checkbox"
+            id="agree"
+            checked={agreed}
+            onChange={e => setAgreed(e.target.checked)}
+            className="mt-0.5 h-6 w-6 shrink-0 accent-primary"
+          />
+          <label htmlFor="agree" className="cursor-pointer leading-relaxed">
+            I, <strong>{legalName.trim() || "[your full name]"}</strong>, representing{" "}
+            <strong>{company?.name ?? "my company"}</strong>, confirm that I have read and agree to all terms of this Rental Agreement. I understand that this constitutes a legally binding electronic signature under the Electronic Signatures in Global and National Commerce Act (ESIGN).
+          </label>
+        </div>
+
+        <p>Date of signing: <strong>{today}</strong></p>
+
+        {/* Validation hints */}
+        <div className="space-y-1">
+          {!hasSig && <Missing>Signature required</Missing>}
+          {legalName.trim().split(" ").length < 2 && <Missing>Full legal name required (first and last)</Missing>}
+          {!isAmendment && !pickupDate && <Missing>Pickup date required</Missing>}
+        </div>
+
+        {/* Submit */}
+        <Button
+          variant="rent"
+          size="xl"
+          className="w-full"
+          onClick={() => signMut.mutate()}
+          disabled={!isReady}
+        >
+          {signMut.isPending ? (
+            <><Loader2 className="animate-spin" /> Submitting Signature…</>
+          ) : signMut.isSuccess ? (
+            <><CheckCircle /> Signed</>
+          ) : (
+            <>Sign Agreement &amp; Submit</>
+          )}
+        </Button>
+
+        <p className="text-center text-sm text-muted-foreground">
+          Your signature, IP address, and timestamp are recorded securely.
+        </p>
+      </Panel>
+    </PageShell>
   );
 }

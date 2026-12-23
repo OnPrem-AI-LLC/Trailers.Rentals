@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquare } from "lucide-react";
+import { Panel } from "@/components/brand";
+import { INSET } from "@/components/admin/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,34 +35,30 @@ export default function RentalNotes({ rentalId, renterName, renterUserId }: { re
   });
 
   return (
-    <div className="bg-card border border-border rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-4">
-        <MessageSquare className="w-4 h-4 text-primary" />
-        <h2 className="font-bold text-sm uppercase tracking-wider">Notes &amp; Messages</h2>
-      </div>
+    <Panel title="Notes &amp; Messages">
       {notes.length === 0 ? (
-        <p className="text-sm text-muted-foreground italic mb-4">No notes or messages yet.</p>
+        <p className="text-sm mb-4 text-muted-foreground">No notes or messages yet.</p>
       ) : (
         <div className="space-y-2 mb-4">
           {notes.map((n) => (
-            <div key={n.id} className="bg-secondary/20 border border-border/50 rounded-lg p-3 text-sm">
-              <p className="whitespace-pre-line">{n.body}</p>
-              <p className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
+            <div key={n.id} className={`text-sm ${INSET}`}>
+              <p className="whitespace-pre-line break-words text-[0.9375rem]">{n.body}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.8125rem] text-muted-foreground">
                 <span>{renterUserId && n.authorId === renterUserId ? renterName : "Admin"} · {new Date(n.createdAt).toLocaleString()}</span>
-                <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${n.isShared ? "border-green-800 text-green-400" : ""}`}>
+                <Badge variant={n.isShared ? "success" : "secondary"}>
                   {n.isShared ? "Shared with renter" : "Internal"}
                 </Badge>
-              </p>
+              </div>
             </div>
           ))}
         </div>
       )}
       <Textarea aria-label="Add a note" rows={2} maxLength={1000} className="text-sm" placeholder={shared ? "Message to the renter" : "Internal note"} value={body} onChange={(e) => setBody(e.target.value)} />
-      <div className="flex items-center gap-2 my-2">
+      <div className="my-3 flex items-center gap-2.5">
         <Checkbox id="rental-note-shared" checked={shared} onCheckedChange={(v) => setShared(v === true)} />
-        <Label htmlFor="rental-note-shared" className="text-xs font-normal text-muted-foreground cursor-pointer">Share with the renter. It shows on their dashboard; no email is sent.</Label>
+        <Label htmlFor="rental-note-shared" className="cursor-pointer text-sm font-normal leading-snug">Share with the renter. It shows on their dashboard; no email is sent.</Label>
       </div>
       <Button size="sm" variant="outline" disabled={!body.trim() || add.isPending} onClick={() => add.mutate()}>{shared ? "Send Message" : "Save Note"}</Button>
-    </div>
+    </Panel>
   );
 }

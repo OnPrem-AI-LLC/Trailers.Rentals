@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { useParams, useLocation, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import Header from "@/components/header";
-import Footer from "@/components/footer";
+import { Notice, PageTitle, Panel, PinstripeRule, RateLine, SectionLink, UnitTag } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,52 +18,127 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, postForm, serverMessage } from "@/lib/queryClient";
-import { ArrowLeft, Truck, Thermometer, CheckCircle, AlertCircle, Building2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import type { Document, PublicTrailer } from "@shared/schema";
-import { formatTrailerName } from "@/lib/trailer-utils";
+import { formatPrice, formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Company } from "@shared/schema";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanSummary } from "@shared/pricing";
 import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
-import { engineHoursIncluded } from "@shared/trailer-format";
+import { engineHoursIncluded, formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
 import { COMPANY } from "@shared/constants";
 import { FIRST_PERIOD_DAYS } from "@shared/renewal";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
-// The optional Service Plan, offered on both application paths. The choice is
-// stored on the application and becomes a line on the rental when approved.
-function ServicePlanOptIn({ id, trailerType, checked, onChange }: { id: string; trailerType: string; checked: boolean; onChange: (v: boolean) => void }) {
+// Form type: body lettering at a size that reads like a printed form.
+const LABEL = "block text-[0.9375rem] font-bold leading-snug";
+const FIELD = "md:text-base disabled:bg-secondary disabled:opacity-100";
+const HELP = "text-[0.9375rem] text-muted-foreground";
+const TEXT_LINK = "font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
+
+/** The page's back link, set above the title. */
+function BackToTrailer({ trailerId }: { trailerId?: string }) {
   return (
-    <div className="bg-card border border-border rounded-xl p-4">
-      <div className="flex items-start gap-2.5">
-        <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} className="mt-0.5" />
-        <div>
-          <Label htmlFor={id} className="text-sm font-semibold leading-snug cursor-pointer">
-            Add the {SERVICE_PLAN.name}: {formatCents(SERVICE_PLAN.monthlyCents)}/month
-          </Label>
-          <p className="text-sm text-muted-foreground mt-1">
-            {servicePlanSummary(trailerType)} Billed with your rent; the first month is due with your first payment.
-          </p>
-          <p className="text-xs text-muted-foreground mt-1">{SERVICE_PLAN.scope}</p>
+    <Link href={`/trailers/${trailerId}`} className="inline-flex min-h-11 items-center gap-2 text-heading underline-offset-4 hover:underline">
+      <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+      Back to trailer
+    </Link>
+  );
+}
+
+/** The trailer being rented and its price, as a double-bordered plate at the head of the form. */
+function TrailerPlate({ trailer }: { trailer: PublicTrailer }) {
+  const photo = trailer.photos.find((p) => p.isPrimary) || trailer.photos[0];
+  const representative = isRepresentativePhoto(photo?.url);
+  return (
+    <div className="mb-6 border-4 border-maroon bg-card p-1">
+      <div className="flex flex-col border border-maroon sm:flex-row">
+        {photo && (
+          <div className="relative border-b border-maroon sm:w-56 sm:shrink-0 sm:border-b-0 sm:border-r">
+            <img
+              src={photo.url}
+              alt={formatTrailerAlt(trailer, representative ? "representative fleet photo" : undefined)}
+              className="block h-44 w-full object-cover object-[50%_35%] sm:absolute sm:inset-0 sm:h-full"
+            />
+            {representative && (
+              <span className="absolute bottom-0 right-0 bg-maroon px-2 py-1 text-xs font-semibold text-cream">
+                Representative fleet photo
+              </span>
+            )}
+          </div>
+        )}
+        <div className="min-w-0 flex-1 p-3 sm:p-4">
+          <div className="flex items-start gap-3">
+            <UnitTag unit={trailer.unitNumber} />
+            <div className="min-w-0 flex-1">
+              <p className="font-label text-[1.8125rem] leading-[1.05] tracking-[0.02em] text-heading">{formatTrailerName(trailer)}</p>
+              <span className="badge-available mt-2">Available</span>
+            </div>
+          </div>
+          <div className="mt-3 border-t border-brass pt-2">
+            <p className="font-display text-[2.5rem] leading-[1.15]">
+              {formatPrice(trailer.priceMonthly)}{" "}
+              <span className="font-label text-[1.6875rem] leading-none tracking-[0.03em] text-heading">a month</span>
+            </p>
+            <p className="text-[0.9375rem] font-semibold">
+              {engineHoursIncluded(trailer) ? "Reefer hours included · " : ""}No mileage fees
+            </p>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
+function AgeCheck({ id, checked, onChange }: { id: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center">
+      <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} className="h-6 w-6" />
+      <Label htmlFor={id} className="flex min-h-11 flex-1 cursor-pointer items-center pl-3 text-base font-semibold leading-snug">
+        I confirm that I am 18 years of age or older
+      </Label>
+    </div>
+  );
+}
+
+// The optional Service Plan, offered on both application paths. The choice is
+// stored on the application and becomes a line on the rental when approved.
+function ServicePlanOptIn({ id, trailerType, checked, onChange }: { id: string; trailerType: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="border-2 border-maroon bg-secondary p-4 sm:px-6">
+      <div className="flex items-start">
+        <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} className="mt-2.5 h-6 w-6" />
+        <div className="min-w-0 flex-1 pl-3">
+          <Label htmlFor={id} className="lettering flex min-h-11 cursor-pointer items-center text-2xl leading-[1.1] text-heading">
+            <span>Add the {SERVICE_PLAN.name}: {formatCents(SERVICE_PLAN.monthlyCents)}/month</span>
+          </Label>
+          <p className="text-[0.9375rem]">
+            {servicePlanSummary(trailerType)} Billed with your rent; the first month is due with your first payment.
+          </p>
+          <p className="mt-1.5 text-sm text-muted-foreground">{SERVICE_PLAN.scope}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The first payment as a ruled rate card. */
 function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; servicePlan: boolean }) {
   const priced = { monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 };
   return (
-    <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground">
-      <p className="mb-3">
-        <strong className="text-foreground">First payment, based on the listed rate.</strong> Nothing is charged when you
-        apply. It is due after you are approved and sign the agreement.
-      </p>
-      <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
-      <p className="mt-3">
-        Only the security deposit is refundable. Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
-        {FIRST_PERIOD_DAYS} days later. No mileage fees.
-      </p>
+    <div className="border-4 border-maroon bg-card p-1">
+      <div className="border border-maroon p-3 sm:p-5">
+        <p className="text-[0.9375rem]">
+          <strong className="lettering mb-1.5 block text-[1.625rem] leading-[1.1] text-heading">First payment, based on the listed rate.</strong>{" "}
+          Nothing is charged when you apply. It is due after you are approved and sign the agreement.
+        </p>
+        <PinstripeRule className="my-3" />
+        <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
+        <p className="mt-3 text-[0.9375rem]">
+          Only the security deposit is refundable. Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
+          {FIRST_PERIOD_DAYS} days later. No mileage fees.
+        </p>
+      </div>
     </div>
   );
 }
@@ -73,10 +148,10 @@ type Certificates = Partial<Record<RequiredDoc, File>>;
 /** Optional: whatever is attached here does not have to be uploaded after approval. */
 function CertificateUploads({ wanted, files, onChange }: { wanted: RequiredDoc[]; files: Certificates; onChange: (type: RequiredDoc, file: File | undefined) => void }) {
   const { toast } = useToast();
-  if (!wanted.length) return <p className="text-sm text-muted-foreground">Your insurance and authority certificates are already on file.</p>;
+  if (!wanted.length) return <p className={HELP}>Your insurance and authority certificates are already on file.</p>;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
+      <p className={HELP}>
         Attach these now if you have them, and there is one step less after you are approved. PDF or photo, up to 20MB each.
         You can also add them later. The insurance certificate must name {COMPANY.name} as additional insured.
       </p>
@@ -84,18 +159,18 @@ function CertificateUploads({ wanted, files, onChange }: { wanted: RequiredDoc[]
         const file = files[type];
         return (
           <div key={type} className="space-y-1.5">
-            <Label htmlFor={`file-${type}`}>{docLabel(type)} (optional)</Label>
+            <Label htmlFor={`file-${type}`} className={LABEL}>{docLabel(type)} (optional)</Label>
             {file ? (
-              <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-sm">
+              <div className="flex items-center justify-between gap-3 border border-input bg-secondary py-0.5 pl-3 text-[0.9375rem] font-semibold">
                 <span className="truncate">{file.name}</span>
-                <Button type="button" variant="ghost" size="sm" onClick={() => onChange(type, undefined)}>Remove</Button>
+                <Button type="button" variant="ghost" className="shrink-0" onClick={() => onChange(type, undefined)}>Remove</Button>
               </div>
             ) : (
               <Input
                 id={`file-${type}`}
                 type="file"
                 accept={DOC_ACCEPT}
-                className="bg-background border-border"
+                className="h-auto min-h-11 cursor-pointer md:text-base file:mr-3 file:cursor-pointer file:text-base file:font-bold file:text-heading file:underline file:underline-offset-[3px]"
                 onChange={(e) => {
                   const chosen = e.target.files?.[0];
                   if (chosen && chosen.size > DOC_MAX_BYTES) {
@@ -250,89 +325,62 @@ export default function Apply() {
 
   if (isLoading || (user?.companyId && (companyLoading || documentsLoading))) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-2xl mx-auto w-full px-4 py-12 space-y-4">
-          <Skeleton className="h-8 w-1/2" />
-          <Skeleton className="h-48 w-full" />
-        </div>
-        <Footer />
-      </div>
+      <PageShell width="medium" className="max-w-3xl space-y-4">
+        <Skeleton className="h-10 w-1/2" />
+        <Skeleton className="h-48 w-full" />
+      </PageShell>
     );
   }
 
   if (isError || !trailer) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center space-y-4">
-            <AlertCircle className="w-12 h-12 text-destructive mx-auto" />
-            <h2 className="text-xl font-bold">This unit isn't listed right now</h2>
-            <p className="text-muted-foreground text-sm">It may have been rented or taken in for service.</p>
-            <Link href="/#trailers">
-              <Button variant="outline">See available trailers</Button>
-            </Link>
-          </div>
-        </div>
-        <Footer />
-      </div>
+      <PageShell width="medium" className="max-w-3xl">
+        <PageTitle title="This unit isn't listed right now" lead="It may have been rented or taken in for service." />
+        <Button asChild size="lg" className="max-w-full">
+          <SectionLink href="/#trailers">See available trailers</SectionLink>
+        </Button>
+      </PageShell>
     );
   }
 
   if (trailer.status !== "available") {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center space-y-4">
-            <AlertCircle className="w-12 h-12 text-yellow-500 mx-auto" />
-            <h2 className="text-xl font-bold">Trailer not available</h2>
-            <p className="text-muted-foreground text-sm">This trailer is currently unavailable.</p>
-            <Link href="/">
-              <Button variant="outline">See available trailers</Button>
-            </Link>
-          </div>
-        </div>
-        <Footer />
-      </div>
+      <PageShell width="medium" className="max-w-3xl">
+        <PageTitle title="Trailer not available" lead="This trailer is currently unavailable." />
+        <Button asChild size="lg" className="max-w-full">
+          <Link href="/">See available trailers</Link>
+        </Button>
+      </PageShell>
     );
   }
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="flex-1 flex items-center justify-center px-4">
-          <div className="text-center space-y-5 max-w-md">
-            <div className="w-16 h-16 rounded-full bg-green-950 flex items-center justify-center mx-auto">
-              <CheckCircle className="w-8 h-8 text-green-400" />
-            </div>
-            <h2 className="text-2xl font-black">Application submitted!</h2>
-            <p className="text-muted-foreground">
+      <PageShell width="medium" className="max-w-3xl">
+        <PageTitle title="Application submitted!" />
+        <div className="space-y-4">
+          <Notice tone="success" className="text-base">
+            <p className="break-words">
               We've received your application for the{" "}
               <strong>{formatTrailerName(trailer)}</strong>.
               Our team will review it and contact you within 24 hours at{" "}
               <strong>{submitted.email}</strong>.
             </p>
             {submitted.documentsSaved.length > 0 && (
-              <p className="text-sm text-muted-foreground">We also received your {docList(submitted.documentsSaved)}.</p>
+              <p className="mt-2">We also received your {docList(submitted.documentsSaved)}.</p>
             )}
-            {submitted.documentsFailed.length > 0 && (
-              <p className="text-sm text-yellow-400">
-                We could not save your {docList(submitted.documentsFailed)}. Please do not send the application again: you
-                can upload {submitted.documentsFailed.length > 1 ? "them" : "it"} from your dashboard after you are approved.
-              </p>
-            )}
-            <Link href="/">
-              <Button className="bg-primary hover:bg-primary/90 text-white">
-                Back to inventory
-              </Button>
-            </Link>
-          </div>
+          </Notice>
+          {submitted.documentsFailed.length > 0 && (
+            <Notice tone="warning" className="text-base">
+              We could not save your {docList(submitted.documentsFailed)}. Please do not send the application again: you
+              can upload {submitted.documentsFailed.length > 1 ? "them" : "it"} from your dashboard after you are approved.
+            </Notice>
+          )}
+          <Button asChild size="lg">
+            <Link href="/">Back to inventory</Link>
+          </Button>
         </div>
-        <Footer />
-      </div>
+      </PageShell>
     );
   }
 
@@ -357,269 +405,181 @@ export default function Apply() {
     };
 
     return (
-      <div className="min-h-screen flex flex-col bg-background">
-        <Header />
-        <div className="max-w-2xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-          <Link href={`/trailers/${trailerId}`}>
-            <Button variant="ghost" size="sm" className="text-muted-foreground gap-2 mb-6 -ml-1">
-              <ArrowLeft className="w-4 h-4" />
-              Back to trailer
+      <PageShell width="medium" className="max-w-3xl">
+        <PageTitle
+          kicker={<BackToTrailer trailerId={trailerId} />}
+          title="Confirm Rental Request"
+          lead="Your company info is already on file. Confirm to submit."
+        />
+        <TrailerPlate trailer={trailer} />
+
+        <div className="space-y-6">
+          <Panel title="Company on file">
+            <dl className="text-[0.9375rem] [&_dd]:[overflow-wrap:anywhere]">
+              <RateLine label="Company">{existingCompany.name}</RateLine>
+              <RateLine label="Owner">{existingCompany.ownerName}</RateLine>
+              <RateLine label="Email">{existingCompany.email}</RateLine>
+              <RateLine label="Phone">{existingCompany.phone}</RateLine>
+              {existingCompany.dotNumber && <RateLine label="DOT">{existingCompany.dotNumber}</RateLine>}
+              {existingCompany.mcNumber && <RateLine label="MC">{existingCompany.mcNumber}</RateLine>}
+            </dl>
+          </Panel>
+
+          <Panel title="Insurance and Authority">
+            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
+          </Panel>
+          <ServicePlanOptIn id="servicePlanCompany" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
+          <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
+
+          <div>
+            <AgeCheck id="ageConfirmedCompany" checked={ageConfirmed} onChange={setAgeConfirmed} />
+            <Button
+              variant="rent"
+              size="xl"
+              className="mt-3 w-full"
+              onClick={submitAsCompany}
+              disabled={mutation.isPending || !ageConfirmed}
+            >
+              {mutation.isPending ? "Submitting..." : "Submit Rental Request"}
             </Button>
-          </Link>
-
-          {/* Trailer summary */}
-          <div className="bg-card border border-border rounded-xl p-5 mb-8 flex items-center gap-4">
-            <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-              {trailer.type === "reefer" ? (
-                <Thermometer className="w-6 h-6 text-primary" />
-              ) : (
-                <Truck className="w-6 h-6 text-primary" />
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="font-bold text-foreground">{formatTrailerName(trailer)}</div>
-              <div className="text-sm text-muted-foreground">
-                {formatCents(trailer.priceMonthly)}/month · {engineHoursIncluded(trailer) ? "Reefer hours included · " : ""}No mileage fees
-              </div>
-            </div>
-            <span className="text-xs font-semibold px-2 py-1 rounded-full bg-green-950 text-green-400 flex-shrink-0">
-              Available
-            </span>
-          </div>
-
-          <div className="mb-6">
-            <h1 className="text-2xl font-black tracking-tight">Confirm Rental Request</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Your company info is already on file. Confirm to submit.
+            <p className={`mt-3 text-center ${HELP}`}>
+              Application typically reviewed within 24 hours
             </p>
           </div>
-
-          <div className="bg-card border border-border rounded-xl p-5 mb-6 space-y-3">
-            <div className="flex items-center gap-2 mb-1">
-              <Building2 className="w-4 h-4 text-muted-foreground" />
-              <span className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Company on file</span>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-2 text-sm">
-              <div><span className="text-muted-foreground">Company: </span><span className="font-medium">{existingCompany.name}</span></div>
-              <div><span className="text-muted-foreground">Owner: </span><span className="font-medium">{existingCompany.ownerName}</span></div>
-              <div><span className="text-muted-foreground">Email: </span><span className="font-medium">{existingCompany.email}</span></div>
-              <div><span className="text-muted-foreground">Phone: </span><span className="font-medium">{existingCompany.phone}</span></div>
-              {existingCompany.dotNumber && (
-                <div><span className="text-muted-foreground">DOT: </span><span className="font-medium">{existingCompany.dotNumber}</span></div>
-              )}
-              {existingCompany.mcNumber && (
-                <div><span className="text-muted-foreground">MC: </span><span className="font-medium">{existingCompany.mcNumber}</span></div>
-              )}
-            </div>
-          </div>
-
-          <div className="space-y-6 mb-6">
-            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
-            <ServicePlanOptIn id="servicePlanCompany" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
-            <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
-          </div>
-
-          {/* Age attestation */}
-          <div className="flex items-start gap-2.5 mb-5">
-            <Checkbox
-              id="ageConfirmedCompany"
-              checked={ageConfirmed}
-              onCheckedChange={(v) => setAgeConfirmed(v === true)}
-              className="mt-0.5"
-            />
-            <Label htmlFor="ageConfirmedCompany" className="text-sm font-normal leading-snug cursor-pointer">
-              I confirm that I am 18 years of age or older
-            </Label>
-          </div>
-
-          <Button
-            size="lg"
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12"
-            onClick={submitAsCompany}
-            disabled={mutation.isPending || !ageConfirmed}
-          >
-            {mutation.isPending ? "Submitting..." : "Submit Rental Request"}
-          </Button>
-          <p className="text-xs text-center text-muted-foreground mt-3">
-            Application typically reviewed within 24 hours
-          </p>
         </div>
-        <Footer />
-      </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
-      <Header />
+    <PageShell width="medium" className="max-w-3xl">
+      <PageTitle
+        kicker={<BackToTrailer trailerId={trailerId} />}
+        title="Rental Application"
+        lead="Typically reviewed within 24 hours. We'll reach out to your email to confirm."
+      />
+      <TrailerPlate trailer={trailer} />
 
-      <div className="max-w-2xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-        {/* Back */}
-        <Link href={`/trailers/${trailerId}`}>
-          <Button variant="ghost" size="sm" className="text-muted-foreground gap-2 mb-6 -ml-1">
-            <ArrowLeft className="w-4 h-4" />
-            Back to trailer
-          </Button>
-        </Link>
-
-        {/* Trailer summary */}
-        <div className="bg-card border border-border rounded-xl p-5 mb-8 flex items-center gap-4">
-          <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-            {trailer.type === "reefer" ? (
-              <Thermometer className="w-6 h-6 text-primary" />
-            ) : (
-              <Truck className="w-6 h-6 text-primary" />
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="font-bold text-foreground">
-              {formatTrailerName(trailer)}
-            </div>
-            <div className="text-sm text-muted-foreground">
-              {formatCents(trailer.priceMonthly)}/month · {engineHoursIncluded(trailer) ? "Reefer hours included · " : ""}No mileage fees
-            </div>
-          </div>
-          <span className="text-xs font-semibold px-2 py-1 rounded-full bg-green-950 text-green-400 flex-shrink-0">
-            Available
-          </span>
-        </div>
-
-        <div className="mb-6">
-          <h1 className="text-2xl font-black tracking-tight">Rental Application</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Typically reviewed within 24 hours. We'll reach out to your email to confirm.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Company */}
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Company */}
+        <Panel title="Company Information">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
-              Company Information
-            </h2>
-
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="companyName">Company Name *</Label>
+                <Label htmlFor="companyName" className={LABEL}>Company Name *</Label>
                 <Input
                   id="companyName"
                   value={form.companyName}
                   onChange={handleChange("companyName")}
                   placeholder="ABC Trucking LLC"
-                  className="bg-background border-border"
+                  className={FIELD}
                   required
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="ownerName">Owner / Officer Name *</Label>
+                <Label htmlFor="ownerName" className={LABEL}>Owner / Officer Name *</Label>
                 <Input
                   id="ownerName"
                   value={form.ownerName}
                   onChange={handleChange("ownerName")}
                   placeholder="John Smith"
-                  className="bg-background border-border"
+                  className={FIELD}
                   required
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="authorizedUser">Authorized User (if different from owner)</Label>
+              <Label htmlFor="authorizedUser" className={LABEL}>Authorized User (if different from owner)</Label>
               <Input
                 id="authorizedUser"
                 value={form.authorizedUser}
                 onChange={handleChange("authorizedUser")}
                 placeholder="Driver/Manager name"
-                className="bg-background border-border"
+                className={FIELD}
               />
             </div>
           </div>
+        </Panel>
 
-          {/* Contact */}
+        {/* Contact */}
+        <Panel title="Contact Details">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
-              Contact Details
-            </h2>
-
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="email">Email Address *</Label>
+                <Label htmlFor="email" className={LABEL}>Email Address *</Label>
                 <Input
                   id="email"
                   type="email"
                   value={form.email}
                   onChange={handleChange("email")}
                   placeholder="john@abctrucking.com"
-                  className="bg-background border-border"
+                  className={FIELD}
                   required
                   readOnly={!!user}
                   disabled={!!user}
                 />
                 {user && (
-                  <p className="text-xs text-muted-foreground">
-                    Linked to your account. <Link href="/login"><span className="text-primary hover:underline cursor-pointer">Sign out</span></Link> to use a different email.
+                  <p className={HELP}>
+                    Linked to your account. <Link href="/login" className={TEXT_LINK}>Sign out</Link> to use a different email.
                   </p>
                 )}
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="phone">Phone Number *</Label>
+                <Label htmlFor="phone" className={LABEL}>Phone Number *</Label>
                 <Input
                   id="phone"
                   type="tel"
                   value={form.phone}
                   onChange={handleChange("phone")}
                   placeholder="(555) 000-0000"
-                  className="bg-background border-border"
+                  className={FIELD}
                   required
                 />
               </div>
             </div>
           </div>
+        </Panel>
 
-          {/* DOT/MC */}
+        {/* DOT/MC */}
+        <Panel title="Operating Authority">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
-              Operating Authority
-            </h2>
-
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="dotNumber">DOT Number *</Label>
+                <Label htmlFor="dotNumber" className={LABEL}>DOT Number *</Label>
                 <Input
                   id="dotNumber"
                   value={form.dotNumber}
                   onChange={handleChange("dotNumber")}
                   placeholder="1234567"
-                  className="bg-background border-border"
+                  className={FIELD}
                   required
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="mcNumber">MC Number (if applicable)</Label>
+                <Label htmlFor="mcNumber" className={LABEL}>MC Number (if applicable)</Label>
                 <Input
                   id="mcNumber"
                   value={form.mcNumber}
                   onChange={handleChange("mcNumber")}
                   placeholder="MC-000000"
-                  className="bg-background border-border"
+                  className={FIELD}
                 />
               </div>
             </div>
           </div>
+        </Panel>
 
-          {/* Intended Use */}
+        {/* Intended Use */}
+        <Panel title="Intended Use">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
-              Intended Use
-            </h2>
-
             <div className="space-y-1.5">
-              <Label htmlFor="intendedUse">Primary Use *</Label>
+              <Label htmlFor="intendedUse" className={LABEL}>Primary Use *</Label>
               <Select
                 value={form.intendedUse}
                 onValueChange={(val) => { setForm((prev) => ({ ...prev, intendedUse: val })); setIntendedUseError(null); }}
               >
-                <SelectTrigger className="bg-background border-border">
+                <SelectTrigger className={FIELD}>
                   <SelectValue placeholder="Select primary use..." />
                 </SelectTrigger>
                 <SelectContent>
@@ -629,59 +589,47 @@ export default function Apply() {
                 </SelectContent>
               </Select>
               {intendedUseError && (
-                <p className="text-xs text-destructive">{intendedUseError}</p>
+                <p className="text-[0.9375rem] font-bold text-destructive">{intendedUseError}</p>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="intendedUseDetails">Additional Details</Label>
+              <Label htmlFor="intendedUseDetails" className={LABEL}>Additional Details</Label>
               <Textarea
                 id="intendedUseDetails"
                 value={form.intendedUseDetails}
                 onChange={handleChange("intendedUseDetails")}
                 placeholder="Lanes, typical freight type, estimated monthly usage, etc."
-                className="bg-background border-border resize-none"
+                className="resize-none font-medium md:text-base"
                 rows={3}
               />
             </div>
           </div>
+        </Panel>
 
-          {/* Optional certificates */}
+        {/* Optional certificates */}
+        <Panel title="Insurance and Authority">
           <div className="space-y-4">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
-              Insurance and Authority
-            </h2>
             <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
           </div>
+        </Panel>
 
-          <ServicePlanOptIn id="servicePlan" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
-          <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
+        <ServicePlanOptIn id="servicePlan" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
+        <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
 
-          {/* Age attestation */}
-          <div className="flex items-start gap-2.5">
-            <Checkbox
-              id="ageConfirmed"
-              checked={ageConfirmed}
-              onCheckedChange={(v) => setAgeConfirmed(v === true)}
-              className="mt-0.5"
-            />
-            <Label htmlFor="ageConfirmed" className="text-sm font-normal leading-snug cursor-pointer">
-              I confirm that I am 18 years of age or older
-            </Label>
-          </div>
-
+        <div>
+          <AgeCheck id="ageConfirmed" checked={ageConfirmed} onChange={setAgeConfirmed} />
           <Button
             type="submit"
-            size="lg"
-            className="w-full bg-primary hover:bg-primary/90 text-white font-bold h-12"
+            variant="rent"
+            size="xl"
+            className="mt-3 w-full"
             disabled={mutation.isPending || !ageConfirmed}
           >
             {mutation.isPending ? "Submitting..." : "Submit Application"}
           </Button>
-        </form>
-      </div>
-
-      <Footer />
-    </div>
+        </div>
+      </form>
+    </PageShell>
   );
 }

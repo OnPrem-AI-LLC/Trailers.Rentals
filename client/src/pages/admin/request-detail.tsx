@@ -3,6 +3,9 @@ import { Link, useLocation, useParams } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
+import { Notice, Panel } from "@/components/brand";
+import { PageShell } from "@/components/brand/page-shell";
+import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, NATIVE_SELECT, RentalStatusBadge, type StatusVariant } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,7 +16,6 @@ import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 import { DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import DocumentRow from "@/components/admin/document-row";
-import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -28,44 +30,14 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import {
-  ArrowLeft,
-  CheckCircle,
-  XCircle,
-  HelpCircle,
-  FileCheck,
-  RefreshCw,
-  Shield,
-  AlertTriangle,
-  Info,
-  Truck,
-  Clock,
-  User,
-  Phone,
-  Mail,
-  Building,
-  Building2,
-  StickyNote,
-  Activity,
-  MessageSquare,
-  Edit,
-  Hash,
-  FileText,
-  CreditCard,
-  Loader2,
-  UserCheck,
-  Send,
-  ClipboardSignature,
-  Archive,
-  Trash2,
-} from "lucide-react";
+import { CheckCircle, XCircle, HelpCircle, FileCheck, RefreshCw, Shield, Info, Truck, User, Phone, StickyNote, Edit, Loader2, Send, Archive, Trash2 } from "lucide-react";
 import type { Rental, RentalApplication, AdminNote, AuditLog, Company, Document } from "@shared/schema";
 
-const STATUS_STYLES: Record<string, string> = {
-  pending: "bg-yellow-950 text-yellow-400 border-yellow-800",
-  approved: "bg-green-950 text-green-400 border-green-800",
-  rejected: "bg-red-950 text-red-400 border-red-800",
-  needs_info: "bg-blue-950 text-blue-400 border-blue-800",
+const STATUS_VARIANT: Record<string, StatusVariant> = {
+  pending: "warning",
+  approved: "success",
+  rejected: "destructive",
+  needs_info: "info",
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -116,94 +88,66 @@ function SaferPanel({ saferData, onRefresh, refreshing }: { saferData?: string |
 
   if (!result) {
     return (
-      <div className="bg-card border border-border rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-primary" />
-            <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
-          </div>
-          <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+      <Panel title="FMCSA SAFER Data" action={<Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing}>
+            <RefreshCw className={refreshing ? "animate-spin" : ""} />
             {refreshing ? "Looking up..." : "Run Lookup"}
-          </Button>
-        </div>
-        <div className="flex items-center gap-2 text-muted-foreground text-sm py-4">
-          <Info className="w-4 h-4 flex-shrink-0" />
-          <span>SAFER lookup pending.</span>
-        </div>
-      </div>
+          </Button>}>
+        <p className="text-[0.9375rem]">SAFER lookup pending.</p>
+      </Panel>
     );
   }
 
   if (!result.success) {
     return (
-      <div className="bg-card border border-border rounded-xl p-5">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-primary" />
-            <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
-          </div>
-          <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+      <Panel title="FMCSA SAFER Data" action={<Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing}>
+            <RefreshCw className={refreshing ? "animate-spin" : ""} />
             Retry
-          </Button>
-        </div>
-        <div className="flex items-start gap-2 text-sm">
-          <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0 mt-0.5" />
-          <div>
-            <p className="text-yellow-400 font-semibold">Lookup unavailable</p>
-            <p className="text-muted-foreground mt-0.5">{result.error}</p>
-            {result.source === "unavailable" && (
-              <p className="text-muted-foreground mt-2 text-xs">
-                Set the <code className="bg-muted px-1 rounded">FMCSA_API_KEY</code> environment variable to enable automatic SAFER lookups.
-                Register at <a href="https://ai.fmcsa.dot.gov/SMS/Tools/Downloads.aspx" target="_blank" rel="noreferrer" className="text-primary hover:underline">ai.fmcsa.dot.gov</a>.
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
+          </Button>}>
+        <Notice tone="warning" title="Lookup unavailable">
+          <p>{result.error}</p>
+          {result.source === "unavailable" && (
+            <p className="mt-2 text-sm">
+              Set the <code className="break-all bg-card px-1">FMCSA_API_KEY</code> environment variable to enable automatic SAFER lookups.
+              Register at <a href="https://ai.fmcsa.dot.gov/SMS/Tools/Downloads.aspx" target="_blank" rel="noreferrer" className="font-semibold text-primary underline underline-offset-2">ai.fmcsa.dot.gov</a>.
+            </p>
+          )}
+        </Notice>
+      </Panel>
     );
   }
 
   const c = result.carrier!;
   const allowed = c.allowedToOperate === "Y";
   const safetyColor = c.safetyRating === "Satisfactory"
-    ? "text-green-400"
+    ? "text-success"
     : c.safetyRating === "Conditional"
-    ? "text-yellow-400"
+    ? "text-warning"
     : c.safetyRating === "Unsatisfactory"
-    ? "text-red-400"
+    ? "text-destructive"
     : "text-muted-foreground";
 
   return (
-    <div className="bg-card border border-border rounded-xl p-5">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <Shield className="w-4 h-4 text-primary" />
-          <h3 className="font-bold text-sm uppercase tracking-wider">FMCSA SAFER Data</h3>
-        </div>
-        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing} className="gap-2 text-muted-foreground">
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+    <Panel title="FMCSA SAFER Data" action={<Button variant="ghost" size="sm" onClick={onRefresh} disabled={refreshing}>
+          <RefreshCw className={refreshing ? "animate-spin" : ""} />
           Refresh
-        </Button>
-      </div>
+        </Button>}>
 
-      <div className="grid grid-cols-2 gap-3 mb-4">
-        <div className={`flex items-center gap-2 px-3 py-2.5 rounded-lg ${allowed ? "bg-green-950 border border-green-800" : "bg-red-950 border border-red-800"}`}>
-          {allowed ? <CheckCircle className="w-4 h-4 text-green-400" /> : <XCircle className="w-4 h-4 text-red-400" />}
+      <div className="mb-3 grid gap-2 sm:grid-cols-2">
+        <div className={`flex items-center gap-2 px-3 py-2 ${allowed ? "bg-success-soft border border-success" : "bg-danger-soft border border-destructive"}`}>
+          {allowed ? <CheckCircle className="w-4 h-4 text-success" /> : <XCircle className="w-4 h-4 text-destructive" />}
           <div>
-            <div className="text-xs text-muted-foreground">DOT Authority Status</div>
-            <div className={`text-xs font-bold ${allowed ? "text-green-400" : "text-red-400"}`}>
+            <div className={CAPTION}>DOT Authority Status</div>
+            <div className={`font-bold ${allowed ? "text-success" : "text-destructive"}`}>
               {allowed ? "Authorized to Operate" : "NOT Authorized"}
             </div>
           </div>
         </div>
         {c.safetyRating && (
-          <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-muted border border-border">
+          <div className="flex items-center gap-2 border border-border bg-background px-3 py-2">
             <Shield className={`w-4 h-4 ${safetyColor}`} />
             <div>
-              <div className="text-xs text-muted-foreground">Safety Rating</div>
-              <div className={`text-xs font-bold ${safetyColor}`}>{c.safetyRating}</div>
+              <div className={CAPTION}>Safety Rating</div>
+              <div className={`font-bold ${safetyColor}`}>{c.safetyRating}</div>
             </div>
           </div>
         )}
@@ -228,22 +172,22 @@ function SaferPanel({ saferData, onRefresh, refreshing }: { saferData?: string |
             .filter((row): row is [string, string | undefined] => row !== null && !!row[1])
             .map(([label, value]) => (
               <tr key={label}>
-                <td className="py-2 text-muted-foreground w-40">{label}</td>
-                <td className="py-2 font-medium text-foreground">{value}</td>
+                <td className="w-40 py-1.5 pr-3 align-top text-muted-foreground">{label}</td>
+                <td className="break-words py-1.5 font-bold">{value}</td>
               </tr>
             ))}
         </tbody>
       </table>
-    </div>
+    </Panel>
   );
 }
 
-function InfoRow({ label, value, mono = false }: { label: string; value?: string | null; mono?: boolean }) {
+function InfoRow({ label, value }: { label: string; value?: string | null }) {
   if (!value) return null;
   return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className={`text-sm text-foreground ${mono ? "font-mono" : "font-medium"}`}>{value}</span>
+    <div className="min-w-0">
+      <p className={CAPTION}>{label}</p>
+      <p className="break-words font-semibold">{value}</p>
     </div>
   );
 }
@@ -560,15 +504,11 @@ export default function AdminRequestDetail() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background">
-        <div className="border-b border-border bg-card px-4 py-4">
-          <Skeleton className="h-6 w-48" />
-        </div>
-        <div className="max-w-5xl mx-auto px-4 py-8 space-y-4">
-          <Skeleton className="h-32 rounded-xl" />
-          <Skeleton className="h-48 rounded-xl" />
-        </div>
-      </div>
+      <PageShell footer={false} className="space-y-4">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-32" />
+        <Skeleton className="h-48" />
+      </PageShell>
     );
   }
 
@@ -577,9 +517,7 @@ export default function AdminRequestDetail() {
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
           <p className="text-muted-foreground">Application not found.</p>
-          <Link href="/admin/requests">
-            <Button variant="outline" className="mt-4">Back to requests</Button>
-          </Link>
+          <Button asChild variant="outline" className="mt-4"><Link href="/admin/requests">Back to requests</Link></Button>
         </div>
       </div>
     );
@@ -588,86 +526,62 @@ export default function AdminRequestDetail() {
   const isPending = app.status === "pending" || app.status === "needs_info";
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Top bar */}
-      <div className="border-b border-border bg-card">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-3">
-            <Link href="/admin/requests">
-              <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground">
-                <ArrowLeft className="w-4 h-4" />
-                Applications
-              </Button>
-            </Link>
-            <span className="text-border">/</span>
-            <span className="font-black">{app.companyName}</span>
-            <Badge className={`text-xs border ${STATUS_STYLES[app.status] ?? ""}`}>
-              {STATUS_LABELS[app.status] ?? app.status}
-            </Badge>
-          </div>
+    <AdminPage
+      title={app.companyName}
+      back={{ href: "/admin/requests", label: "Applications" }}
+      footer={false}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={STATUS_VARIANT[app.status] ?? "secondary"} className="mr-1">{STATUS_LABELS[app.status] ?? app.status}</Badge>
           {isPending && (
-            <div className="flex items-center gap-2 flex-wrap">
+            <>
               <Button
                 size="sm"
                 variant="outline"
-                className="gap-2 border-blue-700 text-blue-400 hover:bg-blue-950"
                 onClick={() => setNeedsInfoOpen(true)}
                 disabled={needsInfoMut.isPending}
               >
-                <HelpCircle className="w-3.5 h-3.5" />
+                <HelpCircle />
                 Request Info
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="gap-2 border-border text-muted-foreground hover:text-foreground"
                 onClick={() => coiMut.mutate()}
                 disabled={coiMut.isPending}
               >
-                <FileCheck className="w-3.5 h-3.5" />
+                <FileCheck />
                 {coiMut.isPending ? "Sending..." : "Send COI Request"}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="gap-2 border-red-800 text-red-400 hover:bg-red-950"
+                className={DANGER_OUTLINE}
                 onClick={() => setRejectOpen(true)}
               >
-                <XCircle className="w-3.5 h-3.5" />
+                <XCircle />
                 Reject
               </Button>
               <Button
                 size="sm"
-                className="gap-2 bg-green-700 hover:bg-green-600 text-white"
                 onClick={() => approveMut.mutate()}
                 disabled={approveMut.isPending}
               >
-                <CheckCircle className="w-3.5 h-3.5" />
+                <CheckCircle />
                 {approveMut.isPending ? "Approving..." : "Approve"}
               </Button>
-            </div>
+            </>
           )}
-          {app.status === "approved" && (
-            <Badge className="bg-green-950 text-green-400 border border-green-800 text-sm px-3 py-1">
-              <CheckCircle className="w-3.5 h-3.5 mr-1.5" /> Approved
-            </Badge>
-          )}
-          {app.status === "rejected" && (
-            <Badge className="bg-red-950 text-red-400 border border-red-800 text-sm px-3 py-1">
-              <XCircle className="w-3.5 h-3.5 mr-1.5" /> Rejected
-            </Badge>
-          )}
-          <div className="flex items-center gap-2">
             {!isPending && (
-              <Button size="sm" variant="outline" className="gap-2" disabled={archiveMut.isPending} onClick={() => archiveMut.mutate(!app.archivedAt)}>
-                <Archive className="w-3.5 h-3.5" /> {app.archivedAt ? "Unarchive" : "Archive"}
+              <Button size="sm" variant="outline" disabled={archiveMut.isPending} onClick={() => archiveMut.mutate(!app.archivedAt)}>
+                <Archive /> {app.archivedAt ? "Unarchive" : "Archive"}
               </Button>
             )}
             {DELETABLE_APPLICATION_STATUSES.includes(app.status) && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button size="sm" variant="outline" className="gap-2 text-red-400" disabled={deleteMut.isPending}>
-                    <Trash2 className="w-3.5 h-3.5" /> {deleteMut.isPending ? "Deleting..." : "Delete"}
+                  <Button size="sm" variant="outline" className={DANGER_OUTLINE} disabled={deleteMut.isPending}>
+                    <Trash2 /> {deleteMut.isPending ? "Deleting..." : "Delete"}
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
@@ -685,84 +599,61 @@ export default function AdminRequestDetail() {
                 </AlertDialogContent>
               </AlertDialog>
             )}
-          </div>
         </div>
-      </div>
-
-      <div className="max-w-5xl mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-3 gap-6">
+      }
+    >
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* Left column: applicant info */}
-        <div className="lg:col-span-1 space-y-4">
-          <div className="bg-card border border-border rounded-xl p-5 space-y-3">
-            <div className="flex items-center gap-2 mb-3">
-              <Building className="w-4 h-4 text-primary" />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Company</h3>
-            </div>
+        <div className="min-w-0 space-y-5 lg:col-span-1">
+          <Panel title="Company">
+            <div className="space-y-3">
             <InfoRow label="Company" value={app.companyName} />
             <InfoRow label="Owner" value={app.ownerName} />
             {app.authorizedUser && <InfoRow label="Auth. User" value={app.authorizedUser} />}
-            <InfoRow label="DOT" value={app.dotNumber} mono />
-            {app.mcNumber && <InfoRow label="MC" value={app.mcNumber} mono />}
-          </div>
+            <InfoRow label="DOT" value={app.dotNumber} />
+            {app.mcNumber && <InfoRow label="MC" value={app.mcNumber} />}
+            </div>
+          </Panel>
 
-          <div className="bg-card border border-border rounded-xl p-5 space-y-3">
-            <div className="flex items-center gap-2 mb-3">
-              <User className="w-4 h-4 text-primary" />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Contact</h3>
+          <Panel title="Contact">
+            <div className="space-y-3">
+            <InfoRow label="Phone" value={app.phone} />
+            <div>
+              <p className={CAPTION}>Email</p>
+              <a href={`mailto:${app.email}`} className="inline-flex min-h-11 items-center break-all font-semibold text-primary underline underline-offset-4 hover:decoration-2 md:min-h-0">{app.email}</a>
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <Mail className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
-              <a href={`mailto:${app.email}`} className="text-primary hover:underline truncate">{app.email}</a>
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <Phone className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
-              <span>{app.phone}</span>
-            </div>
-          </div>
+          </Panel>
 
-          <div className="bg-card border border-border rounded-xl p-5">
-            <div className="flex items-center gap-2 mb-3">
-              <Truck className="w-4 h-4 text-primary" />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Intended Use</h3>
-            </div>
-            {app.trailerName && <p className="text-sm font-semibold text-foreground mb-2">{app.trailerName}</p>}
-            <p className="text-sm text-foreground">{app.intendedUse}</p>
+          <Panel title="Intended Use">
+            {app.trailerName && <p className="mb-1 font-bold">{app.trailerName}</p>}
+            <p className="text-[0.9375rem]">{app.intendedUse}</p>
             {app.intendedUseDetails && (
-              <p className="text-sm text-muted-foreground mt-2">{app.intendedUseDetails}</p>
+              <p className="mt-2 text-[0.9375rem]">{app.intendedUseDetails}</p>
             )}
             <p className="text-sm mt-3 pt-3 border-t border-border">
               <span className="text-muted-foreground">{SERVICE_PLAN.name}: </span>
-              <span className={app.servicePlan ? "font-semibold text-green-400" : "font-medium"}>
+              <span className={app.servicePlan ? "font-semibold text-success" : "font-medium"}>
                 {app.servicePlan ? `Requested, ${formatCents(SERVICE_PLAN.monthlyCents)}/month` : "Not requested"}
               </span>
             </p>
-          </div>
+          </Panel>
 
           {/* Renter response link (shown when needs_info and renterToken available) */}
           {app.status === "needs_info" && app.renterToken && (
-            <div className="bg-blue-950/30 border border-blue-800 rounded-xl p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <MessageSquare className="w-4 h-4 text-blue-400" />
-                <span className="text-sm font-bold text-blue-400">Renter Response Link</span>
-              </div>
-              <p className="text-xs text-muted-foreground mb-2">
-                Share this link with the renter to let them respond through the site:
-              </p>
-              <code className="text-xs bg-muted px-2 py-1 rounded break-all block">
+            <Notice tone="info" title="Renter Response Link">
+              <p>Share this link with the renter to let them respond through the site:</p>
+              <code className="mt-2 block break-all bg-card px-2 py-1 text-[0.8125rem]">
                 {window.location.origin}/applications/respond/{app.renterToken}
               </code>
-            </div>
+            </Notice>
           )}
 
-          <div className="bg-card border border-border rounded-xl p-4">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Clock className="w-3.5 h-3.5" />
-              Submitted {formatDate(app.createdAt)}
-            </div>
-          </div>
+          <p className="text-sm text-muted-foreground">Submitted {formatDate(app.createdAt)}</p>
         </div>
 
         {/* Right column: SAFER, notes, audit */}
-        <div className="lg:col-span-2 space-y-5">
+        <div className="min-w-0 space-y-5 lg:col-span-2">
           <SaferPanel
             saferData={app.saferData}
             onRefresh={() => saferRefreshMut.mutate()}
@@ -770,30 +661,19 @@ export default function AdminRequestDetail() {
           />
 
           {app.documents.length > 0 && (
-            <div className="bg-card border border-border rounded-xl p-5">
-              <div className="flex items-center gap-2 mb-2">
-                <FileText className="w-4 h-4 text-primary" />
-                <h3 className="font-bold text-sm uppercase tracking-wider">Attached to the Application</h3>
-              </div>
-              <p className="text-xs text-muted-foreground mb-3">
+            <Panel title="Attached to the Application">
+              <p className="mb-3 text-sm">
                 Approving the application moves these to the renter's company. With both certificates there, they are ready to review at once.
               </p>
               <div className="space-y-2">{app.documents.map((doc) => <DocumentRow key={doc.id} doc={doc} />)}</div>
-            </div>
+            </Panel>
           )}
 
           {/* Company Profile Panel — shown after approval when companyId exists */}
           {app.companyId && (
-            <div className="bg-card border border-border rounded-xl p-5">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-primary" />
-                  <h3 className="font-bold text-sm uppercase tracking-wider">Renter Company Profile</h3>
-                </div>
-                <Button
+            <Panel title="Renter Company Profile" action={<Button
                   size="sm"
                   variant="outline"
-                  className="gap-1.5 text-xs"
                   onClick={() => {
                     const c = companyProfile?.company;
                     if (c) {
@@ -813,10 +693,9 @@ export default function AdminRequestDetail() {
                   }}
                   disabled={companyLoading}
                 >
-                  <Edit className="w-3 h-3" />
+                  <Edit />
                   Edit
-                </Button>
-              </div>
+                </Button>}>
 
               {companyLoading ? (
                 <div className="space-y-2">
@@ -832,69 +711,69 @@ export default function AdminRequestDetail() {
                     try { overrides = JSON.parse(companyProfile.company.adminOverrideFields ?? "{}"); } catch { overrides = {}; }
                     const AdminBadge = ({ field }: { field: string }) =>
                       overrides[field] ? (
-                        <Badge variant="outline" className="text-[9px] border-primary/40 text-primary px-1 py-0 ml-1 align-middle">Admin</Badge>
+                        <span className="ml-1.5 border border-maroon px-1 text-xs font-bold text-primary">Admin</span>
                       ) : null;
                     return (
-                      <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm mb-5">
+                      <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-3 break-words text-[0.9375rem]">
                         <div>
-                          <span className="text-xs text-muted-foreground">Legal Name<AdminBadge field="name" /></span>
+                          <span className={CAPTION}>Legal Name<AdminBadge field="name" /></span>
                           <p className="font-semibold">{companyProfile.company.name}</p>
                         </div>
                         <div>
-                          <span className="text-xs text-muted-foreground">Owner<AdminBadge field="ownerName" /></span>
+                          <span className={CAPTION}>Owner<AdminBadge field="ownerName" /></span>
                           <p>{companyProfile.company.ownerName}</p>
                         </div>
                         {companyProfile.company.authorizedUser && (
                           <div className="col-span-2">
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <UserCheck className="w-3 h-3" />Authorized User<AdminBadge field="authorizedUser" />
+                            <span className={CAPTION}>
+                              Authorized User<AdminBadge field="authorizedUser" />
                             </span>
                             <p>{companyProfile.company.authorizedUser}</p>
                           </div>
                         )}
                         {companyProfile.company.dotNumber && (
                           <div>
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <Hash className="w-3 h-3" />DOT<AdminBadge field="dotNumber" />
+                            <span className={CAPTION}>
+                              DOT<AdminBadge field="dotNumber" />
                             </span>
-                            <p className="font-mono">{companyProfile.company.dotNumber}</p>
+                            <p>{companyProfile.company.dotNumber}</p>
                           </div>
                         )}
                         {companyProfile.company.mcNumber && (
                           <div>
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <Hash className="w-3 h-3" />MC<AdminBadge field="mcNumber" />
+                            <span className={CAPTION}>
+                              MC<AdminBadge field="mcNumber" />
                             </span>
-                            <p className="font-mono">{companyProfile.company.mcNumber}</p>
+                            <p>{companyProfile.company.mcNumber}</p>
                           </div>
                         )}
                         {companyProfile.company.phone && (
                           <div>
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <Phone className="w-3 h-3" />Phone<AdminBadge field="phone" />
+                            <span className={CAPTION}>
+                              Phone<AdminBadge field="phone" />
                             </span>
                             <p>{companyProfile.company.phone}</p>
                           </div>
                         )}
                         {companyProfile.company.email && (
                           <div>
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <Mail className="w-3 h-3" />Email<AdminBadge field="email" />
+                            <span className={CAPTION}>
+                              Email<AdminBadge field="email" />
                             </span>
                             <p>{companyProfile.company.email}</p>
                           </div>
                         )}
                         {companyProfile.company.driverLicenseNumber && (
                           <div className="col-span-2">
-                            <span className="text-xs text-muted-foreground flex items-center gap-1">
-                              <CreditCard className="w-3 h-3" />Driver's License<AdminBadge field="driverLicenseNumber" />
+                            <span className={CAPTION}>
+                              Driver's License<AdminBadge field="driverLicenseNumber" />
                             </span>
-                            <p className="font-mono">{companyProfile.company.driverLicenseNumber}</p>
+                            <p>{companyProfile.company.driverLicenseNumber}</p>
                           </div>
                         )}
                         {companyProfile.company.address && (
                           <div className="col-span-2">
-                            <span className="text-xs text-muted-foreground">Address<AdminBadge field="address" /></span>
+                            <span className={CAPTION}>Address<AdminBadge field="address" /></span>
                             <p>{companyProfile.company.address}</p>
                           </div>
                         )}
@@ -903,27 +782,27 @@ export default function AdminRequestDetail() {
                   })()}
 
                   {companyProfile.account.state === "invited" && (
-                    <div className="mb-5 flex items-center justify-between gap-3 flex-wrap bg-muted/40 rounded-lg px-3 py-2">
-                      <p className="text-xs text-muted-foreground">
+                    <div className="mb-5 flex items-center justify-between gap-3 flex-wrap border border-l-8 border-warning bg-warning-soft px-3 py-2">
+                      <p className="text-sm">
                         The renter has not created their account yet.
                         {companyProfile.account.inviteExpiresAt ? ` Their invite ${new Date(companyProfile.account.inviteExpiresAt) < new Date() ? "expired" : "expires"} ${formatDate(companyProfile.account.inviteExpiresAt)}.` : ""}
                       </p>
-                      <Button size="sm" variant="outline" className="h-7 text-xs gap-1.5" disabled={resendInviteMut.isPending} onClick={() => resendInviteMut.mutate()}>
-                        <Send className="w-3 h-3" /> {resendInviteMut.isPending ? "Sending..." : "Resend Invite"}
+                      <Button size="sm" variant="outline" disabled={resendInviteMut.isPending} onClick={() => resendInviteMut.mutate()}>
+                        <Send /> {resendInviteMut.isPending ? "Sending..." : "Resend Invite"}
                       </Button>
                     </div>
                   )}
 
                   {/* Documents */}
                   <div className="mb-5">
-                    <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Documents on File</p>
+                        <h3 className="lettering text-xl">Documents on File</h3>
                         {companyProfile.company.docsStatus === "submitted" && (
-                          <Badge className="text-[10px] bg-blue-950 text-blue-300 border border-blue-800">⏳ Awaiting review</Badge>
+                          <Badge variant="warning">Awaiting review</Badge>
                         )}
                         {companyProfile.company.docsStatus === "reviewed" && (
-                          <Badge className="text-[10px] bg-green-950 text-green-300 border border-green-800">✅ Reviewed</Badge>
+                          <Badge variant="success">Reviewed</Badge>
                         )}
                       </div>
                       {companyProfile.company.docsStatus === "submitted" && (
@@ -931,7 +810,6 @@ export default function AdminRequestDetail() {
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-7 text-xs text-muted-foreground"
                             disabled={reviewDocsMut.isPending}
                             onClick={() => reviewDocsMut.mutate()}
                             data-testid="button-mark-docs-reviewed"
@@ -939,20 +817,20 @@ export default function AdminRequestDetail() {
                             {reviewDocsMut.isPending ? "Marking..." : "Mark reviewed only"}
                           </Button>
                           {app.status === "approved" && linkedRentals && (!openRental || openRental.status === "pending_agreement") && (
-                            <Button size="sm" className="h-7 text-xs gap-1.5" onClick={() => openRentalDialog("approve")}>
-                              <Send className="w-3 h-3" /> Approve and Send Agreement
+                            <Button size="sm" onClick={() => openRentalDialog("approve")}>
+                              <Send /> Approve and Send Agreement
                             </Button>
                           )}
                         </div>
                       )}
                     </div>
                     {companyProfile.company.docsSubmittedAt && (
-                      <p className="text-[10px] text-muted-foreground/60 mb-2">
+                      <p className="mb-2 text-[0.8125rem] text-muted-foreground">
                         Submitted {formatDate(companyProfile.company.docsSubmittedAt)}
                       </p>
                     )}
                     {companyProfile.documents.length === 0 ? (
-                      <p className="text-sm text-muted-foreground italic">No documents uploaded yet.</p>
+                      <p className="text-sm text-muted-foreground">No documents uploaded yet.</p>
                     ) : (
                       <div className="space-y-2">
                         {companyProfile.documents.map(doc => (
@@ -965,72 +843,57 @@ export default function AdminRequestDetail() {
                   {/* Company-scoped audit log */}
                   {companyAuditData && companyAuditData.logs.length > 0 && (
                     <div>
-                      <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-2">Company Audit Trail</p>
-                      <div className="space-y-2">
-                        {companyAuditData.logs.map(log => (
-                          <div key={log.id} className="flex gap-2.5 text-xs">
-                            <div className="w-1.5 h-1.5 rounded-full bg-primary/40 mt-1.5 flex-shrink-0" />
-                            <div>
-                              <span className="text-muted-foreground">{new Date(log.createdAt).toLocaleString()}</span>
-                              <span className="mx-1.5 text-border">·</span>
-                              <span>{log.description}</span>
-                              {log.isAdminEntry && (
-                                <Badge variant="outline" className="text-[9px] border-primary/40 text-primary px-1 py-0 ml-1.5">Admin</Badge>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      <h3 className="lettering mb-1 text-xl">Company Audit Trail</h3>
+                      <AuditList
+                        entries={companyAuditData.logs.map(log => ({
+                          id: log.id,
+                          date: new Date(log.createdAt).toLocaleString(),
+                          text: <>{log.description}{log.isAdminEntry && <span className="font-semibold text-primary"> (admin)</span>}</>,
+                        }))}
+                      />
                     </div>
                   )}
                 </>
               ) : (
                 <p className="text-sm text-muted-foreground">Company profile not available.</p>
               )}
-            </div>
+            </Panel>
           )}
 
           {/* Linked Rentals — shown when application is approved */}
           {app.status === "approved" && (
-            <div className="bg-card border border-border rounded-xl p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <ClipboardSignature className="w-4 h-4 text-primary" />
-                <h3 className="font-bold text-sm uppercase tracking-wider">Linked Rentals</h3>
-                <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-xs" onClick={() => openRentalDialog("create")}>
-                  <Truck className="w-3.5 h-3.5" /> Create Rental
-                </Button>
-              </div>
+            <Panel title="Linked Rentals" action={<Button size="sm" variant="outline" onClick={() => openRentalDialog("create")}>
+                  <Truck /> Create Rental
+                </Button>}>
               {!linkedRentals || linkedRentals.length === 0 ? (
-                <p className="text-sm text-muted-foreground italic">No rentals linked to this company yet.</p>
+                <p className="text-sm text-muted-foreground">No rentals linked to this company yet.</p>
               ) : (
                 <div className="space-y-3">
                   {linkedRentals.map((rental) => (
-                    <div key={rental.id} className="bg-muted/40 border border-border rounded-lg p-4">
-                      <div className="flex items-start justify-between gap-3 mb-3">
+                    <div key={rental.id} className={INSET}>
+                      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-sm">{rental.trailerName}</span>
-                            <span className="text-xs text-muted-foreground font-mono">VIN: {rental.trailerVin ?? "—"}</span>
-                            <Link href={`/admin/rentals/${rental.id}`} className="text-xs text-primary hover:underline">Open rental</Link>
+                            <span className="font-bold">{rental.trailerName}</span>
+                            <span className="break-all text-[0.8125rem] text-muted-foreground">VIN: {rental.trailerVin ?? "—"}</span>
+                            <Link href={`/admin/rentals/${rental.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline underline-offset-4 md:min-h-0">Open rental</Link>
                           </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
+                          <p className="mt-0.5 text-sm">
                             ${((rental.monthlyRate ?? 0) / 100).toLocaleString()}/month
                             {rental.pickupDate && (
                               <span className="ml-2">· Pickup: {new Date(rental.pickupDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
                             )}
                           </p>
                         </div>
-                        <Badge className={`text-xs border flex-shrink-0 ${RENTAL_STATUS_STYLES[rental.status]?.cls ?? ""}`}>
-                          {RENTAL_STATUS_STYLES[rental.status]?.label ?? rental.status}{rental.archivedAt ? ", archived" : ""}
-                        </Badge>
+                        <RentalStatusBadge status={rental.status} suffix={rental.archivedAt ? ", archived" : ""} />
                       </div>
 
                       {/* Signature info */}
                       {rental.signatureUrl && (
-                        <div className="flex items-center gap-2 text-xs text-green-400 mb-3">
-                          <CheckCircle className="w-3.5 h-3.5" />
+                        <div className="flex items-center gap-2 text-sm font-semibold text-success mb-3">
+                          <CheckCircle className="h-4 w-4 shrink-0" />
                           Signed · {rental.agreementSignedAt ? new Date(rental.agreementSignedAt).toLocaleDateString() : ""}
-                          <a href={rental.signatureUrl} target="_blank" rel="noreferrer" className="underline ml-1">View signature</a>
+                          <a href={rental.signatureUrl} target="_blank" rel="noreferrer" className="ml-1 inline-flex min-h-11 items-center underline underline-offset-2 md:min-h-0">View signature</a>
                         </div>
                       )}
 
@@ -1038,14 +901,14 @@ export default function AdminRequestDetail() {
                       {canBeSigned(rental) && (
                         <Button
                           size="sm"
-                          className="gap-2 bg-primary hover:bg-primary/90 text-white w-full sm:w-auto"
+                          className="w-full sm:w-auto"
                           onClick={() => sendAgreementMut.mutate(rental.id)}
                           disabled={sendAgreementMut.isPending}
                         >
                           {sendAgreementMut.isPending ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="animate-spin" />
                           ) : (
-                            <Send className="w-3.5 h-3.5" />
+                            <Send />
                           )}
                           {sendAgreementMut.isPending ? "Sending..." : rental.agreementSentAt ? "Resend Agreement" : "Send Agreement to Renter"}
                         </Button>
@@ -1054,18 +917,14 @@ export default function AdminRequestDetail() {
                   ))}
                 </div>
               )}
-            </div>
+            </Panel>
           )}
 
           {/* Admin Notes / Correspondence */}
-          <div className="bg-card border border-border rounded-xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <StickyNote className="w-4 h-4 text-primary" />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Notes & Correspondence</h3>
-            </div>
+          <Panel title="Notes & Correspondence">
 
             {notes && notes.length > 0 ? (
-              <div className="space-y-3 mb-4">
+              <div className="mb-4 space-y-2">
                 {notes.map((note) => {
                   const isInfoReq = note.body.startsWith("[More Info Request]");
                   const isCOI = note.body.startsWith("[COI Request]");
@@ -1075,12 +934,12 @@ export default function AdminRequestDetail() {
                     .replace(/^\[COI Request\]\s*/, "")
                     .replace(/^\[Renter Reply\]\s*/, "");
                   const bg = isInfoReq
-                    ? "bg-blue-950/40 border-blue-800"
+                    ? "bg-info-soft border-info"
                     : isCOI
-                    ? "bg-orange-950/40 border-orange-800"
+                    ? "bg-warning-soft border-warning"
                     : isRenterReply
-                    ? "bg-green-950/40 border-green-800"
-                    : "bg-muted border-border";
+                    ? "bg-success-soft border-success"
+                    : "bg-background border-border";
                   const label = isInfoReq
                     ? "More Info Requested"
                     : isCOI
@@ -1089,22 +948,22 @@ export default function AdminRequestDetail() {
                     ? "Renter Response"
                     : null;
                   const labelColor = isInfoReq
-                    ? "text-blue-400"
+                    ? "text-info"
                     : isCOI
-                    ? "text-orange-400"
+                    ? "text-warning"
                     : isRenterReply
-                    ? "text-green-400"
+                    ? "text-success"
                     : "";
                   return (
-                    <div key={note.id} className={`rounded-lg p-3 text-sm border ${bg}`}>
-                      {label && <div className={`text-xs font-bold mb-1 ${labelColor}`}>{label}</div>}
-                      <p className="text-foreground whitespace-pre-line">{body}</p>
-                      <p className="text-muted-foreground text-xs mt-1 flex items-center gap-2">
+                    <div key={note.id} className={`p-3 text-sm border ${bg}`}>
+                      {label && <div className={`mb-1 text-sm font-bold ${labelColor}`}>{label}</div>}
+                      <p className="whitespace-pre-line break-words text-[0.9375rem]">{body}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[0.8125rem] text-muted-foreground">
                         {formatDate(note.createdAt)}
-                        <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${note.isShared ? "border-green-800 text-green-400" : ""}`}>
+                        <Badge variant={note.isShared ? "success" : "secondary"}>
                           {note.isShared ? "Shared with renter" : "Internal"}
                         </Badge>
-                      </p>
+                      </div>
                     </div>
                   );
                 })}
@@ -1114,17 +973,18 @@ export default function AdminRequestDetail() {
             )}
 
             <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">Add a note</Label>
+              <Label htmlFor="application-note">Add a note</Label>
               <Textarea
+                id="application-note"
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
                 placeholder={noteShared ? "Note to the renter..." : "Internal note..."}
-                className="bg-background border-border resize-none text-sm"
+                className="resize-none"
                 rows={3}
               />
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5 py-1">
                 <Checkbox id="note-shared" checked={noteShared} onCheckedChange={(v) => setNoteShared(v === true)} />
-                <Label htmlFor="note-shared" className="text-xs text-muted-foreground">
+                <Label htmlFor="note-shared" className="cursor-pointer font-normal leading-snug">
                   Share with the renter. It shows on their dashboard; no email is sent. Unticked, only admins see it.
                 </Label>
               </div>
@@ -1133,84 +993,66 @@ export default function AdminRequestDetail() {
                 variant="outline"
                 onClick={() => noteBody.trim() && addNoteMut.mutate(noteBody.trim())}
                 disabled={!noteBody.trim() || addNoteMut.isPending}
-                className="gap-2"
               >
-                <StickyNote className="w-3.5 h-3.5" />
+                <StickyNote />
                 Save Note
               </Button>
             </div>
-          </div>
+          </Panel>
 
           {/* Audit trail */}
-          <div className="bg-card border border-border rounded-xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <Activity className="w-4 h-4 text-primary" />
-              <h3 className="font-bold text-sm uppercase tracking-wider">Audit Trail</h3>
-            </div>
+          <Panel title="Audit Trail">
             {auditLogs && auditLogs.length > 0 ? (
-              <div className="space-y-2">
-                {auditLogs.map((log) => (
-                  <div key={log.id} className="flex items-start gap-3 text-sm">
-                    <div className="w-1.5 h-1.5 rounded-full bg-primary mt-2 flex-shrink-0" />
-                    <div className="flex-1">
-                      <span className="text-foreground">{log.description}</span>
-                      <span className="text-muted-foreground ml-2 text-xs">{formatDate(log.createdAt)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <AuditList entries={auditLogs.map((log) => ({ id: log.id, date: formatDate(log.createdAt), text: log.description }))} />
             ) : (
               <p className="text-sm text-muted-foreground">No activity yet.</p>
             )}
-          </div>
+          </Panel>
         </div>
       </div>
 
       {/* Edit Company modal */}
       <Dialog open={editCompanyOpen} onOpenChange={setEditCompanyOpen}>
-        <DialogContent className="bg-card border-border max-w-xl">
+        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Building2 className="w-5 h-5 text-primary" />
-              Edit Company Profile
-            </DialogTitle>
+            <DialogTitle>Edit Company Profile</DialogTitle>
           </DialogHeader>
-          <div className="grid grid-cols-2 gap-3 py-2">
-            <div className="col-span-2">
-              <Label className="text-xs text-muted-foreground mb-1 block">Legal Company Name</Label>
-              <Input value={companyForm.name} onChange={e => setCompanyForm(f => ({ ...f, name: e.target.value }))} className="bg-background border-border" />
+          <div className="grid grid-cols-1 gap-3 py-2 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Label className="mb-1.5 block">Legal Company Name</Label>
+              <Input value={companyForm.name} onChange={e => setCompanyForm(f => ({ ...f, name: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Owner Name</Label>
-              <Input value={companyForm.ownerName} onChange={e => setCompanyForm(f => ({ ...f, ownerName: e.target.value }))} className="bg-background border-border" />
+              <Label className="mb-1.5 block">Owner Name</Label>
+              <Input value={companyForm.ownerName} onChange={e => setCompanyForm(f => ({ ...f, ownerName: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Authorized User</Label>
-              <Input value={companyForm.authorizedUser} onChange={e => setCompanyForm(f => ({ ...f, authorizedUser: e.target.value }))} className="bg-background border-border" />
+              <Label className="mb-1.5 block">Authorized User</Label>
+              <Input value={companyForm.authorizedUser} onChange={e => setCompanyForm(f => ({ ...f, authorizedUser: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">DOT Number</Label>
-              <Input value={companyForm.dotNumber} onChange={e => setCompanyForm(f => ({ ...f, dotNumber: e.target.value }))} className="bg-background border-border font-mono" />
+              <Label className="mb-1.5 block">DOT Number</Label>
+              <Input value={companyForm.dotNumber} onChange={e => setCompanyForm(f => ({ ...f, dotNumber: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">MC Number</Label>
-              <Input value={companyForm.mcNumber} onChange={e => setCompanyForm(f => ({ ...f, mcNumber: e.target.value }))} className="bg-background border-border font-mono" />
+              <Label className="mb-1.5 block">MC Number</Label>
+              <Input value={companyForm.mcNumber} onChange={e => setCompanyForm(f => ({ ...f, mcNumber: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Email</Label>
-              <Input type="email" value={companyForm.email} onChange={e => setCompanyForm(f => ({ ...f, email: e.target.value }))} className="bg-background border-border" />
+              <Label className="mb-1.5 block">Email</Label>
+              <Input type="email" value={companyForm.email} onChange={e => setCompanyForm(f => ({ ...f, email: e.target.value }))} />
             </div>
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Phone</Label>
-              <Input value={companyForm.phone} onChange={e => setCompanyForm(f => ({ ...f, phone: e.target.value }))} className="bg-background border-border" />
+              <Label className="mb-1.5 block">Phone</Label>
+              <Input value={companyForm.phone} onChange={e => setCompanyForm(f => ({ ...f, phone: e.target.value }))} />
             </div>
-            <div className="col-span-2">
-              <Label className="text-xs text-muted-foreground mb-1 block">Driver's License Number</Label>
-              <Input value={companyForm.driverLicenseNumber} onChange={e => setCompanyForm(f => ({ ...f, driverLicenseNumber: e.target.value }))} className="bg-background border-border font-mono" />
+            <div className="sm:col-span-2">
+              <Label className="mb-1.5 block">Driver's License Number</Label>
+              <Input value={companyForm.driverLicenseNumber} onChange={e => setCompanyForm(f => ({ ...f, driverLicenseNumber: e.target.value }))} />
             </div>
-            <div className="col-span-2">
-              <Label className="text-xs text-muted-foreground mb-1 block">Address</Label>
-              <Input value={companyForm.address} onChange={e => setCompanyForm(f => ({ ...f, address: e.target.value }))} className="bg-background border-border" />
+            <div className="sm:col-span-2">
+              <Label className="mb-1.5 block">Address</Label>
+              <Input value={companyForm.address} onChange={e => setCompanyForm(f => ({ ...f, address: e.target.value }))} />
             </div>
           </div>
           <DialogFooter>
@@ -1218,9 +1060,8 @@ export default function AdminRequestDetail() {
             <Button
               onClick={() => updateCompanyMut.mutate(companyForm)}
               disabled={updateCompanyMut.isPending}
-              className="bg-primary hover:bg-primary/90 text-white gap-2"
             >
-              {updateCompanyMut.isPending ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving…</> : "Save Changes"}
+              {updateCompanyMut.isPending ? <><Loader2 className="animate-spin" /> Saving…</> : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1228,15 +1069,12 @@ export default function AdminRequestDetail() {
 
       {/* Reject modal */}
       <Dialog open={rejectOpen} onOpenChange={setRejectOpen}>
-        <DialogContent className="bg-card border-border">
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <XCircle className="w-5 h-5 text-red-400" />
-              Reject Application
-            </DialogTitle>
+            <DialogTitle>Reject Application</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[0.9375rem]">
               The renter will receive a rejection email. Optionally include a reason.
             </p>
             <Label>Reason (optional)</Label>
@@ -1244,7 +1082,7 @@ export default function AdminRequestDetail() {
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="e.g. Unable to verify operating authority at this time."
-              className="bg-background border-border resize-none"
+              className="resize-none"
               rows={3}
             />
           </div>
@@ -1263,15 +1101,12 @@ export default function AdminRequestDetail() {
 
       {/* Needs Info modal */}
       <Dialog open={needsInfoOpen} onOpenChange={setNeedsInfoOpen}>
-        <DialogContent className="bg-card border-border">
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <HelpCircle className="w-5 h-5 text-blue-400" />
-              Request More Information
-            </DialogTitle>
+            <DialogTitle>Request More Information</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[0.9375rem]">
               Your questions will be emailed to the applicant. They can also respond directly through the site.
             </p>
             <Label>Questions / Information Needed *</Label>
@@ -1279,7 +1114,7 @@ export default function AdminRequestDetail() {
               value={needsInfoMsg}
               onChange={(e) => setNeedsInfoMsg(e.target.value)}
               placeholder="e.g. Please provide your certificate of authority number and confirm your primary lanes."
-              className="bg-background border-border resize-none"
+              className="resize-none"
               rows={5}
             />
           </div>
@@ -1288,7 +1123,6 @@ export default function AdminRequestDetail() {
             <Button
               onClick={() => needsInfoMut.mutate(needsInfoMsg.trim())}
               disabled={!needsInfoMsg.trim() || needsInfoMut.isPending}
-              className="bg-blue-700 hover:bg-blue-600 text-white"
             >
               {needsInfoMut.isPending ? "Sending..." : "Send to Renter"}
             </Button>
@@ -1298,12 +1132,12 @@ export default function AdminRequestDetail() {
 
       {/* Create Rental Dialog */}
       <Dialog open={rentalDialog !== null} onOpenChange={(open) => !open && setRentalDialog(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{rentalDialog === "approve" ? "Approve Documents and Send Agreement" : "Create Rental"}</DialogTitle>
           </DialogHeader>
           {rentalDialog === "approve" && (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[0.9375rem]">
               {openRental
                 ? `This marks the documents reviewed and emails the renter the agreement for rental #${openRental.id.slice(-8).toUpperCase()}, which already exists for this application (${formatCents(openRental.monthlyRate)}/month${openRental.servicePlanMonthly > 0 ? ` plus ${SERVICE_PLAN.name}` : ""}). Open the rental to change its terms first.`
                 : "This marks the documents reviewed, creates the rental below and emails the renter the agreement to sign."}
@@ -1314,7 +1148,7 @@ export default function AdminRequestDetail() {
               <Label htmlFor="rental-trailer">Trailer</Label>
               <select
                 id="rental-trailer"
-                className="w-full mt-1.5 rounded-md border border-border bg-background px-3 py-2 text-sm"
+                className={`mt-1.5 ${NATIVE_SELECT}`}
                 value={selectedTrailer?.id ?? ""}
                 onChange={(e) => setRentalForm((f) => ({ ...f, trailerId: e.target.value }))}
               >
@@ -1326,7 +1160,7 @@ export default function AdminRequestDetail() {
                 ))}
               </select>
               {requestedUnavailable && (
-                <p className="text-xs text-yellow-400 mt-1.5">The trailer on this application is not available. Choose another one.</p>
+                <p className="mt-1.5 text-[0.8125rem] font-semibold text-warning">The trailer on this application is not available. Choose another one.</p>
               )}
             </div>
             <div>
@@ -1341,10 +1175,10 @@ export default function AdminRequestDetail() {
                 onChange={(e) => setRentalForm((f) => ({ ...f, monthlyRate: e.target.value }))}
               />
               {listPrice !== null && (
-                <p className="text-xs text-muted-foreground mt-1.5">
+                <p className="text-[0.8125rem] text-muted-foreground mt-1.5">
                   List price {formatCents(listPrice)}
                   {rateDiffers && (
-                    <button type="button" className="text-primary hover:underline ml-2" onClick={() => setRentalForm((f) => ({ ...f, monthlyRate: null, rateReason: "" }))}>
+                    <button type="button" className="ml-2 font-semibold text-primary underline underline-offset-2" onClick={() => setRentalForm((f) => ({ ...f, monthlyRate: null, rateReason: "" }))}>
                       Use list price
                     </button>
                   )}
@@ -1391,6 +1225,6 @@ export default function AdminRequestDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminPage>
   );
 }

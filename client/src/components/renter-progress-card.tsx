@@ -11,16 +11,16 @@ interface ActionProps {
 }
 
 export function NextActionButton({ action, onSubmitDocuments, submitting, small }: ActionProps & { small?: boolean }) {
-  const cls = small ? "" : "bg-primary hover:bg-primary/90 text-white font-bold";
-  const size = small ? "sm" as const : undefined;
-  const variant = small ? "outline" as const : undefined;
+  const look = small
+    ? { size: "sm" as const, variant: "outline" as const, className: "h-auto min-h-11 whitespace-normal py-1.5 text-center md:h-auto md:min-h-9" }
+    : { size: "lg" as const, variant: "rent" as const, className: "h-auto min-h-14 w-full whitespace-normal px-5 py-3 text-center text-2xl leading-tight sm:w-auto sm:px-8 sm:text-[1.75rem] sm:leading-tight" };
   if (action.to === "submit-documents") {
-    return <Button size={size} variant={variant} className={cls} disabled={submitting} onClick={onSubmitDocuments}>{submitting ? "Submitting…" : action.label}</Button>;
+    return <Button {...look} disabled={submitting} onClick={onSubmitDocuments}>{submitting ? "Submitting…" : action.label}</Button>;
   }
   // An anchor on this page or an email address is for the browser, a path for the router.
   const plain = /^(#|mailto:)/.test(action.to);
   return (
-    <Button asChild size={size} variant={variant} className={`${cls} h-auto min-h-9 whitespace-normal text-center`}>
+    <Button asChild {...look}>
       {plain ? <a href={action.to}>{action.label}</a> : <Link href={action.to}>{action.label}</Link>}
     </Button>
   );
@@ -32,40 +32,42 @@ export default function RenterProgressCard({ progress, ...actions }: { progress:
   // Nothing to say about a rental that is simply running.
   if (step === null && !action && !outstanding.length) return null;
   return (
-    <section aria-label="Your next step" className="bg-card border border-border rounded-xl p-5 mb-6">
-      {step !== null && (
-        <>
-          <h2 className="font-bold mb-3">Step {step} of {RENTER_STEPS.length}: {RENTER_STEPS[step - 1]}</h2>
-          <ol className="flex gap-1.5 sm:gap-3 mb-4">
-            {RENTER_STEPS.map((name, i) => {
-              const done = i + 1 < step;
-              const current = i + 1 === step;
-              return (
-                <li key={name} aria-current={current ? "step" : undefined} className="flex-1 min-w-0">
-                  <div className={`h-1.5 rounded-full ${done ? "bg-green-600" : current ? "bg-primary" : "bg-muted"}`} />
-                  <span className={`mt-1.5 hidden sm:flex items-center gap-1 text-xs ${current ? "text-foreground font-semibold" : "text-muted-foreground"}`}>
-                    {done && <Check className="w-3 h-3 text-green-400" aria-hidden />}
-                    {name}
-                    {done && <span className="sr-only">, done</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </>
-      )}
-      <p className="text-sm text-muted-foreground">{text}</p>
-      {action && <div className="mt-4"><NextActionButton action={action} {...actions} /></div>}
-      {outstanding.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-border">
-          <p className="text-sm font-semibold flex items-center gap-2 mb-2">
-            <AlertCircle className="w-4 h-4 text-yellow-400" /> {action ? "Also needed" : "Still needed"}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {outstanding.map((o) => <NextActionButton key={o.to} action={o} {...actions} small />)}
+    <section aria-label="Your next step" className="mb-8 border-4 border-maroon bg-card p-1">
+      <div className="border border-maroon p-4 sm:p-6">
+        {step !== null && (
+          <>
+            <h2 className="mb-4 text-2xl leading-tight sm:text-[1.75rem]">Step {step} of {RENTER_STEPS.length}: {RENTER_STEPS[step - 1]}</h2>
+            <ol className="mb-4 flex gap-1.5 sm:gap-3">
+              {RENTER_STEPS.map((name, i) => {
+                const done = i + 1 < step;
+                const current = i + 1 === step;
+                return (
+                  <li key={name} aria-current={current ? "step" : undefined} className="min-w-0 flex-1">
+                    <div className={`h-3 border border-maroon ${done ? "bg-maroon" : current ? "bg-gold" : ""}`} />
+                    <span className={`lettering mt-1.5 hidden items-center gap-1 text-lg sm:flex ${current ? "text-heading" : "text-muted-foreground"}`}>
+                      {done && <Check className="h-4 w-4 shrink-0" aria-hidden />}
+                      {name}
+                      {done && <span className="sr-only">, done</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </>
+        )}
+        <p className="text-[1.0625rem]">{text}</p>
+        {action && <div className="mt-4"><NextActionButton action={action} {...actions} /></div>}
+        {outstanding.length > 0 && (
+          <div className="mt-5 border-t border-brass pt-4">
+            <p className="mb-2 flex items-center gap-2 font-bold">
+              <AlertCircle className="h-5 w-5 text-warning" /> {action ? "Also needed" : "Still needed"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {outstanding.map((o) => <NextActionButton key={o.to} action={o} {...actions} small />)}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

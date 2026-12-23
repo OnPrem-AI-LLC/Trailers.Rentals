@@ -63,7 +63,7 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
       )}
 
       {sorted.length > 1 && (
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {sorted.map((photo, i) => (
             <button
               key={photo.id}
