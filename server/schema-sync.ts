@@ -21,6 +21,8 @@ const STATEMENTS = [
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamp",
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_token varchar",
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_expiry timestamp",
+  // 2026-12-22: admin notes are internal unless marked as shared with the renter.
+  "ALTER TABLE admin_notes ADD COLUMN IF NOT EXISTS is_shared boolean NOT NULL DEFAULT false",
 ];
 
 export async function ensureSchema(): Promise<void> {

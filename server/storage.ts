@@ -118,7 +118,7 @@ export interface IStorage {
   // Admin Notes
   createAdminNote(note: InsertAdminNote): Promise<AdminNote>;
   getAdminNotes(entityType: string, entityId: string): Promise<AdminNote[]>;
-  deleteAdminNote(id: string): Promise<void>;
+  deleteAdminNote(id: string): Promise<AdminNote | undefined>;
 
   // Audit Logs
   createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
@@ -464,8 +464,9 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(adminNotes.createdAt));
   }
 
-  async deleteAdminNote(id: string): Promise<void> {
-    await db.delete(adminNotes).where(eq(adminNotes.id, id));
+  async deleteAdminNote(id: string): Promise<AdminNote | undefined> {
+    const [row] = await db.delete(adminNotes).where(eq(adminNotes.id, id)).returning();
+    return row ?? undefined;
   }
 
   async deleteDocument(id: string): Promise<void> {

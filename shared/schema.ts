@@ -95,7 +95,7 @@ export const rentalApplications = pgTable("rental_applications", {
   intendedUseDetails: text("intended_use_details"),
   servicePlan: boolean("service_plan").notNull().default(false), // asked for the optional Service Plan (shared/pricing.ts)
   status: text("status").notNull().default("pending"), // "pending" | "approved" | "rejected" | "needs_info"
-  adminNotes: text("admin_notes"),
+  adminNotes: text("admin_notes"), // the renter sees this as the reason once the application is rejected
   saferData: text("safer_data"), // JSON string from FMCSA
   adminToken: varchar("admin_token").unique(), // unused since 2026-12-22: the review link now needs an admin login
   renterToken: varchar("renter_token").unique(), // token used for renter response page
@@ -185,7 +185,9 @@ export const documents = pgTable("documents", {
 });
 
 // ── Admin Notes ────────────────────────────────────────────────────────
-// Structured notes attached to applications, rentals, or companies by admin staff
+// Notes attached to applications, rentals, or companies by admin staff, and the
+// message thread between renter and admin (questions, replies, rental messages).
+// Anything returned to a renter must go through sharedNotes() in server/routes.ts.
 export const adminNotes = pgTable("admin_notes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   authorId: varchar("author_id").notNull(), // admin user who wrote it
@@ -193,6 +195,7 @@ export const adminNotes = pgTable("admin_notes", {
   entityId: varchar("entity_id").notNull(),
   body: text("body").notNull(),
   isPinned: boolean("is_pinned").notNull().default(false),
+  isShared: boolean("is_shared").notNull().default(false), // true: the renter sees it. Internal unless somebody says otherwise.
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("idx_admin_notes_entity").on(table.entityType, table.entityId),

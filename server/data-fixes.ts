@@ -6,7 +6,7 @@
 
 import { and, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
 import { db } from "./db";
-import { auditLogs, rentalApplications, trailers, trailerPhotos, users } from "@shared/schema";
+import { adminNotes, auditLogs, rentalApplications, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
 import { YARD } from "@shared/constants";
@@ -248,6 +248,26 @@ async function eraseAdminTokens() {
   return { erased: erased.length };
 }
 
+// ── 2026-12-22: which existing notes were meant for the renter ─────────────
+//
+// Rental messages, and the questions, replies and insurance requests the site
+// itself records on an application. Every other note was written under the
+// label "internal note (not sent to renter)" and stays internal.
+
+async function sharedNotes() {
+  const shared = await db
+    .update(adminNotes)
+    .set({ isShared: true })
+    .where(or(
+      eq(adminNotes.entityType, "rental"),
+      like(adminNotes.body, "[More Info Request]%"),
+      like(adminNotes.body, "[Renter Reply]%"),
+      like(adminNotes.body, "[COI Request]%"),
+    ))
+    .returning({ id: adminNotes.id });
+  return { shared: shared.length };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -257,6 +277,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-11-05-dry-van-1390", run: dryVanPrice },
   { key: "datafix:2026-12-22-verified-emails", run: verifiedEmails },
   { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
+  { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
 ];
 
 export async function runDataFixes(): Promise<void> {

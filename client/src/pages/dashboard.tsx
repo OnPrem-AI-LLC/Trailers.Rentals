@@ -44,7 +44,7 @@ interface DashboardApplication {
   id: string; trailerId: string; companyName: string; ownerName: string;
   email: string; dotNumber: string; mcNumber: string | null; phone: string;
   intendedUse: string; status: string; adminNotes: string | null;
-  renterToken: string | null; createdAt: string;
+  createdAt: string;
   trailer: ApplicationTrailer | null;
   notes: ApplicationNote[];
   auditHistory: ApplicationAuditEntry[];

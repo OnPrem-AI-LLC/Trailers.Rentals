@@ -71,6 +71,8 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   engine_hours_requested: "Engine Hours Requested",
   engine_hours_billed: "Engine Hours Billed",
   note_added: "Note Added",
+  note_deleted: "Note Deleted",
+  email_verified: "Email Confirmed",
   rental_message_sent: "Message Sent",
   subscription_creation_failed: "Subscription Failed",
   subscription_created_by_admin: "Subscription Created",

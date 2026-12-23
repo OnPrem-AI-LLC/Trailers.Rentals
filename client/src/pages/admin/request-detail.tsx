@@ -261,6 +261,7 @@ export default function AdminRequestDetail() {
   const [needsInfoOpen, setNeedsInfoOpen] = useState(false);
   const [needsInfoMsg, setNeedsInfoMsg] = useState("");
   const [noteBody, setNoteBody] = useState("");
+  const [noteShared, setNoteShared] = useState(false);
   const [editCompanyOpen, setEditCompanyOpen] = useState(false);
   const [createRentalOpen, setCreateRentalOpen] = useState(false);
   const [rentalForm, setRentalForm] = useState(EMPTY_RENTAL_FORM);
@@ -342,10 +343,11 @@ export default function AdminRequestDetail() {
     mutationFn: (body: string) =>
       apiRequest("POST", "/api/admin/notes", {
         body,
+        isShared: noteShared,
         entityType: "rental_application",
         entityId: id,
       }),
-    onSuccess: () => { setNoteBody(""); invalidate(); },
+    onSuccess: () => { setNoteBody(""); setNoteShared(false); invalidate(); },
     onError: () => toast({ title: "Failed to save note", variant: "destructive" }),
   });
 
@@ -987,7 +989,12 @@ export default function AdminRequestDetail() {
                     <div key={note.id} className={`rounded-lg p-3 text-sm border ${bg}`}>
                       {label && <div className={`text-xs font-bold mb-1 ${labelColor}`}>{label}</div>}
                       <p className="text-foreground whitespace-pre-line">{body}</p>
-                      <p className="text-muted-foreground text-xs mt-1">{formatDate(note.createdAt)}</p>
+                      <p className="text-muted-foreground text-xs mt-1 flex items-center gap-2">
+                        {formatDate(note.createdAt)}
+                        <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${note.isShared ? "border-green-800 text-green-400" : ""}`}>
+                          {note.isShared ? "Shared with renter" : "Internal"}
+                        </Badge>
+                      </p>
                     </div>
                   );
                 })}
@@ -997,14 +1004,20 @@ export default function AdminRequestDetail() {
             )}
 
             <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">Add internal note (not sent to renter)</Label>
+              <Label className="text-xs text-muted-foreground">Add a note</Label>
               <Textarea
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
-                placeholder="Internal note..."
+                placeholder={noteShared ? "Note to the renter..." : "Internal note..."}
                 className="bg-background border-border resize-none text-sm"
                 rows={3}
               />
+              <div className="flex items-center gap-2">
+                <Checkbox id="note-shared" checked={noteShared} onCheckedChange={(v) => setNoteShared(v === true)} />
+                <Label htmlFor="note-shared" className="text-xs text-muted-foreground">
+                  Share with the renter. It shows on their dashboard; no email is sent. Unticked, only admins see it.
+                </Label>
+              </div>
               <Button
                 size="sm"
                 variant="outline"

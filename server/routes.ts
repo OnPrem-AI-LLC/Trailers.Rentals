@@ -15,6 +15,7 @@ import {
   insertContactSchema,
   insertTestimonialSchema,
   ageConfirmedSchema,
+  type AdminNote,
   type RentalApplication,
   type Rental,
   type User,
@@ -74,6 +75,13 @@ const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 function getBaseUrl(req: Request): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   return `${req.protocol}://${req.get("host")}`;
+}
+
+/** The notes a renter may see, without the fields that are only for admins. */
+function sharedNotes(notes: AdminNote[]) {
+  return notes
+    .filter((n) => n.isShared)
+    .map(({ id, body, authorId, isPinned, createdAt }) => ({ id, body, authorId, isPinned, createdAt }));
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
@@ -572,15 +580,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const data = insertAdminNoteSchema.parse({ ...req.body, authorId: req.session.userId });
       const note = await storage.createAdminNote(data);
 
-      // Audit log for note creation on rental applications
-      if (data.entityType === "rental_application") {
+      if (data.entityType === "rental_application" || data.entityType === "rental") {
         await logAuditEvent({
           req,
           userId: req.session.userId!,
           actionType: "note_added",
-          entityType: "rental_application",
+          entityType: data.entityType,
           entityId: data.entityId,
-          description: `Admin added an internal note`,
+          description: note.isShared ? "Admin added a note shared with the renter" : "Admin added an internal note",
           isAdminEntry: true,
         });
       }
@@ -595,7 +602,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/admin/notes/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
-      await storage.deleteAdminNote(req.params.id);
+      const note = await storage.deleteAdminNote(req.params.id);
+      if (!note) return res.status(404).json({ message: "Note not found" });
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "note_deleted",
+        entityType: note.entityType,
+        entityId: note.entityId,
+        description: `Admin deleted ${note.isShared ? "a note shared with the renter" : "an internal note"}`,
+        metadata: { body: note.body, authorId: note.authorId, createdAt: note.createdAt },
+        isAdminEntry: true,
+      });
       return res.json({ success: true });
     } catch (err: unknown) {
       console.error(err);
@@ -617,7 +635,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Access denied" });
       }
       const notes = await storage.getAdminNotes("rental", req.params.id);
-      return res.json(notes);
+      return res.json(user.role === "admin" ? notes : sharedNotes(notes));
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -642,6 +660,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityId: req.params.id,
         body,
         isPinned: false,
+        isShared: true,
       });
       await logAuditEvent({
         req,
@@ -776,7 +795,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const notes = await storage.getAdminNotes("rental_application", application.id);
       const questions = notes
-        .filter((n) => n.body.startsWith("[More Info Request]"))
+        .filter((n) => n.isShared && n.body.startsWith("[More Info Request]"))
         .map((n) => ({ body: n.body, createdAt: n.createdAt }));
       return res.json(questions);
     } catch (err: unknown) {
@@ -803,6 +822,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityId: application.id,
         body: `[Renter Reply] ${response}`,
         isPinned: false,
+        isShared: true,
       });
 
       await logAuditEvent({
@@ -1030,7 +1050,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const updated = await storage.updateRentalApplication(application.id, {
         status: "rejected",
-        adminNotes: reason || application.adminNotes,
+        // Shown to the renter as the reason, so an earlier internal text must not stay here
+        adminNotes: reason?.trim() || null,
       });
 
       await logAuditEvent({
@@ -1040,6 +1061,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityType: "rental_application",
         entityId: application.id,
         description: `Application rejected for ${application.companyName}${reason ? `: ${reason}` : ""}`,
+        metadata: { previousAdminNotes: application.adminNotes },
         isAdminEntry: true,
       });
 
@@ -1080,6 +1102,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityId: application.id,
         body: `[More Info Request] ${message}`,
         isPinned: false,
+        isShared: true,
       });
 
       await logAuditEvent({
@@ -1125,6 +1148,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityId: application.id,
         body: "[COI Request] Certificate of Insurance request sent to renter.",
         isPinned: false,
+        isShared: true,
       });
 
       await logAuditEvent({
@@ -1415,8 +1439,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ]);
           return {
             ...app,
-            // Strip sensitive server-only fields
+            // Server-only fields
             saferData: undefined,
+            renterToken: undefined,
+            // Free text an admin can write at any time; it is the renter's only as a rejection reason
+            adminNotes: app.status === "rejected" ? app.adminNotes : null,
             trailer: trailer
               ? {
                   id: trailer.id,
@@ -1430,7 +1457,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   primaryPhoto: trailer.photos?.find(p => p.isPrimary)?.url ?? trailer.photos?.[0]?.url ?? null,
                 }
               : null,
-            notes: notes,
+            notes: sharedNotes(notes),
             auditHistory: auditLogs.filter(l => !l.isAdminEntry).map(l => ({
               id: l.id,
               actionType: l.actionType,
