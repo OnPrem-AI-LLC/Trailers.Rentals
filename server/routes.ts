@@ -19,7 +19,7 @@ import {
   type Rental,
 } from "@shared/schema";
 import { RENEWAL_TERMS_VERSION, CANCELLATION_NOTICE_DAYS, renewalSummary, checkoutTrial } from "@shared/renewal";
-import { requireAuth, requireAdmin, requireRenter } from "./auth";
+import { requireAuth, requireAdmin, requireRenter, sessionUser, endUserSessions } from "./auth";
 import { verifyUnsubscribeToken, renderUnsubscribePage } from "./unsubscribe";
 import {
   attachSubscriptionToRental,
@@ -112,10 +112,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.get("/api/auth/me", async (req: Request, res: Response) => {
-    if (!req.session?.userId) return res.status(401).json({ message: "Not authenticated" });
-    const user = await storage.getUser(req.session.userId);
-    if (!user) return res.status(401).json({ message: "User not found" });
-    return res.json({ id: user.id, email: user.username, firstName: user.firstName, lastName: user.lastName, role: user.role, companyId: user.companyId });
+    try {
+      const user = await sessionUser(req, res);
+      if (!user) return res.status(401).json({ message: "Not authenticated" });
+      return res.json({ id: user.id, email: user.username, firstName: user.firstName, lastName: user.lastName, role: user.role, companyId: user.companyId });
+    } catch (err: unknown) {
+      console.error(err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
   });
 
   app.get("/api/my/company", requireAuth, async (req: Request, res: Response) => {
@@ -1290,6 +1294,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Cannot reactivate an account with a pending invite. The user must complete registration first." });
       }
       const updated = await storage.updateUser(req.params.id, { isActive: newActive });
+      if (!newActive) await endUserSessions(req.params.id);
       await logAuditEvent({
         req,
         userId: req.session.userId!,
@@ -3545,16 +3550,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const trailer = await storage.getTrailer(rental.trailerId);
       const company = rental.companyId ? await storage.getCompany(rental.companyId) : null;
-      const isLoggedIn = !!req.session?.userId;
-      let isAuthorized = false;
-      if (isLoggedIn) {
-        const user = await storage.getUser(req.session.userId!);
-        if (user) {
-          isAuthorized = user.role === "admin" || user.companyId === rental.companyId;
-        }
-      }
+      const user = await sessionUser(req, res);
+      const isLoggedIn = !!user;
+      const isAuthorized = !!user && (user.role === "admin" || user.companyId === rental.companyId);
       let existingPhotos: { id: string; url: string; label: string | null }[] = [];
-      if (isLoggedIn && isAuthorized) {
+      if (isAuthorized) {
         const photos = await storage.getCheckinPhotos(rental.id);
         existingPhotos = photos.map(p => ({ id: p.id, url: p.url, label: p.label }));
       }
@@ -4140,6 +4140,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const hashed = await bcrypt.hash(password, 10);
       await storage.updateUser(user.id, { password: hashed, passwordResetToken: null, passwordResetExpiry: null });
+      await endUserSessions(user.id);
       return res.json({ message: "Password updated successfully." });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });

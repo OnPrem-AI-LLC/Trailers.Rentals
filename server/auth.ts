@@ -1,4 +1,7 @@
 import { type Request, type Response, type NextFunction } from "express";
+import type { User } from "@shared/schema";
+import { pool } from "./db";
+import { storage } from "./storage";
 
 declare module "express-session" {
   interface SessionData {
@@ -7,29 +10,43 @@ declare module "express-session" {
   }
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.userId) {
-    return res.status(401).json({ message: "Unauthorized" });
+/**
+ * The signed-in user as the database has them now, or null. A session outlives
+ * changes to the account, so a deactivated or deleted user is signed out here
+ * and the role is taken from the row, not from the session.
+ */
+export async function sessionUser(req: Request, res: Response): Promise<User | null> {
+  if (!req.session?.userId) return null;
+  const user = await storage.getUser(req.session.userId);
+  if (!user || !user.isActive) {
+    await new Promise<void>((resolve) => req.session.destroy(() => resolve()));
+    res.clearCookie("connect.sid");
+    return null;
   }
-  next();
+  if (req.session.userRole !== user.role) req.session.userRole = user.role;
+  return user;
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.userId) {
-    return res.status(401).json({ message: "Unauthorized" });
-  }
-  if (req.session.userRole !== "admin") {
-    return res.status(403).json({ message: "Forbidden" });
-  }
-  next();
+/** Sign a user out everywhere. */
+export async function endUserSessions(userId: string): Promise<void> {
+  await pool.query(`DELETE FROM "session" WHERE sess->>'userId' = $1`, [userId]);
 }
 
-export function requireRenter(req: Request, res: Response, next: NextFunction) {
-  if (!req.session?.userId) {
-    return res.status(401).json({ message: "Unauthorized" });
-  }
-  if (req.session.userRole !== "renter") {
-    return res.status(403).json({ message: "Forbidden" });
-  }
-  next();
+function requireUser(role?: "admin" | "renter") {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = await sessionUser(req, res);
+      if (!user) return res.status(401).json({ message: "Unauthorized" });
+      if (role && user.role !== role) return res.status(403).json({ message: "Forbidden" });
+      next();
+    } catch (err) {
+      // Not a 401: a database error must not look like being signed out.
+      console.error("[auth] could not load the signed-in user:", err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  };
 }
+
+export const requireAuth = requireUser();
+export const requireAdmin = requireUser("admin");
+export const requireRenter = requireUser("renter");

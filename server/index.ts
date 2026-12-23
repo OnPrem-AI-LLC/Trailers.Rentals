@@ -3,13 +3,13 @@ import path from "path";
 import helmet from "helmet";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
-import rateLimit from "express-rate-limit";
 import cron from "node-cron";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { seedAdminUser } from "./seed-admin";
 import { runDataFixes } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
+import { applyRateLimits } from "./rate-limits";
 import { WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
 
 const PgSession = connectPgSimple(session);
@@ -94,18 +94,7 @@ app.use(
   })
 );
 
-// ── Rate limiting on auth endpoints ──────────────────────────────────────
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10, // 10 attempts per window
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many attempts. Please try again later." },
-});
-app.use("/api/auth/login", authLimiter);
-app.use("/api/auth/signup", authLimiter);
-app.use("/api/auth/forgot-password", authLimiter);
-app.use("/api/auth/reset-password", authLimiter);
+applyRateLimits(app);
 
 // ── CSRF protection: require JSON content-type on state-changing API requests ─
 app.use((req, res, next) => {
@@ -123,32 +112,11 @@ app.use((req, res, next) => {
   next();
 });
 
-// ── Rate limiting on public form endpoints ──────────────────────────────
-const publicFormLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 10, // 10 submissions per hour per IP
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many submissions. Please try again later." },
-});
-app.use("/api/applications", publicFormLimiter);
-app.use("/api/driver-applications", publicFormLimiter);
-app.use("/api/contact", publicFormLimiter);
-// Unsubscribe is public and must keep working for every recipient (CAN-SPAM),
-// and mail providers send RFC 8058 one-click POSTs from shared egress IPs, so
-// this limit is deliberately loose: it only stops a flood.
-app.use("/unsubscribe", rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: "Too many requests. Please try again in a few minutes.",
-}));
-
 // ── Request logging ──────────────────────────────────────────────────────
 app.use((req, res, next) => {
   const start = Date.now();
-  const path = req.path;
+  // Pickup, return, invite and reply links carry a secret token in the path.
+  const path = req.path.replace(/[0-9a-f]{32,}/gi, "[token]");
   let capturedJsonResponse: Record<string, unknown> | undefined = undefined;
 
   const originalResJson = res.json;
