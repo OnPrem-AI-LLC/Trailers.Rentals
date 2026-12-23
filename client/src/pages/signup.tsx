@@ -6,23 +6,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { Lock, Mail, User, ArrowLeft } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-
-// apiRequest throws "<status>: <body>"; pull the server's own message out of the JSON body.
-function serverMessage(err: Error, fallback: string): string {
-  try {
-    const body = JSON.parse(err.message.replace(/^\d{3}:\s*/, "")) as {
-      message?: string;
-      errors?: { message?: string }[];
-    };
-    return body.errors?.[0]?.message || body.message || fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 export default function Signup() {
   const { user } = useAuth();
@@ -70,11 +57,9 @@ export default function Signup() {
       navigate("/dashboard");
     } catch (err: unknown) {
       const message =
-        err instanceof Error && err.message.includes("409")
-          ? "An account with this email already exists."
-          : err instanceof Error && err.message.startsWith("400:")
-            ? serverMessage(err, "Please check the form and try again.")
-            : "Something went wrong. Please try again.";
+        err instanceof Error && /^4\d\d:/.test(err.message)
+          ? serverMessage(err, "Please check the form and try again.")
+          : "Something went wrong. Please try again.";
       toast({ title: "Sign up failed", description: message, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -109,7 +94,7 @@ export default function Signup() {
             <div className="mb-6">
               <h1 className="text-2xl font-black tracking-tight">Create account</h1>
               <p className="text-sm text-muted-foreground mt-1">
-                Set up your renter account to manage your trailers
+                Follow your application and manage your rental. Use the email you applied with.
               </p>
             </div>
 

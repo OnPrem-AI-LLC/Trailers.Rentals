@@ -17,23 +17,22 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, postForm, serverMessage } from "@/lib/queryClient";
 import { ArrowLeft, Truck, Thermometer, CheckCircle, AlertCircle, Building2 } from "lucide-react";
-import type { PublicTrailer } from "@shared/schema";
+import type { Document, PublicTrailer } from "@shared/schema";
 import { formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Company } from "@shared/schema";
-import { SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanSummary } from "@shared/pricing";
+import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
+import { engineHoursIncluded } from "@shared/trailer-format";
+import { COMPANY } from "@shared/constants";
 import { FIRST_PERIOD_DAYS } from "@shared/renewal";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
-function formatPrice(cents: number): string {
-  return `$${(cents / 100).toLocaleString()}`;
-}
-
 // The optional Service Plan, offered on both application paths. The choice is
 // stored on the application and becomes a line on the rental when approved.
-function ServicePlanOptIn({ id, checked, onChange }: { id: string; checked: boolean; onChange: (v: boolean) => void }) {
+function ServicePlanOptIn({ id, trailerType, checked, onChange }: { id: string; trailerType: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <div className="bg-card border border-border rounded-xl p-4">
       <div className="flex items-start gap-2.5">
@@ -43,7 +42,7 @@ function ServicePlanOptIn({ id, checked, onChange }: { id: string; checked: bool
             Add the {SERVICE_PLAN.name}: {formatCents(SERVICE_PLAN.monthlyCents)}/month
           </Label>
           <p className="text-sm text-muted-foreground mt-1">
-            {SERVICE_PLAN.summary} Billed with your rent; the first month is due with your first payment.
+            {servicePlanSummary(trailerType)} Billed with your rent; the first month is due with your first payment.
           </p>
           <p className="text-xs text-muted-foreground mt-1">{SERVICE_PLAN.scope}</p>
         </div>
@@ -52,18 +51,67 @@ function ServicePlanOptIn({ id, checked, onChange }: { id: string; checked: bool
   );
 }
 
-// apiRequest throws "<status>: <body>"; pull the server's own message out of the JSON body.
-function serverMessage(err: unknown, fallback: string): string {
-  if (!(err instanceof Error)) return fallback;
-  try {
-    const body = JSON.parse(err.message.replace(/^\d{3}:\s*/, "")) as {
-      message?: string;
-      errors?: { message?: string }[];
-    };
-    return body.errors?.[0]?.message || body.message || fallback;
-  } catch {
-    return err.message || fallback;
-  }
+function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; servicePlan: boolean }) {
+  const priced = { monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 };
+  return (
+    <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground">
+      <p className="mb-3">
+        <strong className="text-foreground">First payment, based on the listed rate.</strong> Nothing is charged when you
+        apply. It is due after you are approved and sign the agreement.
+      </p>
+      <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
+      <p className="mt-3">
+        Only the security deposit is refundable. Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
+        {FIRST_PERIOD_DAYS} days later. No mileage fees.
+      </p>
+    </div>
+  );
+}
+
+type Certificates = Partial<Record<RequiredDoc, File>>;
+
+/** Optional: whatever is attached here does not have to be uploaded after approval. */
+function CertificateUploads({ wanted, files, onChange }: { wanted: RequiredDoc[]; files: Certificates; onChange: (type: RequiredDoc, file: File | undefined) => void }) {
+  const { toast } = useToast();
+  if (!wanted.length) return <p className="text-sm text-muted-foreground">Your insurance and authority certificates are already on file.</p>;
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Attach these now if you have them, and there is one step less after you are approved. PDF or photo, up to 20MB each.
+        You can also add them later. The insurance certificate must name {COMPANY.name} as additional insured.
+      </p>
+      {wanted.map((type) => {
+        const file = files[type];
+        return (
+          <div key={type} className="space-y-1.5">
+            <Label htmlFor={`file-${type}`}>{docLabel(type)} (optional)</Label>
+            {file ? (
+              <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-sm">
+                <span className="truncate">{file.name}</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => onChange(type, undefined)}>Remove</Button>
+              </div>
+            ) : (
+              <Input
+                id={`file-${type}`}
+                type="file"
+                accept={DOC_ACCEPT}
+                className="bg-background border-border"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0];
+                  if (chosen && chosen.size > DOC_MAX_BYTES) {
+                    e.target.value = "";
+                    toast({ title: "File too large", description: "The maximum is 20MB.", variant: "destructive" });
+                    return;
+                  }
+                  onChange(type, chosen);
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 interface ApplicationForm {
@@ -76,6 +124,23 @@ interface ApplicationForm {
   phone: string;
   intendedUse: string;
   intendedUseDetails: string;
+}
+
+// Free text on the server, so older applications keep what they chose.
+const PRIMARY_USES: { value: string; reeferOnly?: boolean }[] = [
+  { value: "Regional dry freight" },
+  { value: "Produce / perishable hauling", reeferOnly: true },
+  { value: "Refrigerated / cold chain", reeferOnly: true },
+  { value: "Spot loads / brokered freight" },
+  { value: "Retail distribution" },
+  { value: "Construction / building materials" },
+  { value: "Other" },
+];
+
+interface Submitted {
+  email: string;
+  documentsSaved: RequiredDoc[];
+  documentsFailed: RequiredDoc[];
 }
 
 const EMPTY_FORM: ApplicationForm = {
@@ -96,7 +161,8 @@ export default function Apply() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [form, setForm] = useState<ApplicationForm>(EMPTY_FORM);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<Submitted | null>(null);
+  const [certificates, setCertificates] = useState<Certificates>({});
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [servicePlan, setServicePlan] = useState(false);
 
@@ -111,6 +177,14 @@ export default function Apply() {
     enabled: !!user?.companyId,
     retry: false,
   });
+
+  // Certificates the company already gave us are not asked for again
+  const { data: documentsOnFile, isLoading: documentsLoading } = useQuery<Document[]>({
+    queryKey: ["/api/documents"],
+    enabled: !!existingCompany,
+  });
+  const wantedCertificates = missingDocs((documentsOnFile ?? []).map((d) => d.type));
+  const setCertificate = (type: RequiredDoc, file: File | undefined) => setCertificates((prev) => ({ ...prev, [type]: file }));
 
   // Pre-fill form from logged-in user's account (fallback for users without a company)
   useEffect(() => {
@@ -135,15 +209,20 @@ export default function Apply() {
 
   const mutation = useMutation({
     mutationFn: async (data: ApplicationForm & { trailerId: string; ageConfirmed: true; servicePlan: boolean }) => {
-      const res = await apiRequest("POST", "/api/applications", data);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ message: "Submission failed" }));
-        throw new Error((err as { message: string }).message);
+      const attached = wantedCertificates.flatMap((type) => (certificates[type] ? [{ type, file: certificates[type] }] : []));
+      let res: Response;
+      if (attached.length) {
+        const body = new FormData();
+        body.append("payload", JSON.stringify(data));
+        for (const { type, file } of attached) body.append(type, file);
+        res = await postForm("/api/applications", body);
+      } else {
+        res = await apiRequest("POST", "/api/applications", data);
       }
-      return res.json();
+      return { email: data.email, ...((await res.json()) as Omit<Submitted, "email">) };
     },
-    onSuccess: () => {
-      setSubmitted(true);
+    onSuccess: ({ email, documentsSaved, documentsFailed }) => {
+      setSubmitted({ email, documentsSaved, documentsFailed });
     },
     onError: (err: unknown) => {
       toast({ title: "Submission failed", description: serverMessage(err, "Something went wrong"), variant: "destructive" });
@@ -169,7 +248,7 @@ export default function Apply() {
     mutation.mutate({ ...form, trailerId, ageConfirmed: true, servicePlan });
   };
 
-  if (isLoading || (user?.companyId && companyLoading)) {
+  if (isLoading || (user?.companyId && (companyLoading || documentsLoading))) {
     return (
       <div className="min-h-screen flex flex-col bg-background">
         <Header />
@@ -234,8 +313,17 @@ export default function Apply() {
               We've received your application for the{" "}
               <strong>{formatTrailerName(trailer)}</strong>.
               Our team will review it and contact you within 24 hours at{" "}
-              <strong>{form.email}</strong>.
+              <strong>{submitted.email}</strong>.
             </p>
+            {submitted.documentsSaved.length > 0 && (
+              <p className="text-sm text-muted-foreground">We also received your {docList(submitted.documentsSaved)}.</p>
+            )}
+            {submitted.documentsFailed.length > 0 && (
+              <p className="text-sm text-yellow-400">
+                We could not save your {docList(submitted.documentsFailed)}. Please do not send the application again: you
+                can upload {submitted.documentsFailed.length > 1 ? "them" : "it"} from your dashboard after you are approved.
+              </p>
+            )}
             <Link href="/">
               <Button className="bg-primary hover:bg-primary/90 text-white">
                 Back to inventory
@@ -291,7 +379,7 @@ export default function Apply() {
             <div className="flex-1 min-w-0">
               <div className="font-bold text-foreground">{formatTrailerName(trailer)}</div>
               <div className="text-sm text-muted-foreground">
-                {formatPrice(trailer.priceMonthly)}/month · {trailer.type === "reefer" ? "Reefer hours included · " : ""}No mileage fees
+                {formatCents(trailer.priceMonthly)}/month · {engineHoursIncluded(trailer) ? "Reefer hours included · " : ""}No mileage fees
               </div>
             </div>
             <span className="text-xs font-semibold px-2 py-1 rounded-full bg-green-950 text-green-400 flex-shrink-0">
@@ -325,21 +413,14 @@ export default function Apply() {
             </div>
           </div>
 
-          <ServicePlanOptIn id="servicePlanCompany" checked={servicePlan} onChange={setServicePlan} />
-
-          <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground my-6">
-            <p className="mb-3">
-              <strong className="text-foreground">First payment:</strong> due after you are approved and sign the
-              agreement. Only the security deposit is refundable. Monthly billing starts {FIRST_PERIOD_DAYS} days later. No mileage fees.
-            </p>
-            <FirstPaymentLines
-              rental={{ monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 }}
-              totalLabel="Total due before pickup"
-            />
+          <div className="space-y-6 mb-6">
+            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
+            <ServicePlanOptIn id="servicePlanCompany" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
+            <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
           </div>
 
           {/* Age attestation */}
-          <div className="flex items-start gap-2.5">
+          <div className="flex items-start gap-2.5 mb-5">
             <Checkbox
               id="ageConfirmedCompany"
               checked={ageConfirmed}
@@ -395,7 +476,7 @@ export default function Apply() {
               {formatTrailerName(trailer)}
             </div>
             <div className="text-sm text-muted-foreground">
-              {formatPrice(trailer.priceMonthly)}/month · {trailer.type === "reefer" ? "Reefer hours included · " : ""}No mileage fees
+              {formatCents(trailer.priceMonthly)}/month · {engineHoursIncluded(trailer) ? "Reefer hours included · " : ""}No mileage fees
             </div>
           </div>
           <span className="text-xs font-semibold px-2 py-1 rounded-full bg-green-950 text-green-400 flex-shrink-0">
@@ -542,15 +623,9 @@ export default function Apply() {
                   <SelectValue placeholder="Select primary use..." />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Regional dry freight">Regional dry freight</SelectItem>
-                  <SelectItem value="Produce / perishable hauling">Produce / perishable hauling</SelectItem>
-                  <SelectItem value="Refrigerated / cold chain">Refrigerated / cold chain</SelectItem>
-                  <SelectItem value="Spot loads / brokered freight">Spot loads / brokered freight</SelectItem>
-                  <SelectItem value="Retail distribution">Retail distribution</SelectItem>
-                  <SelectItem value="Construction / building materials">Construction / building materials</SelectItem>
-                  <SelectItem value="Flatbed / heavy haul">Flatbed / heavy haul</SelectItem>
-                  <SelectItem value="Intermodal / port operations">Intermodal / port operations</SelectItem>
-                  <SelectItem value="Other">Other</SelectItem>
+                  {PRIMARY_USES.filter((u) => !u.reeferOnly || trailer.type === "reefer").map(({ value }) => (
+                    <SelectItem key={value} value={value}>{value}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
               {intendedUseError && (
@@ -571,20 +646,16 @@ export default function Apply() {
             </div>
           </div>
 
-          {/* Optional Service Plan */}
-          <ServicePlanOptIn id="servicePlan" checked={servicePlan} onChange={setServicePlan} />
-
-          {/* Deposit info */}
-          <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground">
-            <p className="mb-3">
-              <strong className="text-foreground">First payment:</strong> due after you are approved and sign the
-              agreement. Only the security deposit is refundable. Monthly billing starts {FIRST_PERIOD_DAYS} days later. No mileage fees.
-            </p>
-            <FirstPaymentLines
-              rental={{ monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 }}
-              totalLabel="Total due before pickup"
-            />
+          {/* Optional certificates */}
+          <div className="space-y-4">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-muted-foreground border-b border-border pb-2">
+              Insurance and Authority
+            </h2>
+            <CertificateUploads wanted={wantedCertificates} files={certificates} onChange={setCertificate} />
           </div>
+
+          <ServicePlanOptIn id="servicePlan" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
+          <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
 
           {/* Age attestation */}
           <div className="flex items-start gap-2.5">

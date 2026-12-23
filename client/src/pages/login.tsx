@@ -8,7 +8,6 @@ import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
 import logoPath from "@assets/Deluxe Logo_1758417985453.jpg";
 import { Lock, Mail, ArrowLeft } from "lucide-react";
-import { COMPANY } from "@shared/constants";
 import { afterLoginPath } from "@shared/login-redirect";
 
 export default function Login() {
@@ -140,9 +139,16 @@ export default function Login() {
           </div>
           <p className="text-center text-xs text-muted-foreground mt-4">
             Don't have an account?{" "}
-            <a href={`mailto:${COMPANY.email}`} className="text-primary hover:underline">
-              Contact us to get started
-            </a>
+            <Link href="/signup" className="text-primary hover:underline">
+              Create one
+            </Link>
+          </p>
+          <p className="text-center text-xs text-muted-foreground mt-2">
+            New here?{" "}
+            <Link href="/#trailers" className="text-primary hover:underline">
+              Choose a trailer and apply
+            </Link>
+            . You do not need an account to apply.
           </p>
         </div>
       </div>

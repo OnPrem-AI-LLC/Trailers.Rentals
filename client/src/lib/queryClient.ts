@@ -27,16 +27,23 @@ export async function apiRequest(
   return res;
 }
 
+/** POST a form with files. Fails the same way apiRequest does. */
+export async function postForm(url: string, form: FormData): Promise<Response> {
+  const res = await fetch(url, { method: "POST", body: form, credentials: "include" });
+  await throwIfResNotOk(res);
+  return res;
+}
+
 /**
- * The server's JSON `message` out of the "<status>: <body>" error apiRequest
+ * The server's JSON `message` (or the first invalid field's) out of the "<status>: <body>" error apiRequest
  * throws, or the fallback. apiRequest throws on every non-2xx, so a `!res.ok`
  * branch after it never runs; read the message from the thrown error instead.
  */
 export function serverMessage(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   try {
-    const body = JSON.parse(err.message.replace(/^\d{3}:\s*/, "")) as { message?: string };
-    return body.message || fallback;
+    const body = JSON.parse(err.message.replace(/^\d{3}:\s*/, "")) as { message?: string; errors?: { message?: string }[] };
+    return body.errors?.[0]?.message || body.message || fallback;
   } catch {
     return err.message || fallback;
   }
