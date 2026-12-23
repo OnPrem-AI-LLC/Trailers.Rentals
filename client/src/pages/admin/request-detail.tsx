@@ -321,28 +321,39 @@ export default function AdminRequestDetail() {
     qc.invalidateQueries({ queryKey: ["/api/admin/audit", "rental_application", id] });
   };
 
+  type Saved = { emailSent: boolean };
+  const saveAndEmail = async (action: string, body: object): Promise<Saved> =>
+    (await apiRequest("POST", `/api/admin/applications/${id}/${action}`, body)).json();
+  const toastSaved = ({ emailSent }: Saved, sent: string, whatNext: string) => toast(emailSent
+    ? { title: sent }
+    : { title: "Saved, but the email was not sent", description: `${whatNext} The reason is in the email log.`, variant: "destructive" });
+
   const approveMut = useMutation({
-    mutationFn: () => apiRequest("POST", `/api/admin/applications/${id}/approve`, {}),
-    onSuccess: () => { toast({ title: "Application approved" }); invalidate(); },
+    mutationFn: () => saveAndEmail("approve", {}),
+    onSuccess: (saved) => {
+      toastSaved(saved, "Application approved, renter notified by email", "The application is approved. Use Resend Invite below, or contact the renter.");
+      invalidate();
+      qc.invalidateQueries({ queryKey: ["/api/admin/companies"] });
+    },
     onError: (err: Error) => toast({ title: "Not approved", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   const rejectMut = useMutation({
-    mutationFn: (reason: string) => apiRequest("POST", `/api/admin/applications/${id}/reject`, { reason }),
-    onSuccess: () => { toast({ title: "Application rejected — renter notified by email" }); setRejectOpen(false); invalidate(); },
+    mutationFn: (reason: string) => saveAndEmail("reject", { reason }),
+    onSuccess: (saved) => { toastSaved(saved, "Application rejected, renter notified by email", "The application is rejected. Tell the renter another way."); setRejectOpen(false); invalidate(); },
     onError: () => toast({ title: "Failed to reject", variant: "destructive" }),
   });
 
   const needsInfoMut = useMutation({
-    mutationFn: (message: string) => apiRequest("POST", `/api/admin/applications/${id}/needs-info`, { message }),
-    onSuccess: () => { toast({ title: "Questions sent to renter by email" }); setNeedsInfoOpen(false); setNeedsInfoMsg(""); invalidate(); },
+    mutationFn: (message: string) => saveAndEmail("needs-info", { message }),
+    onSuccess: (saved) => { toastSaved(saved, "Questions sent to renter by email", "The questions are saved. Send them again later, or contact the renter."); setNeedsInfoOpen(false); setNeedsInfoMsg(""); invalidate(); },
     onError: () => toast({ title: "Failed to send", variant: "destructive" }),
   });
 
   const coiMut = useMutation({
     mutationFn: () => apiRequest("POST", `/api/admin/applications/${id}/coi-request`, {}),
     onSuccess: () => { toast({ title: "COI request sent to renter by email" }); invalidate(); },
-    onError: () => toast({ title: "Failed to send", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Not sent", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   const saferRefreshMut = useMutation({

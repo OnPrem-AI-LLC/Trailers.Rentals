@@ -194,6 +194,7 @@ export interface IStorage {
 
   // Email Logs
   createEmailLog(data: { recipient: string; sender?: string; subject: string; template: string; entityType?: string; entityId?: string; status: string; error?: string }): Promise<void>;
+  emailsSentSince(recipient: string, template: string, since: Date): Promise<Date[]>;
   getEmailLogs(opts?: { entityType?: string; entityId?: string; limit?: number }): Promise<EmailLog[]>;
 
   // Job Listings
@@ -796,6 +797,13 @@ export class DatabaseStorage implements IStorage {
       status: data.status,
       error: data.error ?? null,
     });
+  }
+
+  /** When emails of this kind left for this address. Refused ones are left out. */
+  async emailsSentSince(recipient: string, template: string, since: Date): Promise<Date[]> {
+    const rows = await db.select({ at: emailLogs.sentAt }).from(emailLogs)
+      .where(and(eq(emailLogs.recipient, recipient), eq(emailLogs.template, template), eq(emailLogs.status, "sent"), gte(emailLogs.sentAt, since)));
+    return rows.map((r) => r.at);
   }
 
   async getEmailLogs(opts?: { entityType?: string; entityId?: string; limit?: number }): Promise<EmailLog[]> {

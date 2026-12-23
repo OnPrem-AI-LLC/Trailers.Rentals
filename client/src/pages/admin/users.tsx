@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -27,6 +27,7 @@ interface AdminUser {
   lastName: string;
   role: string;
   isActive: boolean;
+  invited: boolean;
   createdAt: string;
 }
 
@@ -76,17 +77,33 @@ export default function AdminUsersPage() {
     },
   });
 
-  const deactivateMut = useMutation({
-    mutationFn: (id: string) => apiRequest("PATCH", `/api/admin/users/${id}/deactivate`),
-    onSuccess: () => {
+  const accountMut = useMutation({
+    mutationFn: (u: AdminUser) => u.invited
+      ? apiRequest("POST", `/api/admin/users/${u.id}/cancel-invite`, {})
+      : apiRequest("PATCH", `/api/admin/users/${u.id}/deactivate`),
+    onSuccess: (_res, u) => toast({ title: u.invited ? "Invite cancelled" : "Account updated", description: u.invited ? "The link in the email no longer works." : undefined }),
+    onError: (err: unknown) => toast({ title: "Not changed", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/users"] });
-      toast({ title: "Account updated" });
-    },
-    onError: async (err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Failed to update account";
-      toast({ title: "Error", description: msg, variant: "destructive" });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/companies"] });
     },
   });
+
+  const accountButton = (u: AdminUser) => {
+    const stops = u.isActive || u.invited;
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className={`h-7 text-xs gap-1.5 ${stops ? "border-red-800 text-red-400 hover:bg-red-950" : "border-green-800 text-green-400 hover:bg-green-950"}`}
+        disabled={accountMut.isPending}
+        onClick={() => accountMut.mutate(u)}
+      >
+        {stops ? <UserX className="w-3 h-3" /> : <UserCheck className="w-3 h-3" />}
+        {u.invited ? "Cancel invite" : u.isActive ? "Deactivate" : "Reactivate"}
+      </Button>
+    );
+  };
 
   const form = useForm<InviteForm>({
     resolver: zodResolver(inviteSchema),
@@ -216,7 +233,7 @@ export default function AdminUsersPage() {
                       <Badge variant="outline" className="text-[10px] border-primary/40 text-primary">You</Badge>
                     )}
                     {!u.isActive && (
-                      <Badge variant="outline" className="text-[10px] border-red-800 text-red-400">Inactive</Badge>
+                      <Badge variant="outline" className="text-[10px] border-red-800 text-red-400">{u.invited ? "Invited" : "Inactive"}</Badge>
                     )}
                   </div>
                   <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
@@ -228,17 +245,7 @@ export default function AdminUsersPage() {
                   <span className="text-[10px] text-muted-foreground hidden sm:block">
                     Added {new Date(u.createdAt).toLocaleDateString()}
                   </span>
-                  {u.id !== currentUser.id && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className={`h-7 text-xs gap-1.5 ${u.isActive ? "border-red-800 text-red-400 hover:bg-red-950" : "border-green-800 text-green-400 hover:bg-green-950"}`}
-                      disabled={deactivateMut.isPending}
-                      onClick={() => deactivateMut.mutate(u.id)}
-                    >
-                      {u.isActive ? <><UserX className="w-3 h-3" />Deactivate</> : <><UserCheck className="w-3 h-3" />Reactivate</>}
-                    </Button>
-                  )}
+                  {u.id !== currentUser.id && accountButton(u)}
                 </div>
               </div>
             ))}
@@ -275,7 +282,7 @@ export default function AdminUsersPage() {
                     <span className="font-medium text-sm">{u.firstName} {u.lastName}</span>
                     {!u.isActive && (
                       <Badge variant="outline" className="text-[10px] border-amber-800 text-amber-400">
-                        <AlertTriangle className="w-2.5 h-2.5 mr-1" />Pending
+                        <AlertTriangle className="w-2.5 h-2.5 mr-1" />{u.invited ? "Invited" : "Inactive"}
                       </Badge>
                     )}
                   </div>
@@ -286,6 +293,7 @@ export default function AdminUsersPage() {
                 <span className="text-[10px] text-muted-foreground hidden sm:block flex-shrink-0">
                   {new Date(u.createdAt).toLocaleDateString()}
                 </span>
+                {accountButton(u)}
               </div>
             ))}
           </div>

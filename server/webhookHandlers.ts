@@ -306,6 +306,7 @@ async function emailInvoice(inv: Stripe.Invoice, rental: Rental): Promise<void> 
       servicePlanMonthly: rental.servicePlanMonthly,
       invoiceUrl: inv.hosted_invoice_url ?? null,
       billingPeriod: billingPeriodOf(inv),
+      renewalTermsVersion: rental.renewalTermsVersion,
     });
   } catch (emailErr) {
     console.error('[webhook] Failed to send invoice finalized email:', emailErr);

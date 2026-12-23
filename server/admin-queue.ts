@@ -4,8 +4,9 @@
  * except where money or a trailer is still outstanding.
  */
 
-import type { Company, RentalApplication, TrailerWithPhotos } from "@shared/schema";
+import type { Company, Rental, RentalApplication, TrailerWithPhotos } from "@shared/schema";
 import { rentalReasons, type RentalReason } from "@shared/rental-queue";
+import { hasNoRental } from "@shared/renter-progress";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { storage } from "./storage";
 
@@ -19,7 +20,7 @@ export interface QueueItem {
 }
 
 export interface QueueGroup {
-  key: "applications" | "documents" | RentalReason;
+  key: "applications" | "documents" | "no_rental" | RentalReason;
   title: string;
   /** What the date on each item means. */
   dateLabel: "since" | "ends";
@@ -46,6 +47,7 @@ export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
   const groups: QueueGroup[] = [
     { key: "applications", title: "New applications", dateLabel: "since", items: await applicationItems(applications, trailerById) },
     { key: "documents", title: "Documents to review", dateLabel: "since", items: documentItems(waitingCompanies, applications) },
+    { key: "no_rental", title: "Approved, rental not created", dateLabel: "since", items: await noRentalItems(applications, rentals, trailerById) },
   ];
 
   const names = new Map<string, string>();
@@ -78,6 +80,21 @@ async function applicationItems(applications: RentalApplication[], trailerById: 
     // A reply does not change the status, so the newest message says whose turn it is.
     const [newest] = await storage.getAdminNotes("rental_application", a.id).then((notes) => notes.filter((n) => n.isShared));
     return newest?.body.startsWith("[Renter Reply]") ? item(a, "Answered your questions", newest.createdAt) : null;
+  }));
+  return oldestFirst(items.filter((i): i is QueueItem => !!i));
+}
+
+/**
+ * Applications whose renter is told "we are preparing your agreement": approved,
+ * documents reviewed, no rental. A cancelled rental counts as one; the renter is
+ * not waiting for another.
+ */
+async function noRentalItems(applications: RentalApplication[], rentals: Rental[], trailerById: Map<string, TrailerWithPhotos>): Promise<QueueItem[]> {
+  const items = await Promise.all(applications.map(async (a): Promise<QueueItem | null> => {
+    if (a.archivedAt || a.status !== "approved" || !a.companyId) return null;
+    if (!hasNoRental(a, rentals.filter((r) => r.companyId === a.companyId))) return null;
+    if ((await storage.getCompany(a.companyId))?.docsStatus !== "reviewed") return null;
+    return { id: a.id, label: a.companyName, detail: formatUnitLabel(trailerById.get(a.trailerId)), href: `/admin/requests/${a.id}`, date: iso(a.createdAt) };
   }));
   return oldestFirst(items.filter((i): i is QueueItem => !!i));
 }

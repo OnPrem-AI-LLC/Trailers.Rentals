@@ -30,7 +30,9 @@ const SITE = COMPANY.siteUrl;
 const BRAND = COMPANY.name;
 const DEPOSIT = FIRST_PAYMENT_RULE;
 const REVIEW = "Applications are typically reviewed within 24 hours.";
-const PLAN = `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers ${servicePlanWork()}.`;
+/** With a trailer type, what the plan covers on that unit. */
+const planSentence = (type?: string) => `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers ${servicePlanWork(type)}.`;
+const PLAN = planSentence();
 
 // "reefers $1,790/month and dry vans $1,390/month", read from listed inventory;
 // null when nothing is listed or prices are mixed, and the copy goes generic.
@@ -238,7 +240,7 @@ function productLd(t: PublicTrailer) {
     "@context": "https://schema.org",
     "@type": "Product",
     name: formatTrailerName(t),
-    description: `${priceSentence(t)}. ${DEPOSIT} ${PLAN}${t.description ? ` ${t.description}` : ""}${photoNote}`,
+    description: `${priceSentence(t)}. ${DEPOSIT} ${planSentence(t.type)}${t.description ? ` ${t.description}` : ""}${photoNote}`,
     image: photoUrls(t),
     sku: t.unitNumber ?? undefined,
     brand: t.make ? { "@type": "Brand", name: t.make } : undefined,
@@ -285,7 +287,7 @@ export function trailerHead(t: PublicTrailer): string {
   const name = formatTrailerName(t);
   const title = trailerTitle(name, t.priceMonthly);
   const description = truncate(
-    `${name} available now from ${BRAND} in ${WHERE}. ${priceSentence(t)}. ${DEPOSIT} ${PLAN}${t.description ? ` ${t.description}` : ""}`,
+    `${name} available now from ${BRAND} in ${WHERE}. ${priceSentence(t)}. ${DEPOSIT} ${planSentence(t.type)}${t.description ? ` ${t.description}` : ""}`,
     300,
   );
   return [
@@ -373,7 +375,7 @@ ${t.location ? `<p class="muted">Location: ${escapeHtml(t.location)}</p>` : ""}
 ${t.vinLast6 ? `<p class="muted">VIN ending in ${escapeHtml(t.vinLast6)}</p>` : ""}
 ${t.description ? `<p>${escapeHtml(t.description)}</p>` : ""}
 ${t.type === "reefer" ? `<p>Reefer unit: ${escapeHtml(REEFER_UNIT)}. ${escapeHtml(REEFER_UNIT_NOTE)} Engine hours are included in the rate.</p>` : ""}
-<p>${escapeHtml(PLAN)}</p>
+<p>${escapeHtml(planSentence(t.type))}</p>
 ${features}
 ${photos}
 <p><a href="/apply/${t.id}">Apply to rent this unit</a> — ${escapeHtml(REVIEW)}</p>

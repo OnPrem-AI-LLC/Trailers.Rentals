@@ -310,6 +310,7 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
         renterEmail: company.email,
         renterName: company.ownerName,
         subscriptionStarted: !!rental.stripeSubscriptionId,
+        renewalTermsVersion: rental.renewalTermsVersion,
         nextChargeAt: subscriptionTrialEnd(rental.startDate),
         pickupDate: rental.pickupDate,
       }),

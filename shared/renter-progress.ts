@@ -108,11 +108,17 @@ export function applicationStage(app: ProgressApplication, state: RenterState): 
     : { step: 2, text: "We are reviewing your documents. We will email you when your agreement is ready to sign.", action: null };
 }
 
+/**
+ * No rental came of this application yet. `rentals` are the company's. An
+ * unlinked rental made after it came of it, as far as anyone can tell.
+ */
+export function hasNoRental(app: Pick<ProgressApplication, "id" | "createdAt">, rentals: Pick<ProgressRental, "applicationId" | "createdAt">[]): boolean {
+  return !rentals.some((r) => r.applicationId === app.id || (!r.applicationId && at(r.createdAt) >= at(app.createdAt)));
+}
+
 export function renterProgress(state: RenterState): RenterProgress {
   const open = newestFirst(state.rentals.filter(isOpen));
-  // An unlinked rental made after the application came of it, as far as anyone can tell.
-  const waiting = newestFirst(state.applications).find((a) =>
-    !rentalOf(a.id, state.rentals) && !state.rentals.some((r) => !r.applicationId && at(r.createdAt) >= at(a.createdAt)));
+  const waiting = newestFirst(state.applications).find((a) => hasNoRental(a, state.rentals));
 
   const current = open.find((r) => r.status !== "active_in_use");
   let stage: Stage;

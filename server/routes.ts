@@ -61,11 +61,12 @@ import {
 } from "./email-service";
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
+import { agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
 import { DOC_MAX_BYTES, REQUIRED_DOCS, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
 import {
   SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents,
-  agreementPaymentRows, agreementPaymentTerms, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary, servicePlanWork,
+  agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary,
 } from "@shared/pricing";
 import { engineHoursIncluded, formatTypeLabel, formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
@@ -95,6 +96,17 @@ function sharedNotes(notes: AdminNote[]) {
   return notes
     .filter((n) => n.isShared)
     .map(({ id, body, authorId, isPinned, createdAt }) => ({ id, body, authorId, isPinned, createdAt }));
+}
+
+/** For an email that follows something already saved: whether it went out. The reason is in the email log. */
+async function emailed(what: string, sending: Promise<void>): Promise<boolean> {
+  try {
+    await sending;
+    return true;
+  } catch (err) {
+    console.warn(`[email] ${what} send failed:`, err);
+    return false;
+  }
 }
 
 /** After a trailer swap the earlier photos show the other unit. */
@@ -172,14 +184,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
     ageConfirmed: ageConfirmedSchema,
   });
 
-  // A new link replaces the last one.
-  async function emailVerificationLink(user: User): Promise<void> {
+  // Anyone can sign up with somebody else's address, so what reaches one mailbox
+  // is limited as well as what one visitor can ask for. Refused sends do not count.
+  const MAILS_PER_DAY = 5;
+  async function mayEmail(recipient: string, template: string, minutesApart: number): Promise<boolean> {
+    const sent = await storage.emailsSentSince(recipient, template, new Date(Date.now() - 24 * 60 * 60 * 1000));
+    return sent.length < MAILS_PER_DAY && !sent.some((at) => at.getTime() > Date.now() - minutesApart * 60 * 1000);
+  }
+
+  // A new link replaces the last one. Returns false, and the last one stays, when it is too soon for another.
+  async function emailVerificationLink(user: User): Promise<boolean> {
+    if (!(await mayEmail(user.username, "email_verification", 2))) return false;
     const token = randomBytes(32).toString("hex");
     await storage.updateUser(user.id, {
       emailVerificationToken: token,
       emailVerificationExpiry: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
     await sendVerificationEmail({ email: user.username, firstName: user.firstName, token });
+    return true;
+  }
+
+  // Approved, but the invite was never used. A sign-up must not open that
+  // account, so the mailbox gets the link again. The visitor is told nothing of
+  // this. A link that still works stays the same, and stays as long as it was.
+  async function resendInviteAfterSignUp(req: Request, user: User): Promise<void> {
+    if (!(await mayEmail(user.username, "invite_email", 10))) return;
+    let inviteToken = user.inviteToken!;
+    let expiresAt = user.inviteExpiry ?? undefined;
+    if (user.inviteExpiry && user.inviteExpiry < new Date()) {
+      inviteToken = randomBytes(32).toString("hex");
+      expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+      await storage.updateUser(user.id, { inviteToken, inviteExpiry: expiresAt });
+    }
+    const received = user.companyId ? (await storage.getDocuments(user.companyId)).filter((d) => !d.isAdminOnly).map((d) => d.type) : [];
+    await sendInviteEmail(user.username, `${user.firstName} ${user.lastName}`.trim(), inviteToken, { received, expiresAt });
+    await logAuditEvent({
+      req,
+      actionType: "invite_resent",
+      entityType: "user",
+      entityId: user.id,
+      description: `Account invite sent again to ${user.username} after a sign-up attempt with that email${inviteToken === user.inviteToken ? "" : "; the earlier link had expired"}`,
+      isAdminEntry: false,
+    });
   }
 
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
@@ -188,22 +234,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const username = body.username.toLowerCase();
       const existing = await storage.getUserByEmail(username);
       if (existing && !existing.isActive && existing.inviteToken && existing.role === "renter") {
-        // Approved, but the invite was never used. A sign-up must not open that
-        // account, so the mailbox gets a working link instead of a dead end.
-        const inviteToken = randomBytes(32).toString("hex");
-        await storage.updateUser(existing.id, { inviteToken, inviteExpiry: new Date(Date.now() + 48 * 60 * 60 * 1000) });
-        const received = existing.companyId ? (await storage.getDocuments(existing.companyId)).filter((d) => !d.isAdminOnly).map((d) => d.type) : [];
-        await logAuditEvent({
-          req,
-          actionType: "invite_resent",
-          entityType: "user",
-          entityId: existing.id,
-          description: `New account invite sent to ${existing.username} after a sign-up attempt with that email`,
-          isAdminEntry: false,
-        });
-        sendInviteEmail(existing.username, `${existing.firstName} ${existing.lastName}`.trim(), inviteToken, { received })
-          .catch((e: unknown) => console.error("[signup] invite email failed:", e));
-        return res.status(409).json({ message: `Your account is waiting for you. We sent a new link to ${username}: open it to set your password.` });
+        resendInviteAfterSignUp(req, existing).catch((e: unknown) => console.error("[signup] invite email failed:", e));
       }
       if (existing) return res.status(409).json({ message: "An account with this email already exists. Sign in, or reset your password." });
       const hashed = await bcrypt.hash(password, 10);
@@ -262,7 +293,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const user = await storage.getUser(req.session.userId!);
       if (!user) return res.status(401).json({ message: "Not authenticated" });
-      if (!user.emailVerifiedAt) await emailVerificationLink(user);
+      if (!user.emailVerifiedAt && !(await emailVerificationLink(user))) {
+        return res.status(429).json({ message: `We already sent a link to ${user.username}. Check your inbox and spam folder for the newest one. You can ask for another in a few minutes, up to ${MAILS_PER_DAY} a day.` });
+      }
       return res.json({ success: true });
     } catch (err: unknown) {
       console.error("[resend-verification]", err);
@@ -968,35 +1001,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // ── Admin: general update ────────────────────────────────────────────
-  const applicationUpdateSchema = z.object({
-    status: z.enum(["pending", "approved", "rejected", "needs_info"]).optional(),
-    adminNotes: z.string().optional(),
-    saferData: z.string().optional(),
-  });
-
-  app.patch("/api/admin/applications/:id", requireAdmin, async (req: Request, res: Response) => {
-    try {
-      const updates = applicationUpdateSchema.parse(req.body);
-      const application = await storage.updateRentalApplication(req.params.id, updates);
-      if (!application) return res.status(404).json({ message: "Application not found" });
-      await logAuditEvent({
-        req,
-        userId: req.session.userId!,
-        actionType: `application_${updates.status ?? "updated"}`,
-        entityType: "rental_application",
-        entityId: application.id,
-        description: `Application ${updates.status ? `status → ${updates.status}` : "updated"}`,
-        metadata: updates as Record<string, unknown>,
-        isAdminEntry: true,
-      });
-      return res.json(application);
-    } catch (err: unknown) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
-      console.error(err);
-      return res.status(500).json({ message: "Internal server error" });
-    }
-  });
+  // An application changes only through the actions below: approving makes the
+  // company and the invite, and rejecting writes the reason the renter sees.
 
   // ── Admin: approve ───────────────────────────────────────────────────
   app.post("/api/admin/applications/:id/approve", requireAdmin, async (req: Request, res: Response) => {
@@ -1045,6 +1051,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // somebody who only typed the applicant's email. It is closed until the
       // invite is used, and the invite sets a new password.
       const signsIn = !!renterUser?.isActive && !!renterUser.emailVerifiedAt;
+      const replacesSignUp = !!renterUser?.isActive && !signsIn;
       const invite = {
         companyId: company.id,
         password: "", // no password matches this until registration is complete
@@ -1082,24 +1089,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         companyId: company.id,
       });
 
+      const emailSent = await emailed("approval", signsIn
+        ? sendApplicationApprovedEmail(email, application.ownerName, application.id)
+        : sendInviteEmail(email, application.ownerName, invite.inviteToken, { applicationId: application.id, received, replacesSignUp }));
+
       await logAuditEvent({
         req,
         userId: req.session.userId!,
         actionType: "application_approved",
         entityType: "rental_application",
         entityId: application.id,
-        description: `Application approved for ${application.companyName}. ${signsIn ? "Sign-in email" : "Invite"} sent to ${email}${moved.length ? `. Documents from the application: ${docList(moved.map((d) => d.type))}` : ""}`,
+        description: `Application approved for ${application.companyName}. ${signsIn ? "Sign-in email" : "Invite"} ${emailSent ? "sent to" : "could not be sent to"} ${email}${moved.length ? `. Documents from the application: ${docList(moved.map((d) => d.type))}` : ""}`,
         metadata: { companyId: company.id, userId: renterUser.id },
         isAdminEntry: true,
       });
 
-      // Non-fatal: a failed send shows in the email log
-      (signsIn
-        ? sendApplicationApprovedEmail(email, application.ownerName, application.id)
-        : sendInviteEmail(email, application.ownerName, invite.inviteToken, { applicationId: application.id, received })
-      ).catch((e: unknown) => console.warn("[email] approval email failed:", e));
-
-      return res.json(updated);
+      return res.json({ ...updated, emailSent });
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -1132,7 +1137,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: true,
       });
 
-      await sendRejectionEmail({
+      const emailSent = await emailed("rejection", sendRejectionEmail({
         id: application.id,
         companyName: application.companyName,
         ownerName: application.ownerName,
@@ -1141,9 +1146,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         dotNumber: application.dotNumber,
         mcNumber: application.mcNumber,
         intendedUse: application.intendedUse,
-      }, reason).catch((e: unknown) => console.warn("[email] rejection send failed:", e));
+      }, reason));
 
-      return res.json(updated);
+      return res.json({ ...updated, emailSent });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -1183,7 +1188,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: true,
       });
 
-      await sendMoreInfoRequest({
+      const emailSent = await emailed("more-info", sendMoreInfoRequest({
         id: application.id,
         renterToken: application.renterToken,
         companyName: application.companyName,
@@ -1193,9 +1198,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         dotNumber: application.dotNumber,
         mcNumber: application.mcNumber,
         intendedUse: application.intendedUse,
-      }, message).catch((e: unknown) => console.warn("[email] more-info send failed:", e));
+      }, message));
 
-      return res.json(updated);
+      return res.json({ ...updated, emailSent });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -1208,6 +1213,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const application = await storage.getRentalApplication(req.params.id);
       if (!application) return res.status(404).json({ message: "Application not found" });
+
+      // The email is all there is to this request, so without it nothing is recorded.
+      const emailSent = await emailed("COI", sendCOIRequest({
+        id: application.id,
+        companyName: application.companyName,
+        ownerName: application.ownerName,
+        email: application.email,
+        phone: application.phone,
+        dotNumber: application.dotNumber,
+        mcNumber: application.mcNumber,
+        intendedUse: application.intendedUse,
+      }));
+      if (!emailSent) return res.status(502).json({ message: "The email could not be sent. The reason is in the email log." });
 
       await storage.createAdminNote({
         authorId: req.session.userId!,
@@ -1227,17 +1245,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         description: `COI request sent to ${application.companyName}`,
         isAdminEntry: true,
       });
-
-      await sendCOIRequest({
-        id: application.id,
-        companyName: application.companyName,
-        ownerName: application.ownerName,
-        email: application.email,
-        phone: application.phone,
-        dotNumber: application.dotNumber,
-        mcNumber: application.mcNumber,
-        intendedUse: application.intendedUse,
-      }).catch((e: unknown) => console.warn("[email] COI send failed:", e));
 
       return res.json({ success: true });
     } catch (err: unknown) {
@@ -1351,6 +1358,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lastName: u.lastName,
         role: u.role,
         isActive: u.isActive,
+        invited: !u.isActive && !!u.inviteToken,
         createdAt: u.createdAt,
       })));
     } catch (err: unknown) {
@@ -1417,7 +1425,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!target) return res.status(404).json({ message: "User not found" });
       const newActive = !target.isActive;
       if (newActive && target.inviteToken) {
-        return res.status(400).json({ message: "Cannot reactivate an account with a pending invite. The user must complete registration first." });
+        return res.status(400).json({ message: "This account has a pending invite. The user must complete registration first, or cancel the invite." });
       }
       const updated = await storage.updateUser(req.params.id, { isActive: newActive });
       if (!newActive) await endUserSessions(req.params.id);
@@ -1432,6 +1440,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: true,
       });
       return res.json({ id: updated!.id, email: updated!.username, isActive: updated!.isActive });
+    } catch (err: unknown) {
+      console.error(err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  // Stops an invite that went to the wrong mailbox. Separate from deactivating,
+  // so a click on an old page cannot close an account that was just registered.
+  app.post("/api/admin/users/:id/cancel-invite", requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const target = await storage.getUser(req.params.id);
+      if (!target) return res.status(404).json({ message: "User not found" });
+      if (target.isActive || !target.inviteToken) return res.status(409).json({ message: "This account has no pending invite. Reload the page." });
+      await storage.updateUser(target.id, { inviteToken: null, inviteExpiry: null });
+      await logAuditEvent({
+        req,
+        userId: req.session.userId!,
+        actionType: "admin_invite_cancelled",
+        entityType: "user",
+        entityId: target.id,
+        description: `Admin cancelled the invite of ${target.username}. The link no longer works`,
+        metadata: { targetEmail: target.username, inviteExpiry: target.inviteExpiry, companyId: target.companyId },
+        isAdminEntry: true,
+      });
+      return res.json({ success: true });
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -1515,6 +1548,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             // Server-only fields
             saferData: undefined,
             renterToken: undefined,
+            adminToken: undefined,
+            archivedAt: undefined,
             // A reply does not change the status, so the newest message says whose turn it is.
             // The link went to this same confirmed address when the question was asked.
             replyPath: app.status === "needs_info" && app.renterToken && !shared[0]?.body.startsWith("[Renter Reply]")
@@ -1810,6 +1845,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: `Still needed: ${docList(missing)}` });
       }
 
+      // A second click. A new file would have reset the status.
+      if (company.docsStatus === "submitted") return res.json({ success: true, docsStatus: "submitted", resubmission: false });
+
       // The status alone cannot tell: uploading a new file resets it.
       const resubmission = company.docsStatus !== "not_submitted"
         || await storage.hasAuditLog({ entityType: "company", entityId: company.id, actionTypes: ["documents_submitted"] });
@@ -2087,7 +2125,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const planCents = servicePlanCents(rental);
       const planStr = formatCents(planCents);
       const totalStr = formatCents(monthlyTotalCents(rental));
-      const hoursIncluded = engineHoursIncluded(trailer);
 
       // HTML escape helper — prevents injection when interpolating user-controlled values into agreement document
       const he = (s: string | null | undefined) =>
@@ -2116,7 +2153,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 </head>
 <body>
 <h1>TRAILER RENTAL AGREEMENT</h1>
-<p><strong>${COMPANY.name}</strong><br>Mailing address: ${COMPANY.fullAddress}<br>Pickup and return yard: ${YARD.fullAddress}, ${YARD.landmark}<br>${COMPANY.email}</p>
+<p><strong>${COMPANY.name}</strong>, Lessor (owner)<br>Mailing address: ${COMPANY.fullAddress}<br>Pickup and return yard: ${YARD.fullAddress}, ${YARD.landmark}<br>${COMPANY.email}</p>
 
 <h2>Rental Details</h2>
 <table>
@@ -2136,7 +2173,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   ${pickupStr ? `<tr><td>${amendment ? "Pickup" : "Requested Pickup"} Date &amp; Time</td><td>${he(pickupStr)}</td></tr>` : ""}
 </table>
 
-<h2>Renter Information</h2>
+<h2>Lessee (Renter)</h2>
 <table>
   <tr><td>Company Name</td><td>${he(company?.name ?? "N/A")}</td></tr>
   <tr><td>Owner / Contact</td><td>${he(company?.ownerName ?? "N/A")}</td></tr>
@@ -2147,21 +2184,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   <tr><td>Email</td><td>${he(user!.username)}</td></tr>
 </table>
 
-<h2>Terms &amp; Conditions Summary</h2>
+<h2>Terms &amp; Conditions</h2>
 <ol style="font-size:13px;line-height:1.7;">
-  <li><strong>Payment Terms:</strong> Monthly rental fee of ${monthlyRateStr}${planCents > 0 ? ` plus the ${he(SERVICE_PLAN.name)} fee of ${planStr} (${totalStr} in total)` : ""}. ${he(agreementPaymentTerms(rental))}</li>
-  <li><strong>No Mileage Restrictions:</strong> This agreement includes unlimited mileage — no per-mile charges whatsoever.</li>
-  <li><strong>No Hidden Fees:</strong> Only the monthly rate${planCents > 0 ? `, the ${he(SERVICE_PLAN.name)} fee` : ""} and the refundable deposit. No setup, origination, administrative or mileage fees${hoursIncluded ? ", and no reefer engine-hour charges" : ""}.</li>
-  <li><strong>Term:</strong> Month-to-month with 30 days written notice required to terminate.</li>
-  <li><strong>Condition &amp; Return:</strong> Equipment must be returned to the return yard named above in the same condition as received, accounting for normal wear and tear.</li>
-  <li><strong>Insurance:</strong> Renter must maintain commercial auto insurance (minimum $1,000,000 liability) naming Deluxe Logistics Inc. as additional insured at all times.</li>
-  <li><strong>Permitted Use:</strong> Equipment may only be used for lawful commercial transportation in compliance with all applicable Federal Motor Carrier Safety Administration (FMCSA) regulations.</li>
-  ${planCents > 0
-    ? `<li><strong>Maintenance (${he(SERVICE_PLAN.name)}):</strong> For the ${he(SERVICE_PLAN.name)} fee, Deluxe Logistics provides regular maintenance for normal wear: ${he(servicePlanWork(trailer?.type))}. Renter performs daily pre-trip inspections, reports defects within 24 hours, and remains responsible for damage from accidents, road hazards or misuse. Major structural repairs will be addressed by Deluxe Logistics upon timely notice.</li>`
-    : `<li><strong>Maintenance:</strong> Renter is responsible for routine maintenance (tires, lights, brakes). Major structural repairs will be addressed by Deluxe Logistics upon timely notice.</li>`}
-  <li><strong>Breach &amp; Default:</strong> Failure to make timely payment or breach of any material term gives Deluxe Logistics the right to repossess the equipment with 3 days notice.</li>
-  <li><strong>Indemnification:</strong> Renter agrees to indemnify and hold harmless Deluxe Logistics Inc. from any claims, damages, or liabilities arising from renter's use of the equipment.</li>
-  <li><strong>Governing Law:</strong> This agreement shall be governed by the laws of the State of West Virginia. Disputes will be resolved in Berkeley County, WV.</li>
+  ${agreementClauses(rental, trailer).map((c) => `<li><strong>${he(c.title)}:</strong> ${he(c.text)}</li>`).join("\n  ")}
 </ol>
 
 <div class="sig-block">

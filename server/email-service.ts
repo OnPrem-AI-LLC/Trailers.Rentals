@@ -4,7 +4,7 @@ import { db } from "./db";
 import { emailLogs, users, marketingSuppressions, type Trailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { docLabel, docList, missingDocs } from "@shared/documents";
-import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
+import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
 import { SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { renderLetter, type Block, type Letter, type Row } from "./email-letter";
@@ -258,12 +258,17 @@ function yardTime(d: Date): string {
 // Renewal terms + cancellation policy, repeated in every billing email so an
 // enrolled renter always has a retainable copy (ROSCA / state auto-renewal
 // laws). The wording comes from shared/renewal.ts; only the layout lives here.
-function renewalTermsBox(r: PricedRental): Block {
+// `agreedVersion` is the one on the rental. The full wording is only the
+// renter's copy when it is the wording they agreed to.
+function renewalTermsBox(r: PricedRental, agreedVersion: string | null): Block {
+  const current = agreedVersion === RENEWAL_TERMS_VERSION;
+  const terms = current ? renewalTerms : renewalSummary;
   return {
     heading: "Automatic monthly billing",
     box: [
-      renewalTerms(r.monthlyRate, r.servicePlanMonthly ?? 0),
-      `Manage or cancel monthly billing in your dashboard: ${dashboardUrl()}. Terms version ${RENEWAL_TERMS_VERSION}.`,
+      terms(r.monthlyRate, r.servicePlanMonthly ?? 0),
+      `Manage or cancel monthly billing in your dashboard: ${dashboardUrl()}.`
+        + (agreedVersion ? ` ${current ? "Terms version" : "You agreed to terms version"} ${agreedVersion}.` : ""),
     ],
   };
 }
@@ -376,10 +381,7 @@ export async function sendCOIRequest(app: ApplicationData): Promise<void> {
 }
 
 export async function sendMoreInfoRequest(app: ApplicationData, questions: string): Promise<void> {
-  if (!app.renterToken) {
-    console.warn("[email] sendMoreInfoRequest: renterToken missing — skipping email to avoid broken response link");
-    return;
-  }
+  if (!app.renterToken) throw new Error("the application has no reply link, so the questions were not emailed");
   await sendToRenter(app.email, "Follow-up questions about your Deluxe Logistics rental application", {
     title: "Additional Information Needed",
     name: app.ownerName,
@@ -394,7 +396,15 @@ export async function sendMoreInfoRequest(app: ApplicationData, questions: strin
 
 /** After approval. `received`: document types already on file, so the renter is not asked for them again. */
 export async function sendInviteEmail(
-  email: string, ownerName: string, inviteToken: string, opts: { applicationId?: string; received?: string[] } = {},
+  email: string, ownerName: string, inviteToken: string,
+  opts: {
+    applicationId?: string;
+    received?: string[];
+    /** The approval closed a sign-up with this address that was never confirmed, password included. */
+    replacesSignUp?: boolean;
+    /** Omitted: 48 hours from now. */
+    expiresAt?: Date;
+  } = {},
 ): Promise<void> {
   const missing = missingDocs(opts.received ?? []);
   await sendToRenter(email, "Your Deluxe Logistics rental application is approved: create your account", {
@@ -402,9 +412,10 @@ export async function sendInviteEmail(
     name: ownerName,
     blocks: [
       "Your rental application has been approved. Create your account to continue with your rental.",
+      !!opts.replacesSignUp && "An account was already created with this email address, but the address was never confirmed, so that account and its password no longer work. Use the button below to set your password.",
       { heading: "What to have ready:", list: ["A password for your account", "Your driver's license number", ...missing.map(docLabel)] },
       missing.length === 0 && "We already have your insurance and authority certificates. You do not need to upload them again.",
-      { strong: "This link expires in 48 hours." },
+      { strong: opts.expiresAt ? `This link expires ${yardTime(opts.expiresAt)}.` : "This link expires in 48 hours." },
     ],
     button: { label: "Create Your Account", url: `${domain()}/register/${inviteToken}` },
   }, { template: "invite_email", ...(opts.applicationId ? { entityType: "rental_application", entityId: opts.applicationId } : {}) });
@@ -616,6 +627,7 @@ export interface DepositConfirmedData extends RentalEmail, TrailerFields, Priced
   // false when the payment was taken without recorded renewal consent, so the
   // renter still has to start monthly billing from the dashboard
   subscriptionStarted: boolean;
+  renewalTermsVersion: string | null;
   nextChargeAt: Date | null; // end of the days the first payment covers; null when they have passed
   pickupDate: Date | null; // the time the renter asked for when signing
 }
@@ -642,7 +654,9 @@ export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Pro
       { heading: "What is next:", list: [`Confirm your pickup time with us at ${COMPANY.email}.`, billingLine] },
     ],
     button: { label: "Go to Your Dashboard", url: dashboardUrl() },
-    after: [renewalTermsBox(data)],
+    after: [data.subscriptionStarted
+      ? renewalTermsBox(data, data.renewalTermsVersion)
+      : "The terms of monthly billing are shown, and agreed to, when you set it up from your dashboard."],
   }, rentalMeta("deposit_confirmed", data));
 }
 
@@ -670,7 +684,7 @@ export async function sendSubscriptionStartedEmail(data: SubscriptionStartedData
       { rows: [["Company", data.companyName], ...trailerRows(data), ...rentRows(data)] },
     ],
     button: { label: "Go to Your Dashboard", url: dashboardUrl() },
-    after: [renewalTermsBox(data)],
+    after: [renewalTermsBox(data, data.renewalTermsVersion)],
   }, rentalMeta("subscription_started", data));
 }
 
@@ -679,6 +693,7 @@ export interface MonthlyInvoiceEmailData extends RentalEmail, TrailerFields, Pri
   amount: number; // cents
   invoiceUrl: string | null;
   billingPeriod: string; // e.g. "May 2026"
+  renewalTermsVersion: string | null;
 }
 
 export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Promise<void> {
@@ -691,7 +706,7 @@ export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Pr
       { rows: [["Company", data.companyName], ...trailerRows(data), ["Amount", formatCents(data.amount)]] },
     ],
     button: data.invoiceUrl ? { label: "View Invoice", url: data.invoiceUrl } : { label: "Go to Your Dashboard", url: dashboardUrl() },
-    after: [renewalTermsBox(data)],
+    after: [renewalTermsBox(data, data.renewalTermsVersion)],
   }, rentalMeta("monthly_invoice", data));
 }
 
