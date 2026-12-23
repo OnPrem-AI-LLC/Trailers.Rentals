@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { Notice, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
-import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, NATIVE_SELECT, RentalStatusBadge, type StatusVariant } from "@/components/admin/kit";
+import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, NATIVE_SELECT, RentalStatusBadge, humanize, type StatusVariant } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -529,12 +529,29 @@ export default function AdminRequestDetail() {
     <AdminPage
       title={app.companyName}
       back={{ href: "/admin/requests", label: "Applications" }}
-      footer={false}
+      tag={<Badge variant={STATUS_VARIANT[app.status] ?? "secondary"} className="text-lg">{STATUS_LABELS[app.status] ?? app.status}</Badge>}
       actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={STATUS_VARIANT[app.status] ?? "secondary"} className="mr-1">{STATUS_LABELS[app.status] ?? app.status}</Badge>
+        // Phone: the decision, then the questions, then delete on a line of its own.
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           {isPending && (
             <>
+              <Button
+                size="sm"
+                onClick={() => approveMut.mutate()}
+                disabled={approveMut.isPending}
+              >
+                <CheckCircle />
+                {approveMut.isPending ? "Approving..." : "Approve"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className={DANGER_OUTLINE}
+                onClick={() => setRejectOpen(true)}
+              >
+                <XCircle />
+                Reject
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -553,23 +570,6 @@ export default function AdminRequestDetail() {
                 <FileCheck />
                 {coiMut.isPending ? "Sending..." : "Send COI Request"}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className={DANGER_OUTLINE}
-                onClick={() => setRejectOpen(true)}
-              >
-                <XCircle />
-                Reject
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => approveMut.mutate()}
-                disabled={approveMut.isPending}
-              >
-                <CheckCircle />
-                {approveMut.isPending ? "Approving..." : "Approve"}
-              </Button>
             </>
           )}
             {!isPending && (
@@ -580,7 +580,7 @@ export default function AdminRequestDetail() {
             {DELETABLE_APPLICATION_STATUSES.includes(app.status) && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button size="sm" variant="outline" className={DANGER_OUTLINE} disabled={deleteMut.isPending}>
+                  <Button size="sm" variant="ghost" className="text-destructive underline underline-offset-4 hover:bg-danger-soft hover:text-destructive max-sm:col-span-2 sm:ml-6" disabled={deleteMut.isPending}>
                     <Trash2 /> {deleteMut.isPending ? "Deleting..." : "Delete"}
                   </Button>
                 </AlertDialogTrigger>
@@ -627,7 +627,7 @@ export default function AdminRequestDetail() {
 
           <Panel title="Intended Use">
             {app.trailerName && <p className="mb-1 font-bold">{app.trailerName}</p>}
-            <p className="text-[0.9375rem]">{app.intendedUse}</p>
+            <p className="text-[0.9375rem]">{humanize(app.intendedUse)}</p>
             {app.intendedUseDetails && (
               <p className="mt-2 text-[0.9375rem]">{app.intendedUseDetails}</p>
             )}

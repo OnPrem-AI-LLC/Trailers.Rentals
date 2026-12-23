@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams, useLocation } from "wouter";
+import { Link, useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft } from "lucide-react";
-import { Band, Panel, PinstripeRule, PricePlate, RentButton, SectionHeading, SectionLink, UnitTag } from "@/components/brand";
+import { Band, Panel, PinstripeRule, PricePlate, RentButton, SectionHeading, UnitTag, BackLink } from "@/components/brand";
+import TrailerSpecs from "@/components/trailer-specs";
 import TrailerGallery from "@/components/trailer-gallery";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
@@ -83,10 +83,7 @@ export default function TrailerDetail() {
 
       <main className="flex-1">
       <div className={`${column} pb-10 pt-2`}>
-        <SectionLink href="/" className="mb-1 inline-flex min-h-11 items-center gap-2 font-bold text-primary underline-offset-4 hover:underline">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          All trailers
-        </SectionLink>
+        <BackLink href="/">All trailers</BackLink>
 
         {/* Phone: name, price and rent button, then the photos. Desktop: photos on the left. */}
         <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2 lg:grid-rows-[auto_auto_1fr]">
@@ -94,7 +91,7 @@ export default function TrailerDetail() {
             <div className="flex items-start gap-3.5">
               <UnitTag unit={trailer.unitNumber} />
               <div className="min-w-0">
-                <h1 className="break-words text-[clamp(1.5rem,3.2vw,2.375rem)] leading-[1.1]">{name}</h1>
+                <h1 className="break-words text-[clamp(1.5rem,3.2vw,2.25rem)] uppercase leading-[1.1]">{name}</h1>
                 {facts && <p className="mt-1 text-[0.9375rem] text-muted-foreground">{facts}</p>}
               </div>
             </div>
@@ -108,9 +105,20 @@ export default function TrailerDetail() {
             per="a month"
             action={
               isAvailable ? (
-                <Button variant="rent" size="xl" className="w-full" onClick={rent} disabled={authLoading}>
-                  Rent this trailer
-                </Button>
+                <>
+                  <Button variant="rent" size="xl" className="w-full" onClick={rent} disabled={authLoading}>
+                    Rent this trailer
+                  </Button>
+                  <p className="mt-2 text-[0.9375rem] font-semibold">Application typically reviewed within 24 hours</p>
+                  {!authLoading && !user && (
+                    <p className="text-[0.9375rem]">
+                      Already have an account?{" "}
+                      <Link href={`/login?redirect=/trailers/${trailer.id}`} className="inline-flex min-h-11 items-center font-bold text-primary underline underline-offset-4 hover:decoration-2">
+                        Sign in
+                      </Link>
+                    </p>
+                  )}
+                </>
               ) : (
                 <Button size="xl" className="w-full" variant="outline" disabled>
                   Currently Unavailable
@@ -121,22 +129,10 @@ export default function TrailerDetail() {
 
           <div className="min-w-0 lg:col-start-1 lg:row-span-3 lg:row-start-1">
             <TrailerGallery photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
+            <div className="mt-6 max-lg:hidden"><TrailerSpecs trailer={trailer} as="h2" /></div>
           </div>
 
           <div className="min-w-0 space-y-6">
-            <div className="space-y-3">
-              <p className="text-center font-semibold">Application typically reviewed within 24 hours</p>
-              {isAvailable && !authLoading && !user && (
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => navigate(`/login?redirect=/trailers/${trailer.id}`)}
-                >
-                  Sign In to Rent This Trailer
-                </Button>
-              )}
-            </div>
-
             <div className="border-y border-maroon py-3">
               {isReefer && (
                 <p className="text-[1.0625rem] font-bold">
@@ -165,6 +161,8 @@ export default function TrailerDetail() {
                 </ul>
               </div>
             )}
+
+            <div className="lg:hidden"><TrailerSpecs trailer={trailer} as="h2" /></div>
           </div>
         </div>
       </div>

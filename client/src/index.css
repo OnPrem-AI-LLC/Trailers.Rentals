@@ -158,6 +158,11 @@
     box-shadow: inset 0 0 0 4px var(--keyline-ground, hsl(var(--primary))), inset 0 0 0 6px hsl(var(--keyline));
   }
 
+  /* The same, finer, for every other solid button (variant default). */
+  .keyline-thin {
+    box-shadow: inset 0 0 0 3px hsl(var(--primary)), inset 0 0 0 4px hsl(var(--keyline));
+  }
+
   /* Condensed capitals for labels, column heads and small headings. */
   .lettering {
     @apply font-label font-normal uppercase leading-none;

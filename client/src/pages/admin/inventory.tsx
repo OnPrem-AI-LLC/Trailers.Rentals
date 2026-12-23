@@ -3,15 +3,16 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import { AdminPage, DANGER_OUTLINE, EmptyState, FilterRow, RULED, StatTile, SUCCESS_OUTLINE, type StatusVariant } from "@/components/admin/kit";
+import { AdminPage, EmptyState, FilterRow, RULED, StatTile, SUCCESS_OUTLINE, type StatusVariant } from "@/components/admin/kit";
+import { UnitTag } from "@/components/brand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
+import { formatTypeLabel, formatTrailerName } from "@shared/trailer-format";
 import { compareNewestFirst } from "@shared/trailer-format";
-import { Plus, Pencil, QrCode, RotateCcw, Trash2 } from "lucide-react";
+import { Plus, Pencil, QrCode, RotateCcw } from "lucide-react";
 import type { TrailerWithPhotos } from "@shared/schema";
 
 function formatPrice(cents: number) {
@@ -119,7 +120,6 @@ export default function AdminInventory() {
   return (
     <AdminPage
       title="Trailer Inventory"
-      footer={false}
       actions={<Button asChild><Link href="/admin/inventory/new"><Plus /> Add Trailer</Link></Button>}
       lead={
         <>
@@ -165,10 +165,11 @@ export default function AdminInventory() {
             return (
               <div
                 key={trailer.id}
-                className={`flex flex-wrap items-center gap-x-4 gap-y-3 px-3 py-3 sm:px-4 ${trailer.status === "inactive" ? "bg-secondary" : ""}`}
+                className={`flex flex-wrap items-start gap-x-3 gap-y-2.5 px-3 py-3 sm:items-center sm:gap-x-4 sm:px-4 ${trailer.status === "inactive" ? "bg-secondary" : ""}`}
               >
+                <UnitTag unit={trailer.unitNumber} className="min-w-[72px] self-start text-2xl sm:self-center" />
                 {/* Thumbnail */}
-                <div className="h-16 w-20 shrink-0 border-2 border-maroon bg-secondary">
+                <div className="hidden h-16 w-20 shrink-0 sm:block border-2 border-maroon bg-secondary">
                   {primary ? (
                     <img src={primary.url} alt="trailer" className="h-full w-full object-cover" />
                   ) : (
@@ -177,9 +178,9 @@ export default function AdminInventory() {
                 </div>
 
                 {/* Info */}
-                <div className="min-w-0 flex-1 basis-52">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-1 font-bold">{formatUnitLabel(trailer)}</span>
+                    <span className="mr-1 basis-full font-label text-2xl leading-none tracking-[0.02em] text-heading sm:basis-auto">{formatTrailerName(trailer)}</span>
                     <Badge variant={STATUS_VARIANT[trailer.status] ?? "info"}>{trailer.status}</Badge>
                     <Badge variant="outline">{formatTypeLabel(trailer.type)}</Badge>
                   </div>
@@ -190,14 +191,14 @@ export default function AdminInventory() {
                     {" · "}{trailer.photos.length} photo{trailer.photos.length !== 1 ? "s" : ""}
                     {trailer.status !== "inactive" && (
                       <> · {trailer.status === "available"
-                        ? <span className="font-semibold text-success">Listed on site</span>
-                        : <span className="text-muted-foreground">Hidden from site</span>}</>
+                        ? <span className="whitespace-nowrap font-semibold text-success">Listed</span>
+                        : <span className="whitespace-nowrap text-muted-foreground">Hidden</span>}</>
                     )}
                   </p>
                 </div>
 
                 {/* Actions */}
-                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                <div className="grid w-full auto-cols-fr grid-flow-col gap-2 sm:flex sm:w-auto sm:items-center lg:justify-end">
                   <Button asChild variant="outline" size="sm"><Link href={`/admin/inventory/${trailer.id}`}><Pencil /> Edit</Link></Button>
                   <Button variant="outline" size="sm" onClick={() => downloadQR(trailer.id, trailer.vin ?? trailer.id)}>
                     <QrCode /> QR
@@ -210,7 +211,7 @@ export default function AdminInventory() {
                       disabled={statusMutation.isPending}
                       onClick={() => statusMutation.mutate({ id: trailer.id, status: "maintenance" })}
                     >
-                      Hide from site
+                      Hide
                     </Button>
                   )}
                   {trailer.status === "maintenance" && (
@@ -221,7 +222,7 @@ export default function AdminInventory() {
                       disabled={statusMutation.isPending}
                       onClick={() => statusMutation.mutate({ id: trailer.id, status: "available" })}
                     >
-                      Publish to site
+                      Publish
                     </Button>
                   )}
 
@@ -237,9 +238,9 @@ export default function AdminInventory() {
                     </Button>
                   ) : trailer.status !== "rented" && (
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className={DANGER_OUTLINE}
+                      className="px-2 underline underline-offset-4"
                       disabled={retireMutation.isPending}
                       onClick={() => {
                         if (confirm(`Retire trailer ${trailer.vin}? It will be hidden from public inventory.`)) {
@@ -247,7 +248,7 @@ export default function AdminInventory() {
                         }
                       }}
                     >
-                      <Trash2 /> Retire
+                      Retire
                     </Button>
                   )}
                 </div>

@@ -2,8 +2,8 @@ import { useState } from "react";
 import QRCode from "qrcode";
 import { useLocation, Link, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { Notice, Panel } from "@/components/brand";
-import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, RentalStatusBadge, SUCCESS_OUTLINE } from "@/components/admin/kit";
+import { Notice, Panel, RateLine } from "@/components/brand";
+import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, EmailStatusBadge, INSET, RentalStatusBadge, RowUnit, SUCCESS_OUTLINE, humanize, withoutUnit } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -327,11 +327,19 @@ export default function AdminRentalDetail() {
     <AdminPage
       title={rental ? company?.name ?? "Unknown Company" : "Rental"}
       back={{ href: "/admin/rentals", label: "Rentals" }}
-      lead={rental && `${trailer ? `${formatUnitLabel(trailer)}, VIN ${trailer.vin}` : "Trailer details unavailable"}. Rental #${rental.id.slice(-8).toUpperCase()}`}
-      actions={rental && (
+      lead={rental && (
+        <span className="flex gap-3">
+          {trailer && <RowUnit label={formatUnitLabel(trailer)} />}
+          <span className="min-w-0 break-words">
+            {trailer ? <><span className="font-bold">{withoutUnit(formatUnitLabel(trailer))}</span>, VIN {trailer.vin}</> : "Trailer details unavailable"}
+            <br />Rental #{rental.id.slice(-8).toUpperCase()}
+          </span>
+        </span>
+      )}
+      tag={rental && (
         <>
+          <RentalStatusBadge status={rental.status} large />
           {rental.archivedAt && <Badge variant="outline">Archived</Badge>}
-          <RentalStatusBadge status={rental.status} />
         </>
       )}
     >
@@ -342,11 +350,11 @@ export default function AdminRentalDetail() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            {/* Main column */}
-            <div className="min-w-0 space-y-5 lg:col-span-2">
+            {/* Main column. On a phone both columns run into one: the renter, the controls, then the record. */}
+            <div className="min-w-0 max-lg:contents max-lg:[&>*]:order-3 lg:col-span-2 lg:space-y-5">
 
               {/* Rental header */}
-              <Panel>
+              <Panel title="Renter" className="max-lg:!order-1 [&>*:nth-child(2)]:mt-0" action={
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
                     <Pencil /> {isClosed(rental) ? "Add Note" : "Edit Rental"}
@@ -388,7 +396,7 @@ export default function AdminRentalDetail() {
                     </AlertDialog>
                   )}
                 </div>
-
+              }>
                 {needsNewSignature(rental) && (
                   <Notice tone="warning" className="mt-4">
                     The terms changed on {new Date(rental.agreementResignRequestedAt!).toLocaleDateString()} and the renter has not signed the new agreement yet.
@@ -410,9 +418,9 @@ export default function AdminRentalDetail() {
                 )}
 
                 {/* Company info grid */}
-                <dl className="mt-4 grid grid-cols-1 gap-x-4 gap-y-3 text-[0.9375rem] sm:grid-cols-2">
+                <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-[0.9375rem]">
                   {company?.email && (
-                    <div className="min-w-0">
+                    <div className="min-w-0 max-sm:col-span-2">
                       <dt className={CAPTION}>Email</dt>
                       <dd><a href={`mailto:${company.email}`} className="inline-flex min-h-11 items-center break-all font-semibold text-primary underline underline-offset-4 hover:decoration-2 md:min-h-0">{company.email}</a></dd>
                     </div>
@@ -465,7 +473,8 @@ export default function AdminRentalDetail() {
                   {(rental.servicePlanMonthly ?? 0) > 0 && (
                     <div>
                       <div className={CAPTION}>{SERVICE_PLAN.name}</div>
-                      <div className="text-lg font-bold">{formatCents(rental.servicePlanMonthly)}<span className="text-sm font-medium text-muted-foreground">/mo · {formatCents(monthlyTotalCents(rental))} total</span></div>
+                      <div className="text-lg font-bold">{formatCents(rental.servicePlanMonthly)}<span className="text-sm font-medium text-muted-foreground">/mo</span></div>
+                      <div className="text-sm font-semibold">{formatCents(monthlyTotalCents(rental))} total</div>
                     </div>
                   )}
                   <div>
@@ -491,15 +500,13 @@ export default function AdminRentalDetail() {
                     <FirstPaymentLines rental={rental} totalLabel="First payment due" />
                   ) : (
                     // What was collected, not what today's rate would give
-                    <div className="space-y-1 text-sm">
-                      {rental.firstPaymentAmount != null && (
-                        <div className="flex justify-between gap-4"><span className="text-muted-foreground">First payment collected</span><span>{formatCents(rental.firstPaymentAmount)}</span></div>
-                      )}
-                      <div className="flex justify-between gap-4">
-                        <span className="text-muted-foreground">Refundable security deposit</span>
-                        <span>{rental.depositAmount != null ? formatCents(rental.depositAmount) : "Not recorded; see the signed agreement"}</span>
+                    <dl className="text-base">
+                      <RateLine label="Refundable security deposit">{rental.depositAmount != null ? formatCents(rental.depositAmount) : "Not recorded; see the signed agreement"}</RateLine>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 border-t-[3px] border-maroon pt-2">
+                        <dt className="lettering flex items-center gap-2 text-2xl text-success"><CheckCircle className="h-5 w-5" /> First payment paid</dt>
+                        {rental.firstPaymentAmount != null && <dd className="ml-auto font-display text-3xl">{formatCents(rental.firstPaymentAmount)}</dd>}
                       </div>
-                    </div>
+                    </dl>
                   )}
                 </div>
 
@@ -608,13 +615,6 @@ export default function AdminRentalDetail() {
               )}
 
               <RentalNotes rentalId={rental.id} renterName={company?.name ?? "Renter"} renterUserId={account?.userId ?? null} />
-
-              {/* Audit log */}
-              {auditLogs && auditLogs.length > 0 && (
-                <Panel title="Audit Log">
-                  <AuditList entries={auditLogs.map(log => ({ id: log.id, date: new Date(log.createdAt).toLocaleString(), text: log.description }))} />
-                </Panel>
-              )}
 
               {/* QR Code Pickup / Return */}
               <Panel title="Pickup &amp; Return QR Codes">
@@ -838,10 +838,17 @@ export default function AdminRentalDetail() {
                   </div>
                 )}
               </Panel>}
+
+              {/* Audit log */}
+              {auditLogs && auditLogs.length > 0 && (
+                <Panel title="Audit Log">
+                  <AuditList entries={auditLogs.map(log => ({ id: log.id, date: new Date(log.createdAt).toLocaleString(), text: log.description }))} />
+                </Panel>
+              )}
             </div>
 
             {/* Right sidebar — admin controls */}
-            <div className="min-w-0 space-y-5">
+            <div className="min-w-0 max-lg:contents max-lg:[&>*]:order-2 lg:space-y-5">
 
               {/* Status update: only the moves an admin makes by hand */}
               {(STATUS_MOVES[rental.status]?.length ?? 0) > 0 && <Panel title="Update Status">
@@ -1182,14 +1189,14 @@ export default function AdminRentalDetail() {
                     {emailLogs.map((log) => (
                       <div key={log.id} className="space-y-0.5 border border-border bg-background p-3 text-[0.8125rem]">
                         <div className="flex items-center justify-between gap-2">
-                          <Badge variant={log.status === "sent" ? "success" : log.status === "failed" ? "destructive" : "warning"}>{log.status}</Badge>
-                          <span className="truncate text-muted-foreground">{log.template}</span>
+                          <EmailStatusBadge status={log.status} />
+                          <span className="truncate text-muted-foreground">{humanize(log.template)}</span>
                         </div>
                         <p className="truncate text-sm font-semibold">{log.subject}</p>
                         {log.sender && <p className="text-muted-foreground truncate">From: {log.sender}</p>}
                         <p className="text-muted-foreground truncate">To: {log.recipient}</p>
                         <p className="text-muted-foreground">{new Date(log.sentAt).toLocaleString()}</p>
-                        {log.error && <p className="break-words font-semibold text-destructive">Error: {log.error}</p>}
+                        {log.error && <p className={`break-words font-semibold ${log.status === "failed" ? "text-destructive" : ""}`}>{log.status === "failed" ? "Error: " : ""}{log.error}</p>}
                       </div>
                     ))}
                   </div>

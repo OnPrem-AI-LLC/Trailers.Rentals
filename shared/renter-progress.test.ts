@@ -1,4 +1,5 @@
 // npx tsx --test shared/renter-progress.test.ts
+import { PHONE_HREF } from "./constants";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applicationStage, rentalOf, renterProgress, type ProgressApplication, type ProgressRental, type RenterState } from "./renter-progress";
@@ -27,7 +28,7 @@ test("each stage in order has at most one next action", () => {
   assert.deepEqual(at(state({ docsStatus: "reviewed" })), [3, null, []]);
   assert.deepEqual(at(state({ rentals: [rental()] })), [3, "/agreement/r1", []]);
   assert.deepEqual(at(state({ rentals: [rental({ status: "pending_payment" })] })), [4, "/dashboard/payment/r1", []]);
-  assert.deepEqual(at(state({ rentals: [rental({ status: "active", depositPaid: true, stripeSubscriptionId: "sub_1" })] })), [5, "mailto:info@trailers.rentals", []]);
+  assert.deepEqual(at(state({ rentals: [rental({ status: "active", depositPaid: true, stripeSubscriptionId: "sub_1" })] })), [5, PHONE_HREF || "mailto:info@trailers.rentals", []]);
 });
 
 test("only the missing certificate is asked for", () => {

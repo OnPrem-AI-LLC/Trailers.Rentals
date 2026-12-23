@@ -13,7 +13,7 @@ import { PageShell } from "@/components/brand/page-shell"; // separate file: it 
 | --- | --- |
 | `PageShell` | `<PageShell width="narrow">...</PageShell>` header, column, footer (`narrow`, `medium`, `wide`; `footer={false}`) |
 | `PageTitle` | `<PageTitle title="Your rentals" kicker={...} lead="..." actions={<Button />} />` the h1 of every inner page |
-| `SectionHeading` | `<SectionHeading title="Pick your trailer" lead="..." />` centred between double rules |
+| `SectionHeading` | `<SectionHeading title="Pick your trailer" lead="..." />` centred between double rules, or ruled above and below when the title is too long for one line |
 | `PinstripeRule` | `<PinstripeRule className="my-6" />` thick and thin rule |
 | `Band` | `<Band id="how">...</Band>` full-width maroon band with brass edges |
 | `PricePlate` | `<PricePlate label="Reefers" price="$1,790" per="a month, flat" note="..." action={<RentButton />} />` |
@@ -22,12 +22,14 @@ import { PageShell } from "@/components/brand/page-shell"; // separate file: it 
 | `RateLine` | `<dl><RateLine label="Reefers">$1,790 a month</RateLine></dl>` dotted leader row |
 | `Panel` | `<Panel title="Company" action={<Badge />}>...</Panel>` bordered paper panel for forms and admin |
 | `Notice` | `<Notice tone="warning" title="Sign the agreement">...</Notice>` `success` `warning` `danger` `info` `plain` |
+| `BackLink` | `<BackLink href="/dashboard">Back to dashboard</BackLink>` the way back, in a PageTitle's `kicker` |
+| `CallTheYard` | `<CallTheYard />` the phone number; nothing while `COMPANY.phone` is empty |
 | `SectionLink` | `<SectionLink href="/#trailers">` a Link that scrolls to a section from any page |
 
 ## Buttons and tags (components/ui)
 
 - `<Button variant="rent">` for the action that rents (submit buttons); `size="lg"` or `"xl"`. `rent-gold` is always gold.
-- `default` solid maroon, `outline`, `secondary`, `ghost`, `link`, `destructive` for everything else. Never two `rent` buttons for one trailer.
+- `default` solid maroon with a fine keyline, `outline`, `secondary`, `ghost`, `link`, `destructive` for everything else. Never two `rent` buttons for one trailer.
 - A link that looks like a button: `<Button asChild><Link href="...">Text</Link></Button>`, not a button inside a link.
 - Do not add `text-xs`/`text-sm` to a Button or Badge: League Gothic is condensed and needs its set size.
 - `<Badge variant="success | warning | info | destructive | secondary | outline">` for statuses.

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useParams, useLocation, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Notice, PageTitle, Panel, PinstripeRule, RateLine, SectionLink, UnitTag } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel, PinstripeRule, RateLine, SectionLink, UnitTag } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, postForm, serverMessage } from "@/lib/queryClient";
-import { ArrowLeft } from "lucide-react";
+import TickToContinue from "@/components/tick-to-continue";
 import type { Document, PublicTrailer } from "@shared/schema";
 import { formatPrice, formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
@@ -35,16 +35,6 @@ const LABEL = "block text-[0.9375rem] font-bold leading-snug";
 const FIELD = "md:text-base disabled:bg-secondary disabled:opacity-100";
 const HELP = "text-[0.9375rem] text-muted-foreground";
 const TEXT_LINK = "font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
-
-/** The page's back link, set above the title. */
-function BackToTrailer({ trailerId }: { trailerId?: string }) {
-  return (
-    <Link href={`/trailers/${trailerId}`} className="inline-flex min-h-11 items-center gap-2 text-heading underline-offset-4 hover:underline">
-      <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-      Back to trailer
-    </Link>
-  );
-}
 
 /** The trailer being rented and its price, as a double-bordered plate at the head of the form. */
 function TrailerPlate({ trailer }: { trailer: PublicTrailer }) {
@@ -129,8 +119,8 @@ function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; se
     <div className="border-4 border-maroon bg-card p-1">
       <div className="border border-maroon p-3 sm:p-5">
         <p className="text-[0.9375rem]">
-          <strong className="lettering mb-1.5 block text-[1.625rem] leading-[1.1] text-heading">First payment, based on the listed rate.</strong>{" "}
-          Nothing is charged when you apply. It is due after you are approved and sign the agreement.
+          <strong className="lettering mb-1.5 block text-[1.625rem] leading-[1.1] text-heading">Your first payment</strong>{" "}
+          Based on the listed rate. Nothing is charged when you apply. It is due after you are approved and sign the agreement.
         </p>
         <PinstripeRule className="my-3" />
         <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
@@ -407,7 +397,7 @@ export default function Apply() {
     return (
       <PageShell width="medium" className="max-w-3xl">
         <PageTitle
-          kicker={<BackToTrailer trailerId={trailerId} />}
+          kicker={<BackLink href={`/trailers/${trailerId}`}>Back to trailer</BackLink>}
           title="Confirm Rental Request"
           lead="Your company info is already on file. Confirm to submit."
         />
@@ -431,7 +421,7 @@ export default function Apply() {
           <ServicePlanOptIn id="servicePlanCompany" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
           <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
 
-          <div>
+          <Panel>
             <AgeCheck id="ageConfirmedCompany" checked={ageConfirmed} onChange={setAgeConfirmed} />
             <Button
               variant="rent"
@@ -442,10 +432,11 @@ export default function Apply() {
             >
               {mutation.isPending ? "Submitting..." : "Submit Rental Request"}
             </Button>
+            <TickToContinue ticked={ageConfirmed} />
             <p className={`mt-3 text-center ${HELP}`}>
               Application typically reviewed within 24 hours
             </p>
-          </div>
+          </Panel>
         </div>
       </PageShell>
     );
@@ -454,7 +445,7 @@ export default function Apply() {
   return (
     <PageShell width="medium" className="max-w-3xl">
       <PageTitle
-        kicker={<BackToTrailer trailerId={trailerId} />}
+        kicker={<BackLink href={`/trailers/${trailerId}`}>Back to trailer</BackLink>}
         title="Rental Application"
         lead="Typically reviewed within 24 hours. We'll reach out to your email to confirm."
       />
@@ -617,7 +608,7 @@ export default function Apply() {
         <ServicePlanOptIn id="servicePlan" trailerType={trailer.type} checked={servicePlan} onChange={setServicePlan} />
         <FirstPaymentNote trailer={trailer} servicePlan={servicePlan} />
 
-        <div>
+        <Panel>
           <AgeCheck id="ageConfirmed" checked={ageConfirmed} onChange={setAgeConfirmed} />
           <Button
             type="submit"
@@ -628,7 +619,8 @@ export default function Apply() {
           >
             {mutation.isPending ? "Submitting..." : "Submit Application"}
           </Button>
-        </div>
+          <TickToContinue ticked={ageConfirmed} />
+        </Panel>
       </form>
     </PageShell>
   );

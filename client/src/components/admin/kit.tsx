@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { Link } from "wouter";
-import { ChevronLeft } from "lucide-react";
-import { PageTitle } from "@/components/brand";
+import { COMPANY } from "@shared/constants";
+import { BackLink, PageTitle, UnitTag } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
@@ -33,28 +32,29 @@ export const NATIVE_SELECT = "h-11 w-full border border-input bg-card px-3 text-
 
 interface AdminPageProps {
   title: ReactNode;
+  /** Only on a page inside a section: the sections themselves are in the header. */
   back?: { href: string; label: string };
+  tag?: ReactNode;
   lead?: ReactNode;
   actions?: ReactNode;
   width?: "medium" | "wide";
-  footer?: boolean;
   children: ReactNode;
 }
 
-export function AdminPage({ title, back = { href: "/admin", label: "Admin Portal" }, lead, actions, width = "wide", footer = true, children }: AdminPageProps) {
+export function AdminPage({ title, back, tag, lead, actions, width = "wide", children }: AdminPageProps) {
   return (
-    <PageShell width={width} footer={footer}>
+    <PageShell width={width} footer={false} className="pt-4">
       <PageTitle
         title={title}
+        tag={tag}
         lead={lead}
         actions={actions}
-        kicker={
-          <Link href={back.href} className="inline-flex min-h-11 items-center gap-1 text-primary underline-offset-4 hover:underline md:min-h-0">
-            <ChevronLeft className="h-4 w-4" /> {back.label}
-          </Link>
+        kicker={back && 
+          <BackLink href={back.href}>{back.label}</BackLink>
         }
       />
       {children}
+      <p className="mt-10 border-t border-border pt-3 text-sm text-muted-foreground">© {new Date().getFullYear()} {COMPANY.name}</p>
     </PageShell>
   );
 }
@@ -117,13 +117,33 @@ const RENTAL_STATUS_VARIANT: Record<string, StatusVariant> = {
   cancelled: "destructive",
 };
 
-export function RentalStatusBadge({ status, suffix = "" }: { status: string; suffix?: string }) {
+export function RentalStatusBadge({ status, suffix = "", large }: { status: string; suffix?: string; large?: boolean }) {
   return (
-    <Badge variant={RENTAL_STATUS_VARIANT[status] ?? "secondary"} className="shrink-0">
+    <Badge variant={RENTAL_STATUS_VARIANT[status] ?? "secondary"} className={cn("shrink-0", large && "text-lg")}>
       {RENTAL_STATUS_STYLES[status]?.label ?? status}{suffix}
     </Badge>
   );
 }
+
+/** "general_freight" as "General freight": a stored key the way a person would write it. */
+export function humanize(key: string): string {
+  const words = key.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Outcome of an email, the same on every screen. Skipped means it was never sent, so it asks for a look. */
+export function EmailStatusBadge({ status }: { status: string }) {
+  return <Badge variant={status === "sent" ? "success" : status === "failed" ? "destructive" : "warning"}>{status}</Badge>;
+}
+
+/** The unit's number on its plate, sized for a list row. `label` is as the server names it: "2014 Wabash Dry Van, unit 5821". */
+export function RowUnit({ label }: { label: string }) {
+  const [, unit] = label.split(", unit ");
+  return <UnitTag unit={unit} className="min-w-[70px] self-start text-[1.375rem] [&>span]:text-base" />;
+}
+
+/** The same label without the number the plate already shows. */
+export const withoutUnit = (label: string) => label.split(", unit ")[0];
 
 /** Dated lines of an audit trail. */
 export function AuditList({ entries }: { entries: { id: string; date: string; text: ReactNode }[] }) {

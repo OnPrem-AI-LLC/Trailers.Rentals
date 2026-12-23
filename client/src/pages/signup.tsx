@@ -7,9 +7,10 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import { PageTitle, Panel } from "@/components/brand";
+import { BackLink, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
-import { ArrowLeft } from "lucide-react";
+import NewHere from "@/components/new-here";
+import TickToContinue from "@/components/tick-to-continue";
 import { useQueryClient } from "@tanstack/react-query";
 
 // Form type: body lettering at a size that reads like a printed form.
@@ -75,10 +76,7 @@ export default function Signup() {
     <PageShell width="narrow">
       <PageTitle
         kicker={
-          <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-heading underline-offset-4 hover:underline">
-            <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-            Back to site
-          </Link>
+          <BackLink href="/">Back to site</BackLink>
         }
         title="Create account"
         lead="Follow your application and manage your rental. Use the email you applied with."
@@ -174,6 +172,7 @@ export default function Signup() {
           >
             {loading ? "Creating account..." : "Create Account"}
           </Button>
+          <TickToContinue ticked={ageConfirmed} />
         </form>
       </Panel>
 
@@ -183,6 +182,7 @@ export default function Signup() {
           Sign in
         </Link>
       </p>
+      <NewHere />
     </PageShell>
   );
 }

@@ -8,7 +8,7 @@
 // so copy names both, and the I-81 corridor towns renters drive in from.
 
 import { YARD } from "./constants";
-import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, servicePlanWork } from "./pricing";
+import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, ratesPhrase, servicePlanWork } from "./pricing";
 import type { ListedRate, RentableType } from "./pricing";
 import { formatPrice } from "./trailer-format";
 
@@ -56,12 +56,13 @@ export function townList(): string {
 //
 // The headings, lead and steps of the home page. client/src/pages/home.tsx
 // and homeBody() in server/seo.ts both print these, so a crawler reads the
-// headings a person sees. The H1 is `sign` (the lettered line) then `line`.
+// headings a person sees. `sign` and `line` are the painted sign over it all;
+// the H1 is homeH1(), the sentence under the sign.
 
 export const HOME = {
   sign: "Trailers for rent",
-  line: `Rent a reefer or dry van in ${MARKET.cityState}`,
-  lead: `By the month, no fleet minimum. Reefer trailer and dry van rentals from our yard in ${YARD.cityState}, just off I-81 south of ${MARKET.city}. The price on the listing is the price on the invoice.`,
+  line: "By the month. No fleet minimum.",
+  lead: `Reefer trailer and dry van rentals from our yard in ${YARD.cityState}, just off I-81 south of ${MARKET.city}. The price on the listing is the price on the invoice.`,
   headings: {
     units: "Pick your trailer",
     how: "How renting works",
@@ -82,6 +83,12 @@ export const HOME = {
     },
   ],
 } as const;
+
+/** "Rent a reefer or dry van in Martinsburg, WV. Reefers $1,790 a month, dry vans $1,390, reefer hours included." */
+export function homeH1(rates: ListedRate[]): string {
+  const phrase = ratesPhrase(rates);
+  return `Rent a reefer or dry van in ${MARKET.cityState}. ${phrase ? `${phrase}, reefer hours included.` : "Flat monthly rates, reefer hours included."}`;
+}
 
 // ── Page titles ────────────────────────────────────────────────────────
 

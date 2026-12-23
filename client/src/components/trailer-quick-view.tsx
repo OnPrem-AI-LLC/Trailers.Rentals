@@ -2,11 +2,12 @@ import { Link } from "wouter";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import TrailerGallery from "@/components/trailer-gallery";
-import { RateLine, RentButton, UnitTag } from "@/components/brand";
+import TrailerSpecs from "@/components/trailer-specs";
+import { RentButton, UnitTag } from "@/components/brand";
 import type { PublicTrailer } from "@shared/schema";
-import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
+import { formatTrailerName, formatPrice } from "@/lib/trailer-utils";
 import { formatTrailerAlt } from "@shared/trailer-format";
-import { REEFER_UNIT, SERVICE_PLAN, formatCents, firstPaymentBreakdown, firstPaymentCents } from "@shared/pricing";
+import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 
 interface TrailerQuickViewProps {
   trailer: PublicTrailer | null;
@@ -27,45 +28,21 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
   const name = formatTrailerName(trailer);
   const isReefer = trailer.type === "reefer";
   const specLine = [
-    trailer.unitNumber ? `Unit ${trailer.unitNumber}` : null,
     trailer.vinLast6 ? `VIN ending ${trailer.vinLast6}` : null,
     trailer.location,
   ]
     .filter(Boolean)
     .join(" · ");
 
-  const specs: [string, string | null | undefined][] = [
-    ["Equipment", formatTypeLabel(trailer.type)],
-    ["Year", trailer.year],
-    ["Make", trailer.make],
-    ["Model", trailer.model],
-    ["Unit", trailer.unitNumber],
-    ["VIN ending", trailer.vinLast6],
-    ["Location", trailer.location],
-    ["Monthly rate", `${formatPrice(trailer.priceMonthly)}/month`],
-    ["Reefer unit", isReefer ? REEFER_UNIT : null],
-    [
-      "Reefer engine hours",
-      isReefer ? (trailer.engineHourRate ? `${formatPrice(trailer.engineHourRate)}/hour` : "Included in the rate") : null,
-    ],
-    ["Mileage fees", "None"],
-    [SERVICE_PLAN.name, `Optional, ${formatCents(SERVICE_PLAN.monthlyCents)}/month`],
-    ["Security deposit", `${formatPrice(firstPaymentBreakdown({ monthlyRate: trailer.priceMonthly }).depositCents)}, refundable (one month)`],
-    ["Due before pickup", `${formatPrice(firstPaymentCents({ monthlyRate: trailer.priceMonthly }))}: first month's rent plus deposit`],
-  ];
-
   return (
     <DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-4xl gap-0 overflow-y-auto p-0">
-      <div className="grid min-w-0 md:grid-cols-[1.1fr_1fr]">
-        <div className="min-w-0 border-b border-maroon bg-secondary p-4 md:border-b-0 md:border-r md:p-5">
-          <TrailerGallery key={trailer.id} photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
-        </div>
-
-        <div className="min-w-0 space-y-5 p-4 md:p-6">
-          <DialogHeader className="flex-row items-start gap-3 space-y-0 pr-8 text-left">
+      {/* Price and rent button first; on a wide screen the photos stand beside them. */}
+      <div className="grid min-w-0 md:grid-cols-[1.1fr_1fr] md:grid-rows-[auto_1fr]">
+        <div className="min-w-0 p-4 md:col-start-2 md:px-6 md:pb-0 md:pt-6">
+          <DialogHeader className="min-h-14 flex-row items-start gap-3 space-y-0 pr-9 text-left">
             <UnitTag unit={trailer.unitNumber} />
             <div className="min-w-0">
-              <DialogTitle className="font-label text-[2rem] font-normal leading-[1.05] tracking-[0.02em]">{name}</DialogTitle>
+              <DialogTitle className="font-label text-[1.75rem] font-normal leading-[1.05] tracking-[0.02em] sm:text-[2rem]">{name}</DialogTitle>
               {specLine ? (
                 <DialogDescription className="mt-1 text-sm">{specLine}</DialogDescription>
               ) : (
@@ -74,7 +51,7 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
             </div>
           </DialogHeader>
 
-          <div className="border-y border-maroon py-3">
+          <div className="mt-3 border-y border-maroon py-3">
             <p className="font-display text-[2.75rem] leading-tight">
               {formatPrice(trailer.priceMonthly)} <span className="font-label text-[1.75rem] text-heading">a month</span>
             </p>
@@ -85,25 +62,22 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
                   : "Reefer engine hours included"}
               </p>
             )}
-            <p className="mt-1 text-sm text-muted-foreground">
-              No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
-            </p>
             <RentButton href={`/apply/${trailer.id}`} size="xl" className="mt-3 w-full">Rent this trailer</RentButton>
             <p className="mt-2 text-center text-sm text-muted-foreground">Application typically reviewed within 24 hours</p>
           </div>
+        </div>
 
+        <div className="min-w-0 border-y border-maroon bg-secondary p-4 md:col-start-1 md:row-span-2 md:row-start-1 md:border-y-0 md:border-r md:p-5">
+          <TrailerGallery key={trailer.id} photos={trailer.photos} name={formatTrailerAlt(trailer)} type={trailer.type} />
+        </div>
+
+        <div className="min-w-0 space-y-5 p-4 md:col-start-2 md:p-6 md:pt-4">
+          <p className="text-sm text-muted-foreground">
+            No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
+          </p>
           {trailer.description && <p className="leading-relaxed">{trailer.description}</p>}
 
-          <div>
-            <h4 className="lettering border-b-[3px] border-maroon pb-1.5 text-2xl">Specifications</h4>
-            <dl className="mt-1 text-[0.9375rem]">
-              {specs
-                .filter((row): row is [string, string] => !!row[1])
-                .map(([label, value]) => (
-                  <RateLine key={label} label={label}>{value}</RateLine>
-                ))}
-            </dl>
-          </div>
+          <TrailerSpecs trailer={trailer} as="h4" />
 
           {trailer.features.length > 0 && (
             <div>

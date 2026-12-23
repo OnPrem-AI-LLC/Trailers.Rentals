@@ -6,9 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
-import { PageTitle, Panel, SectionLink } from "@/components/brand";
+import { BackLink, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
-import { ArrowLeft } from "lucide-react";
+import NewHere from "@/components/new-here";
 import { afterLoginPath } from "@shared/login-redirect";
 
 // Form type: body lettering at a size that reads like a printed form.
@@ -58,13 +58,10 @@ export default function Login() {
     <PageShell width="narrow">
       <PageTitle
         kicker={
-          <Link href="/" className="inline-flex min-h-11 items-center gap-2 text-heading underline-offset-4 hover:underline">
-            <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-            Back to site
-          </Link>
+          <BackLink href="/">Back to site</BackLink>
         }
         title="Sign in"
-        lead="Access your rental account or admin portal"
+        lead="Sign in to your rental account"
       />
 
       <Panel>
@@ -112,7 +109,9 @@ export default function Login() {
         </form>
       </Panel>
 
-      <div className="mt-4 space-y-1 text-center">
+      <NewHere />
+
+      <div className="mt-3 text-center">
         <p>
           <a href="/forgot-password" className={`inline-flex min-h-11 items-center ${TEXT_LINK}`}>
             Forgot your password?
@@ -123,13 +122,6 @@ export default function Login() {
           <Link href="/signup" className={`inline-flex min-h-11 items-center ${TEXT_LINK}`}>
             Create one
           </Link>
-        </p>
-        <p>
-          New here?{" "}
-          <SectionLink href="/#trailers" className={TEXT_LINK}>
-            Choose a trailer and apply
-          </SectionLink>
-          . You do not need an account to apply.
         </p>
       </div>
     </PageShell>

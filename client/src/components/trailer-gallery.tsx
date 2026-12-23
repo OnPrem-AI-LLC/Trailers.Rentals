@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Thermometer, Package, ChevronLeft, ChevronRight } from "lucide-react";
+import FleetPhoto from "@/components/fleet-photo";
 import type { TrailerPhoto } from "@shared/schema";
 import { isRepresentativePhoto, REPRESENTATIVE_PHOTO_NOTE } from "@shared/trailer-format";
 
@@ -26,7 +27,7 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
     <div className="space-y-3">
       <div className="relative aspect-[4/3] border-4 border-maroon bg-secondary overflow-hidden group">
         {active ? (
-          <img src={active.url} alt={name} className="w-full h-full object-cover" />
+          <FleetPhoto src={active.url} alt={name} className="h-full w-full" />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-muted-foreground">
             {type === "reefer" ? <Thermometer className="w-12 h-12" /> : <Package className="w-12 h-12" />}
@@ -63,18 +64,18 @@ export default function TrailerGallery({ photos, name, type }: TrailerGalleryPro
       )}
 
       {sorted.length > 1 && (
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className="flex gap-2 overflow-x-auto pb-1 sm:grid sm:grid-cols-6 sm:overflow-visible sm:pb-0">
           {sorted.map((photo, i) => (
             <button
               key={photo.id}
               type="button"
               onClick={() => setActiveIdx(i)}
               aria-current={i === activeIdx}
-              className={`aspect-square overflow-hidden border-[3px] ${
+              className={`aspect-square w-[4.5rem] shrink-0 overflow-hidden border-[3px] sm:w-auto ${
                 i === activeIdx ? "border-primary" : "border-border hover:border-brass"
               }`}
             >
-              <img src={photo.url} alt={`${name}, view ${i + 1}`} className="w-full h-full object-cover" />
+              <FleetPhoto src={photo.url} alt={`${name}, view ${i + 1}`} className="h-full w-full" />
             </button>
           ))}
         </div>

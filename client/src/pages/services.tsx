@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Band, PageTitle, PricePlate, RentButton, SectionHeading, SectionLink } from "@/components/brand";
@@ -15,7 +14,6 @@ const TRAILER_TYPES = [
     landing: LANDINGS.reefer,
     photo: { src: "/attached_assets/5213/5213-1.jpg", alt: "Reefer 5213, Deluxe Logistics Inc. lettered on its side", caption: "Reefer 5213" },
     name: "Refrigerated (Reefer) Trailers",
-    tagline: "Temperature-controlled freight, all year long.",
     rate: REEFER_RATE,
     rateNote: "Engine hours included.",
     description:
@@ -34,7 +32,6 @@ const TRAILER_TYPES = [
     landing: LANDINGS.dry_van,
     photo: { src: "/attached_assets/5821/5821-2.jpg", alt: "Dry van 5821, a white 53-foot van trailer", caption: "Dry van 5821" },
     name: "Dry Van Trailers",
-    tagline: "The workhorse of freight — ready when you are.",
     rate: DRY_VAN_RATE,
     rateNote: "Unlimited miles.",
     description:
@@ -97,36 +94,39 @@ export default function ServicesPage() {
           kicker="Equipment & Services"
           title="The right trailer for your load."
           lead={<>Reefers {REEFER_RATE} a month. Dry vans {DRY_VAN_RATE}. Flat. Reefer hours included. No mileage fees. No BS.</>}
-          actions={TRAILER_TYPES.map(({ id, landing }) => (
-            <Button key={id} asChild variant="outline"><a href={`#${id}`}>{landing.nav}</a></Button>
-          ))}
         />
+        {/* The two rates, each with its rent button, before anything to read. */}
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-6">
+          {TRAILER_TYPES.map(({ id, landing, rate, rateNote }) => (
+            <PricePlate
+              key={id}
+              as="p"
+              label={landing.nouns}
+              price={rate}
+              per="a month, flat"
+              note={rateNote}
+              action={<RentButton href={landing.path} className="w-full px-1 text-[1.4375rem] tracking-[0.03em] sm:text-[1.8125rem] sm:tracking-wider">{landing.cta}</RentButton>}
+            />
+          ))}
+        </div>
       </div>
 
       {/* Trailer types */}
-      {TRAILER_TYPES.map(({ id, landing, photo, name, tagline, rate, rateNote, description, specs, useCases }, idx) => (
+      {TRAILER_TYPES.map(({ id, landing, photo, name, description, specs, useCases }, idx) => (
         <section key={id} id={id} className={`border-t-[5px] border-maroon ${idx % 2 === 0 ? "bg-secondary" : ""}`}>
           <div className={`${column} grid items-start gap-x-10 gap-y-6 pb-10 pt-7 ${idx % 2 === 0 ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]" : "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"}`}>
-            <div className={`grid gap-4 sm:max-lg:grid-cols-2 ${idx % 2 === 1 ? "lg:order-2" : ""}`}>
+            <div className={`min-w-0 ${idx % 2 === 1 ? "lg:order-2" : ""}`}>
               <figure className="flex flex-col bg-maroon p-1.5 sm:p-2">
                 <div className="flex-1 bg-cream p-1 sm:p-[7px]">
                   <img src={photo.src} alt={photo.alt} loading="lazy" className="block aspect-[4/3] h-full w-full object-cover object-[50%_35%]" />
                 </div>
                 <figcaption className="lettering px-1 pb-1 pt-2.5 text-center text-[1.375rem] text-cream">{photo.caption}</figcaption>
               </figure>
-              <PricePlate
-                as="p"
-                label={landing.nouns}
-                price={rate}
-                per="a month, flat"
-                note={rateNote}
-                action={<RentButton href={landing.path} size="xl" className="w-full">{landing.cta}</RentButton>}
-              />
+              <RentButton href={landing.path} size="xl" className="mt-3 w-full">{landing.cta}</RentButton>
             </div>
 
             <div className="min-w-0">
-              <p className="lettering text-[1.625rem] !leading-[1.1] text-heading">{name}</p>
-              <h2 className="mt-1.5 text-[clamp(1.5rem,3.2vw,2.125rem)] leading-[1.15]">{tagline}</h2>
+              <h2 className="text-[clamp(1.375rem,3.2vw,2.125rem)] uppercase leading-[1.15]">{name}</h2>
               <p className="mt-3 text-[1.0625rem] leading-relaxed">{description}</p>
               <div className="mt-6 grid gap-x-8 gap-y-6 sm:grid-cols-2">
                 <Sheet title="Specifications" items={specs} />
@@ -146,10 +146,6 @@ export default function ServicesPage() {
           <SectionHeading title="One flat rate. One invoice. No surprises." />
           <div className="mx-auto max-w-3xl">
             <DashList items={WHY_LIST} />
-            <div className="mt-5 flex flex-wrap gap-3">
-              <Button asChild><SectionLink href="/#trailers">Browse Inventory</SectionLink></Button>
-              <Button asChild variant="outline"><SectionLink href="/#contact">Contact Us</SectionLink></Button>
-            </div>
           </div>
         </div>
       </section>

@@ -5,7 +5,7 @@ const TONES = {
   success: "border-success bg-success-soft text-success",
   warning: "border-warning bg-warning-soft text-warning",
   danger: "border-destructive bg-danger-soft text-destructive",
-  info: "border-info bg-info-soft text-info",
+  info: "border-maroon bg-secondary text-heading",
   plain: "border-input bg-secondary text-foreground",
 };
 

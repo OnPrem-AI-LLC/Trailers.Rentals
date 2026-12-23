@@ -70,6 +70,10 @@ export default function AdminContactsPage() {
 
   const newCount = contacts.filter((c) => c.status === "new").length;
 
+  // Unanswered first, then the newest.
+  const sorted = [...contacts].sort((a, b) =>
+    Number(b.status === "new") - Number(a.status === "new") || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
   return (
     <AdminPage
       title="Contact Inquiries"
@@ -98,8 +102,8 @@ export default function AdminContactsPage() {
         <EmptyState title="No contact inquiries yet." />
       ) : (
         <div className={RULED}>
-          {contacts.map((contact) => (
-            <div key={contact.id}>
+          {sorted.map((contact) => (
+            <div key={contact.id} className={contact.status === "new" ? "border-l-8 border-l-maroon" : ""}>
               {/* Summary row */}
               <button
                 className="flex w-full items-start gap-4 px-4 py-3 text-left hover:bg-secondary focus-visible:-outline-offset-2"
@@ -111,7 +115,9 @@ export default function AdminContactsPage() {
                     <span className="font-bold">{contact.name}</span>
                     <Badge variant={STATUS_VARIANT[contact.status] ?? "secondary"}>{STATUS_LABELS[contact.status]}</Badge>
                   </div>
-                  <p className="truncate text-sm">{contact.subject}</p>
+                  <p className="truncate text-sm font-semibold">{contact.subject}</p>
+                  <p className="truncate text-sm text-muted-foreground">{contact.message}</p>
+                  <p className="truncate text-[0.8125rem]">{[contact.email, contact.phone].filter(Boolean).join(" · ")}</p>
                 </div>
                 <span className="shrink-0 text-[0.8125rem] text-muted-foreground">{new Date(contact.createdAt).toLocaleDateString()}</span>
               </button>

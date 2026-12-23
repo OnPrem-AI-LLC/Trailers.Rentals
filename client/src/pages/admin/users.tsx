@@ -3,7 +3,7 @@ import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { Panel } from "@/components/brand";
-import { AdminPage, DANGER_OUTLINE, SUCCESS_OUTLINE } from "@/components/admin/kit";
+import { AdminPage, SUCCESS_OUTLINE } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -93,7 +93,7 @@ export default function AdminUsersPage() {
       <Button
         size="sm"
         variant="outline"
-        className={stops ? DANGER_OUTLINE : SUCCESS_OUTLINE}
+        className={stops ? "" : SUCCESS_OUTLINE}
         disabled={accountMut.isPending}
         onClick={() => accountMut.mutate(u)}
       >
@@ -118,20 +118,24 @@ export default function AdminUsersPage() {
           Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="my-3 h-10" />)
         ) : list.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">{empty}</p>
-        ) : list.map((u) => (
-          <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-            <div className="min-w-0 flex-1 basis-56">
+        ) : list.map((u) => {
+          const name = `${u.firstName ?? ""} ${u.lastName ?? ""}`.trim();
+          return (
+          <div key={u.id} className="flex items-center gap-x-4 py-3">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold">{u.firstName} {u.lastName}</span>
+                <span className="break-all font-bold">{name || u.email}</span>
                 {u.id === currentUser?.id && <Badge>You</Badge>}
                 {!u.isActive && <Badge variant={u.invited ? "warning" : "destructive"}>{u.invited ? "Invited" : "Inactive"}</Badge>}
               </div>
-              <p className="mt-0.5 break-all text-sm text-muted-foreground">{u.email}</p>
+              <p className="mt-0.5 break-all text-sm text-muted-foreground">
+                {name && `${u.email} · `}<span className="whitespace-nowrap">Added {new Date(u.createdAt).toLocaleDateString()}</span>
+              </p>
             </div>
-            <span className="text-[0.8125rem] text-muted-foreground">Added {new Date(u.createdAt).toLocaleDateString()}</span>
             {u.id !== currentUser?.id && accountButton(u)}
           </div>
-        ))}
+          );
+        })}
       </div>
     </Panel>
   );

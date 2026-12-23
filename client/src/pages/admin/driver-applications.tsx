@@ -180,7 +180,7 @@ export default function AdminDriverApplications() {
   } : { all: 0, pending: 0, interview: 0, hired: 0 };
 
   return (
-    <AdminPage title="Driver Applications" lead="Review and manage driver applications" footer={false}>
+    <AdminPage title="Driver Applications" lead="Review and manage driver applications">
       <FilterRow
         label="Filter by status"
         options={[

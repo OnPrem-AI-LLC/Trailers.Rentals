@@ -17,20 +17,21 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   AlertCircle, Calendar, CheckCircle, ChevronDown, ChevronUp, Clock, CreditCard, Download, ExternalLink,
-  FileCheck, Loader2, LogOut, Mail, MapPin, MessageSquare, Receipt, Send, Shield, Trash2, Upload,
+  FileCheck, Loader2, Mail, MapPin, MessageSquare, Phone, Receipt, Send, Shield, Trash2, Upload,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Notice, PageTitle, Panel, RateLine, SectionHeading } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
+import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
 import RenterProgressCard, { NextActionButton } from "@/components/renter-progress-card";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
-import { COMPANY } from "@shared/constants";
-import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial, renewalTerms } from "@shared/renewal";
+import { COMPANY, PHONE_HREF } from "@shared/constants";
+import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial } from "@shared/renewal";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
 import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
 import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
-import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterState } from "@shared/renter-progress";
+import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface ApplicationTrailer {
@@ -301,16 +302,19 @@ function planNote(cents: number): string {
   return cents > 0 ? ` + ${formatCents(cents)} ${SERVICE_PLAN.name}` : "";
 }
 
-function ApplicationCard({ app, state, rental, currentUserId, onSubmitDocuments, submitting }: {
+function ApplicationCard({ app, state, rental, current, currentUserId, onSubmitDocuments, submitting }: {
   app: DashboardApplication;
   state: RenterState;
   /** The rental that came of this application, if there is one. */
   rental: DashboardRental | undefined;
+  /** What the card at the top of the page already says; it is not said twice. */
+  current: RenterProgress;
   currentUserId: string;
   onSubmitDocuments: () => void;
   submitting: boolean;
 }) {
   const next = rental ? rentalStage(rental) : applicationStage(app, state);
+  const saidAbove = next.text === current.text;
   const [notesOpen, setNotesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const status = APP_STATUS[app.status] ?? { label: app.status, variant: "secondary" as const, icon: null };
@@ -358,10 +362,10 @@ function ApplicationCard({ app, state, rental, currentUserId, onSubmitDocuments,
       {app.status === "needs_info" && (
         <Notice tone="info">
           {next.text} {app.replyPath ? "The correspondence below has the details." : "We have your answer."}
-          {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
+          {next.action && !saidAbove && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
         </Notice>
       )}
-      {app.status === "approved" && (
+      {app.status === "approved" && !saidAbove && (
         <Notice tone="success">
           {next.text}
           {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
@@ -445,21 +449,18 @@ function MonthlyBillingSetup({ rental }: { rental: DashboardRental }) {
     <div className="mt-4 space-y-3 border border-input bg-background p-4">
       <h4 className="lettering text-2xl font-normal">Monthly billing</h4>
       {/* Terms at normal size and colour so the consent is conspicuous, not fine print */}
-      <p className="leading-relaxed">
-        <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(rental.monthlyRate, servicePlanCents(rental))}
-      </p>
-      <p className="font-bold">
+      <RenewalTerms monthlyRate={rental.monthlyRate} servicePlanMonthly={servicePlanCents(rental)}>
         {trial.kind === "none"
           ? `The days covered by your first payment have passed, so the first monthly charge of ${total} is made when you set up billing.`
           : `Nothing is charged today. Your first monthly charge of ${total} is on ${formatEndDate(trial.firstChargeAt.toISOString())}.`}
-      </p>
+      </RenewalTerms>
       <div className="flex items-start gap-3">
         <Checkbox id={checkboxId} checked={agreed} onCheckedChange={v => setAgreed(v === true)} className="mt-3" />
         <label htmlFor={checkboxId} className="flex min-h-11 cursor-pointer items-center font-bold leading-snug">
           I agree to these automatic renewal terms
         </label>
       </div>
-      <Button variant="outline" disabled={!agreed || starting} onClick={start}>
+      <Button className="w-full sm:w-auto" disabled={!agreed || starting} onClick={start}>
         {starting ? <Loader2 className="animate-spin" /> : <CreditCard />} Set Up Monthly Billing
       </Button>
     </div>
@@ -551,7 +552,7 @@ function MonthlyBillingEnded({ rental }: { rental: DashboardRental }) {
 }
 
 export default function Dashboard() {
-  const { user, isLoading: authLoading, logout } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -720,6 +721,9 @@ export default function Dashboard() {
     applications: applications.filter(a => !a.archivedAt),
     rentals,
   };
+  const progress = renterProgress(renterState);
+  // Once a rental has its agreement, the documents no longer lead to one.
+  const agreementComing = !rentals.some(r => r.status !== "cancelled" && r.status !== "completed");
   const documentActions = { onSubmitDocuments: () => submitDocsMut.mutate(), submitting: submitDocsMut.isPending };
 
   return (
@@ -728,11 +732,6 @@ export default function Dashboard() {
       <PageTitle
         title={<>Welcome back, {user.firstName}</>}
         lead={user.email}
-        actions={
-          <Button variant="ghost" className="px-0 sm:px-4" onClick={() => logout().then(() => navigate("/"))}>
-            <LogOut /> Sign out
-          </Button>
-        }
       />
 
       {/* Nothing is shown until the email is confirmed: see /api/dashboard */}
@@ -747,7 +746,7 @@ export default function Dashboard() {
         </Notice>
       )}
 
-      {dashData?.emailVerified && <RenterProgressCard progress={renterProgress(renterState)} {...documentActions} />}
+      {dashData?.emailVerified && <RenterProgressCard progress={progress} {...documentActions} />}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
         {/* Left column */}
@@ -778,7 +777,7 @@ export default function Dashboard() {
               ) : (
                 <div className="space-y-4">
                   {applications.map(app => (
-                    <ApplicationCard key={app.id} app={app} state={renterState} rental={rentalOf(app.id, rentals)} currentUserId={user.id} {...documentActions} />
+                    <ApplicationCard key={app.id} app={app} state={renterState} current={progress} rental={rentalOf(app.id, rentals)} currentUserId={user.id} {...documentActions} />
                   ))}
                 </div>
               )}
@@ -818,14 +817,14 @@ export default function Dashboard() {
                         </UnitHeading>
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                       </div>
-                      {/* Outlined: the next-step card at the top of the page holds the one solid button. */}
+                      {/* What the next-step card at the top of the page asks for is not repeated here. */}
                       <div className="flex flex-wrap gap-2">
-                        {canBeSigned(rental) && (
+                        {canBeSigned(rental) && progress.action?.to !== `/agreement/${rental.id}` && (
                           <Button variant="outline" onClick={() => navigate(`/agreement/${rental.id}`)}>
                             {needsNewSignature(rental) ? "Sign Updated Agreement" : "Sign Agreement"}
                           </Button>
                         )}
-                        {rental.status === "pending_payment" && !rental.depositPaid && (
+                        {rental.status === "pending_payment" && !rental.depositPaid && progress.action?.to !== `/dashboard/payment/${rental.id}` && (
                           <Button variant="outline" onClick={() => startDepositPayment(rental.id)}>
                             Make First Payment
                           </Button>
@@ -890,6 +889,7 @@ export default function Dashboard() {
                             {isRequired(key) && !hasDoc && (
                               <span className="ml-1 text-sm font-semibold text-destructive">*required</span>
                             )}
+                            {!isRequired(key) && <span className="ml-1 text-sm text-muted-foreground">(optional)</span>}
                           </div>
                         </div>
                         <input
@@ -943,7 +943,7 @@ export default function Dashboard() {
               if (status === "submitted") {
                 return (
                   <Notice tone="info" className="mt-4">
-                    Submitted for review. The next email from us is your rental agreement to sign. To change a document, upload a new file and submit again.
+                    Submitted for review. {agreementComing && "The next email from us is your rental agreement to sign. "}To change a document, upload a new file and submit again.
                   </Notice>
                 );
               }
@@ -990,6 +990,11 @@ export default function Dashboard() {
           {/* Support */}
           <Panel title="Need Help?">
             <p className="mb-1 text-[0.9375rem]">Contact Deluxe Logistics for questions about your rental, documents, or payments.</p>
+            {PHONE_HREF && (
+              <p>
+                <a href={PHONE_HREF} className={`${textButton} gap-1.5 text-xl`}><Phone className="h-5 w-5" /> {COMPANY.phone}</a>
+              </p>
+            )}
             <a href={`mailto:${COMPANY.email}`} className={`${textButton} gap-1.5`}>
               <Mail className="h-4 w-4" /> {COMPANY.email}
             </a>

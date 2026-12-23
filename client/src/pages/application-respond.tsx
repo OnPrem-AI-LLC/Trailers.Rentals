@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Notice, PageTitle, Panel } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { ArrowLeft } from "lucide-react";
 import type { RentalApplication } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 
@@ -115,10 +114,7 @@ export default function ApplicationRespond() {
       <PageTitle
         kicker={
           <>
-            <Link href="/" className="flex min-h-11 w-fit items-center gap-2 text-heading underline-offset-4 hover:underline">
-              <ArrowLeft aria-hidden="true" className="h-5 w-5" />
-              Back to homepage
-            </Link>
+            <BackLink href="/">Back to homepage</BackLink>
             <span className="badge-rented mt-1">Follow-up Required</span>
           </>
         }

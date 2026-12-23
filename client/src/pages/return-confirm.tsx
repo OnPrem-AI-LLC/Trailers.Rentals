@@ -7,7 +7,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import UnitHeading from "@/components/unit-heading";
-import { PageTitle, Panel, RateLine } from "@/components/brand";
+import { BackLink, PageTitle, Panel, RateLine } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 
 interface ReturnInfo {
@@ -59,8 +59,8 @@ export default function ReturnConfirmPage() {
   const trailerLabel = data?.trailerName ?? "Trailer";
 
   return (
-    <PageShell width="narrow" footer={false}>
-      <PageTitle title="Trailer Return Confirmation" />
+    <PageShell width="narrow">
+      <PageTitle kicker={user && <BackLink href="/dashboard">Back to dashboard</BackLink>} title="Return Your Trailer" />
 
       <Panel>
         {isLoading && (
@@ -80,9 +80,7 @@ export default function ReturnConfirmPage() {
 
         {data && !confirmed && (
           <>
-            <p className="lettering mb-2 text-xl text-muted-foreground">Return check-in</p>
-            <h2 className="mb-2 text-2xl leading-tight">Returning the trailer?</h2>
-            <p className="mb-5">Confirm you have returned the trailer to Deluxe Logistics.</p>
+            <p className="mb-5 text-[1.0625rem] font-semibold">Confirm you have returned the trailer to Deluxe Logistics.</p>
 
             <div className="mb-5 border-y border-brass py-4">
               <UnitHeading label={trailerLabel} />
@@ -138,9 +136,6 @@ export default function ReturnConfirmPage() {
         )}
       </Panel>
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">
-        © {new Date().getFullYear()} Deluxe Logistics Inc. · No Mileage Fees · No BS Fees
-      </p>
     </PageShell>
   );
 }

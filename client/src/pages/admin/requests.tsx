@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import { AdminPage, EmptyState, FilterRow, RULED, type StatusVariant } from "@/components/admin/kit";
+import { AdminPage, EmptyState, FilterRow, RULED, type StatusVariant, RowUnit, humanize, withoutUnit } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -112,7 +112,6 @@ export default function AdminRequests() {
   return (
     <AdminPage
       title={showArchived ? "Archived Applications" : "Rental Applications"}
-      footer={false}
       actions={
         <Button variant="outline" size="sm" onClick={() => setShowArchived((v) => !v)}>
           <Archive /> {showArchived ? "Show Current" : "Show Archived"}
@@ -131,7 +130,7 @@ export default function AdminRequests() {
         <div className="relative min-w-[200px] flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search by company, DOT, email, or MC number..."
+            placeholder="Search company, DOT, MC, email"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
@@ -156,8 +155,9 @@ export default function AdminRequests() {
             <Link
               key={app.id}
               href={`/admin/requests/${app.id}`}
-              className="group flex items-center gap-4 px-4 py-3 hover:bg-secondary focus-visible:-outline-offset-2"
+              className="group flex items-center gap-3 px-3 py-3 sm:gap-4 sm:px-4 hover:bg-secondary focus-visible:-outline-offset-2"
             >
+              {app.trailerName && <RowUnit label={app.trailerName} />}
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="min-w-0 break-words text-base font-bold">{app.companyName}</span>
@@ -171,16 +171,16 @@ export default function AdminRequests() {
                 </div>
                 {app.trailerName && (
                   <p className="mt-0.5 text-sm font-semibold text-primary">
-                    {app.trailerName}
+                    {withoutUnit(app.trailerName)}
                     {app.trailerVin && <span className="font-medium text-muted-foreground">, VIN {app.trailerVin}</span>}
                   </p>
                 )}
                 <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">
-                  Submitted {formatDate(app.createdAt)} · Use: {app.intendedUse}
+                  Submitted {formatDate(app.createdAt)} · Use: {humanize(app.intendedUse)}
                 </p>
               </div>
-              <span className="lettering hidden shrink-0 items-center gap-1 text-lg text-primary underline-offset-4 group-hover:underline sm:flex">
-                Review <ChevronRight className="h-4 w-4" />
+              <span className="lettering flex shrink-0 items-center gap-1 text-lg text-primary underline-offset-4 group-hover:underline">
+                <span className="max-sm:sr-only">Review</span> <ChevronRight className="h-5 w-5" />
               </span>
             </Link>
           ))}

@@ -8,7 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import UnitHeading from "@/components/unit-heading";
-import { PageTitle, Panel, RateLine } from "@/components/brand";
+import { BackLink, PageTitle, Panel, RateLine } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 
 interface PhotoItem {
@@ -140,8 +140,8 @@ export default function PickupConfirmPage() {
   };
 
   return (
-    <PageShell width="narrow" footer={false}>
-      <PageTitle title="Trailer Check-in" />
+    <PageShell width="narrow">
+      <PageTitle kicker={user && <BackLink href="/dashboard">Back to dashboard</BackLink>} title="Trailer Check-in" />
 
       <Panel>
         {isLoading && (
@@ -192,7 +192,7 @@ export default function PickupConfirmPage() {
               {STEP_LABELS.map((label, i) => (
                 <li key={i} aria-current={i === step ? "step" : undefined} className="min-w-0 flex-1">
                   <div className={`h-3 border border-maroon ${i < step ? "bg-maroon" : i === step ? "bg-gold" : ""}`} />
-                  <span className={`mt-1.5 block text-center text-[0.8125rem] leading-tight ${i <= step ? "font-bold text-heading" : "text-muted-foreground"}`}>
+                  <span className={`lettering mt-1.5 block text-center text-lg !leading-[1.05] ${i <= step ? "text-heading" : "text-muted-foreground"}`}>
                     {label}
                   </span>
                 </li>
@@ -380,9 +380,6 @@ export default function PickupConfirmPage() {
         )}
       </Panel>
 
-      <p className="mt-6 text-center text-sm text-muted-foreground">
-        © {new Date().getFullYear()} Deluxe Logistics Inc. · No Mileage Fees · No BS Fees
-      </p>
     </PageShell>
   );
 }

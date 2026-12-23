@@ -10,3 +10,5 @@ export { Panel } from "./panel";
 export { LogoPlate } from "./logo-plate";
 export { PageTitle } from "./page-title";
 export { Notice } from "./notice";
+export { BackLink } from "./back-link";
+export { CallTheYard } from "./call-the-yard";

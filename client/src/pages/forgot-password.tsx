@@ -7,7 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
-import { Notice, PageTitle, Panel } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -19,7 +19,6 @@ type FormValues = z.infer<typeof schema>;
 
 // Form type: body lettering at a size that reads like a printed form.
 const LABEL = "block text-[0.9375rem] font-bold leading-snug";
-const TEXT_LINK = "font-bold text-primary underline underline-offset-[3px] hover:decoration-2";
 
 export default function ForgotPasswordPage() {
   const { toast } = useToast();
@@ -41,7 +40,7 @@ export default function ForgotPasswordPage() {
 
   return (
     <PageShell width="narrow">
-      <PageTitle title="Reset your password" lead="Enter your email address and we'll send you a link to reset your password." />
+      <PageTitle kicker={<BackLink href="/login">Back to login</BackLink>} title="Reset your password" lead="Enter your email address and we'll send you a link to reset your password." />
 
       <Panel>
         {sent ? (
@@ -72,11 +71,6 @@ export default function ForgotPasswordPage() {
               <Button type="submit" size="lg" className="w-full px-4" disabled={mutation.isPending}>
                 {mutation.isPending ? "Sending…" : "Send reset link"}
               </Button>
-              <div className="text-center">
-                <Link href="/login" className={`inline-flex min-h-11 items-center ${TEXT_LINK}`}>
-                  Back to login
-                </Link>
-              </div>
             </form>
           </Form>
         )}

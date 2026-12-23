@@ -1,6 +1,7 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -11,8 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
-import { Band, Panel, PinstripeRule, PricePlate, RateLine, RentButton, SectionHeading } from "@/components/brand";
-import TrailerCard from "@/components/trailer-card";
+import { Band, CallTheYard, Panel, PinstripeRule, PricePlate, RentButton, SectionHeading } from "@/components/brand";
+import TrailerGrid, { TrailerGridSkeleton } from "@/components/trailer-grid";
 import TrailerQuickView from "@/components/trailer-quick-view";
 import { Star } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,11 +21,11 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { formatTypeLabel, formatPrice } from "@/lib/trailer-utils";
 import type { PublicTrailer, Testimonial } from "@shared/schema";
-import { COMPANY, YARD } from "@shared/constants";
+import { COMPANY, PHONE_HREF, YARD } from "@shared/constants";
 import { FAQ } from "@shared/faq";
 import { FIRST_PAYMENT_RULE, NEVER_BILLED, RATE_INCLUDES, RATE_LABELS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
-import type { RentableType } from "@shared/pricing";
-import { HOME, LANDINGS, LANDING_LIST, SERVICE_AREA, homeTitle } from "@shared/seo";
+import type { ListedRate, RentableType } from "@shared/pricing";
+import { HOME, LANDINGS, LANDING_LIST, SERVICE_AREA, homeH1, homeTitle } from "@shared/seo";
 import { scrollToHash } from "@/lib/scroll-to-hash";
 import { usePageTitle } from "@/hooks/use-page-title";
 
@@ -78,7 +79,7 @@ function LetteredSign() {
     </>
   );
   return (
-    <svg viewBox="0 0 694 76" aria-hidden="true" className="block h-auto w-full overflow-visible">
+    <svg viewBox="0 0 694 76" role="img" aria-label={HOME.sign} className="block h-auto w-full overflow-visible">
       <g style={LETTERED} className="fill-brass">{words(5, 4)}</g>
       <g style={LETTERED} className="fill-maroon stroke-background" strokeWidth={4} paintOrder="stroke">{words(0, 0)}</g>
       <text x={386} y={58} textLength={86} lengthAdjust="spacingAndGlyphs" style={{ fontFamily: "var(--font-script)", fontSize: 68 }} className="fill-maroon">for</text>
@@ -114,6 +115,24 @@ function DashList({ items }: { items: readonly string[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** "Reefers $1,790 a month. Dry vans $1,390. That's the whole bill." */
+function wholeBill(rates: ListedRate[]): string {
+  return rates.length
+    ? `${rates.map((r, i) => `${r.plural} ${formatPrice(r.cents)}${i === 0 ? " a month" : ""}.`).join(" ")} That's the whole bill.`
+    : "One flat rate per trailer. That's the whole bill.";
+}
+
+/** "Rent a reefer", "Rent a dry van": links to the two rental pages. */
+function RentalLinks({ className = "" }: { className?: string }) {
+  return (
+    <p className={`flex flex-wrap justify-center gap-x-8 ${className}`}>
+      {LANDING_LIST.map((l) => (
+        <Link key={l.path} href={l.path} className="inline-flex min-h-11 items-center font-bold text-primary underline underline-offset-4 hover:decoration-2">{l.cta}</Link>
+      ))}
+    </p>
   );
 }
 
@@ -155,7 +174,11 @@ export default function Home() {
   // Filter options come from what is actually listed, so a type with no units
   // (or a single location) never shows up as a dead choice.
   const types = useMemo(
-    () => Array.from(new Set(allAvailable.map((t) => t.type))).sort(),
+    () => {
+      // Reefers, then dry vans, as everywhere else on the page.
+      const place = (t: string) => { const i = RATE_LABELS.findIndex((l) => l.type === t); return i < 0 ? RATE_LABELS.length : i; };
+      return Array.from(new Set(allAvailable.map((t) => t.type))).sort((a, b) => place(a) - place(b) || a.localeCompare(b));
+    },
     [allAvailable],
   );
 
@@ -172,9 +195,13 @@ export default function Home() {
     });
   }, [allAvailable, filterType, filterLocation]);
 
-  // Arriving from another page at /#trailers: the section exists only now.
+  // Arriving from another page at /#trailers: the section exists only now. Once
+  // the list has loaded the page is longer, so go there again, unless the
+  // visitor has started scrolling in the meantime.
+  const arrivedAt = useRef<number | null>(null);
   useEffect(() => {
-    scrollToHash();
+    if (arrivedAt.current !== null && Math.abs(window.scrollY - arrivedAt.current) > 2) return;
+    if (scrollToHash("instant")) arrivedAt.current = window.scrollY;
   }, [isLoading]);
 
   const filtered = filterType !== "all" || filterLocation !== "all";
@@ -202,21 +229,25 @@ export default function Home() {
 
       <main className="flex-1">
       {/* ── Hero: the sign, the two rates, the trailer ───────────── */}
-      <section className={`${column} grid gap-x-8 gap-y-3.5 pb-6 pt-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]`}>
+      <section className={`${column} grid gap-x-8 gap-y-3.5 pb-6 pt-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]`}>
         <div className="min-w-0">
           <PinstripeRule />
-          <h1 className="mb-0 mt-2.5">
-            <span className="sr-only">{HOME.sign}. </span>
+          <div className="mt-2.5">
             <LetteredSign />
-            <span className="mt-2 flex items-center justify-center gap-2 sm:gap-2.5">
-              <PinstripeRule className="min-w-2 flex-1 max-sm:hidden" />
+            <p className="mt-2 flex items-center justify-center gap-2 sm:gap-2.5">
+              <span aria-hidden="true" className="pinstripe min-w-2 flex-1 max-sm:hidden" />
               <PaintedStar />
               <span className="lettering text-center text-[clamp(1.25rem,2.3vw,1.8125rem)] max-sm:!tracking-[0.02em] !leading-[1.1] text-foreground">{HOME.line}</span>
               <PaintedStar />
-              <PinstripeRule className="min-w-2 flex-1 max-sm:hidden" />
-            </span>
-          </h1>
-          <p className="mt-2.5 text-balance text-center font-semibold">{HOME.lead}</p>
+              <span aria-hidden="true" className="pinstripe min-w-2 flex-1 max-sm:hidden" />
+            </p>
+          </div>
+        </div>
+
+        {/* On a phone the two rates and their buttons come before the sentences. */}
+        <div className="text-center max-lg:order-1 lg:order-none">
+          <h1 className="text-balance font-sans text-[1.0625rem] font-extrabold leading-snug">{homeH1(rates)}</h1>
+          <p className="mt-1 text-balance text-[0.9375rem] font-semibold leading-snug">{HOME.lead}</p>
         </div>
 
         <div className={`grid gap-3 ${isLoading || rates.length > 1 ? "grid-cols-2" : ""}`}>
@@ -244,7 +275,7 @@ export default function Home() {
                 )}
         </div>
 
-        <figure className="bg-maroon p-1.5 sm:p-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:flex-col">
+        <figure className="bg-maroon p-1.5 max-lg:order-2 sm:p-2 lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:flex lg:flex-col">
           <div className="bg-cream p-1 sm:p-[7px] lg:relative lg:min-h-0 lg:flex-1">
             <img
               src="/attached_assets/5213/5213-1.jpg"
@@ -253,7 +284,7 @@ export default function Home() {
             />
           </div>
           <figcaption className="lettering hidden px-1 pb-1 pt-2.5 text-center text-[1.375rem] text-cream sm:block">
-            Reefer 5213, at the yard in {YARD.city}
+            At the yard in {YARD.city}
           </figcaption>
         </figure>
       </section>
@@ -268,19 +299,20 @@ export default function Home() {
 
           {(types.length > 1 || locations.length > 1) && (
             <div className="-mt-1 mb-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
-              <span className="lettering text-[1.375rem] text-heading">Show</span>
               {types.length > 1 && (
-                <Select value={filterType} onValueChange={setFilterType}>
-                  <SelectTrigger className="w-40" aria-label="Trailer type">
-                    <SelectValue placeholder="All types" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All types</SelectItem>
-                    {types.map((t) => (
-                      <SelectItem key={t} value={t}>{formatTypeLabel(t)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div role="group" aria-label="Trailer type" className="flex flex-wrap border-2 border-maroon">
+                  {["all", ...types].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      aria-pressed={filterType === t}
+                      onClick={() => setFilterType(t)}
+                      className={`lettering min-h-11 border-r-2 border-maroon px-4 text-[1.375rem] last:border-r-0 ${filterType === t ? "bg-maroon text-cream" : "bg-card text-heading hover:bg-accent"}`}
+                    >
+                      {t === "all" ? "All" : RATE_LABELS.find((l) => l.type === t)?.plural ?? formatTypeLabel(t)}
+                    </button>
+                  ))}
+                </div>
               )}
               {locations.length > 1 && (
                 <Select value={filterLocation} onValueChange={setFilterLocation}>
@@ -302,15 +334,7 @@ export default function Home() {
           )}
 
           {isLoading ? (
-            <div className="grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="space-y-3">
-                  <Skeleton className="aspect-[3/2] w-full border-4 border-maroon sm:aspect-[6/5]" />
-                  <Skeleton className="h-8 w-2/3" />
-                  <Skeleton className="h-[58px] w-full" />
-                </div>
-              ))}
-            </div>
+            <TrailerGridSkeleton />
           ) : available.length === 0 ? (
             <Panel className="mx-auto max-w-2xl text-center">
               <h3 className="lettering mb-2 text-[1.8125rem]">
@@ -328,11 +352,7 @@ export default function Home() {
               )}
             </Panel>
           ) : (
-            <div className="grid gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
-              {available.map((trailer) => (
-                <TrailerCard key={trailer.id} trailer={trailer} onQuickView={setQuickView} />
-              ))}
-            </div>
+            <TrailerGrid trailers={available} onQuickView={setQuickView} />
           )}
         </div>
       </section>
@@ -356,17 +376,12 @@ export default function Home() {
 
       {/* ── The rate sheet ────────────────────────────────────────── */}
       <section id="pricing" className={`${column} pb-9 pt-7`}>
-        <SectionHeading title={HOME.headings.rate} lead={FIRST_PAYMENT_RULE} />
-
-        {rates.length > 0 && (
-          <dl className="mx-auto mb-6 max-w-2xl text-xl font-semibold">
-            {rates.map((r) => (
-              <RateLine key={r.type} label={r.plural}>
-                <span className="font-display text-2xl font-normal text-foreground">{formatPrice(r.cents)}</span> a month
-              </RateLine>
-            ))}
-          </dl>
-        )}
+        <SectionHeading title={HOME.headings.rate} lead={wholeBill(rates)} />
+        <p className="mx-auto max-w-3xl text-center text-[1.0625rem]">
+          Trailer leases have a habit of billing the rent, then metering the rest: miles, reefer hours, fees.
+          Ours doesn't. The price on the listing is the price on the invoice.
+        </p>
+        <RentalLinks className="mb-6 mt-1" />
 
         <div className="grid gap-x-12 gap-y-7 md:grid-cols-2">
           <SheetColumn title="In the monthly rate">
@@ -377,7 +392,8 @@ export default function Home() {
           </SheetColumn>
         </div>
 
-        <p className="mt-5 border-t border-maroon pt-3.5 text-[1.0625rem]">
+        <p className="mt-5 border-t border-maroon pt-3.5 text-[1.0625rem] font-bold">{FIRST_PAYMENT_RULE}</p>
+        <p className="mt-2 text-[1.0625rem]">
           <strong className="font-bold text-primary">What you still pay:</strong> {renterPays()}
         </p>
         <p className="mt-2 text-[1.0625rem]">
@@ -390,6 +406,14 @@ export default function Home() {
               Optional {SERVICE_PLAN.name}, {formatCents(SERVICE_PLAN.monthlyCents)} a month
             </h3>
             <p className="mt-1 text-[1.0625rem] font-semibold">{servicePlanSummary()}</p>
+            <ul className="my-1.5 flex flex-wrap gap-x-7 gap-y-1">
+              {SERVICE_PLAN.covers.map((item) => (
+                <li key={item} className="flex items-center gap-2.5 font-semibold">
+                  <span aria-hidden="true" className="h-[3px] w-[18px] shrink-0 bg-rule" />
+                  {item}
+                </li>
+              ))}
+            </ul>
             <p className="mt-1">
               Tires and brakes are the two biggest surprise bills on a trailer. For {formatCents(SERVICE_PLAN.monthlyCents)} a month they stop being surprises.
             </p>
@@ -417,6 +441,7 @@ export default function Home() {
           <p className="mt-4 text-center font-semibold">
             Serving carriers across {SERVICE_AREA.states.map((s) => s.name).join(", ")}. Unlimited miles once you're on the road.
           </p>
+          <RentalLinks />
         </div>
       </section>
 
@@ -475,7 +500,14 @@ export default function Home() {
                     </a>
                   </dd>
                 </div>
-                {/* Phone line goes here once the business number is confirmed (COMPANY.phone). */}
+                {PHONE_HREF && (
+                  <div className="border-t border-maroon py-3">
+                    <dt className="lettering text-[1.375rem] text-heading">Phone</dt>
+                    <dd>
+                      <a href={PHONE_HREF} className="inline-flex min-h-11 items-center text-2xl font-black text-primary underline-offset-4 hover:underline">{COMPANY.phone}</a>
+                    </dd>
+                  </div>
+                )}
                 <div className="border-t border-maroon py-3">
                   <dt className="lettering mb-1 text-[1.375rem] text-heading">Hours</dt>
                   <dd>{COMPANY.hours}</dd>
@@ -583,7 +615,7 @@ export default function Home() {
 
       {/* ── Closing: rent ─────────────────────────────────────────── */}
       <Band>
-        <SectionHeading title={<span className="text-foreground">Ready to hook up?</span>} />
+        <SectionHeading title="Ready to hook up?" titleClassName="text-foreground" />
         <div className="grid gap-x-7 gap-y-5 md:grid-cols-2">
           {LANDING_LIST.map((l) => {
             const rate = rateOf(l.type);
@@ -599,11 +631,16 @@ export default function Home() {
             );
           })}
         </div>
-        <p className="mt-6 border-t border-brass pt-4 text-center text-[1.0625rem]">
-          <span className="font-label text-2xl uppercase tracking-[0.05em] text-gilt">The yard: {YARD.cityState}</span>
-          <br />
-          {YARD.landmark.charAt(0).toUpperCase() + YARD.landmark.slice(1)}. {COMPANY.hours}.
-        </p>
+        <div className={`mt-6 grid gap-x-9 gap-y-5 border-t border-brass pt-5 ${PHONE_HREF ? "md:grid-cols-2" : "text-center"}`}>
+          <CallTheYard large label={`Or call the yard, ${COMPANY.hours}`} className="max-md:text-center" />
+          <div className={PHONE_HREF ? "max-md:text-center" : ""}>
+            <p className="lettering text-[1.6875rem] text-gilt">The yard: {YARD.cityState}</p>
+            <p className="mt-1 text-[1.0625rem]">
+              {YARD.landmark.charAt(0).toUpperCase() + YARD.landmark.slice(1)}. {COMPANY.hours}.
+            </p>
+            <a href={`mailto:${COMPANY.email}`} className="inline-flex min-h-11 items-center font-bold underline underline-offset-4 hover:decoration-2">{COMPANY.email}</a>
+          </div>
+        </div>
       </Band>
       </main>
 

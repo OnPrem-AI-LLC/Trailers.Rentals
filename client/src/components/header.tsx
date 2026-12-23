@@ -1,12 +1,15 @@
-import { Fragment, useState } from "react";
+import { Fragment, lazy, Suspense, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { LogOut, Menu, X } from "lucide-react";
-import { COMPANY, YARD } from "@shared/constants";
+import { Menu, Phone, X } from "lucide-react";
+import { COMPANY, PHONE_HREF, YARD } from "@shared/constants";
 import { LANDING_LIST } from "@shared/seo";
-import { LogoPlate, PinstripeRule, RentButton, SectionLink } from "@/components/brand";
+import { CallTheYard, LogoPlate, PinstripeRule, RentButton, SectionLink } from "@/components/brand";
 import { cn } from "@/lib/utils";
+
+// Staff only, so it stays out of the public bundle.
+const AdminHeader = lazy(() => import("@/components/admin/admin-header"));
 
 const NAV = [
   { href: "/#trailers", label: "Trailers" },
@@ -39,7 +42,27 @@ function Dotted({ items }: { items: ReactNode[] }) {
   );
 }
 
+// Someone filling in, signing, paying or checking in is already renting: the
+// bar offers help there instead of a button that leads out of the form.
+const RENTING = /^\/(apply|agreement|pickup|return|applications)\/|^\/dashboard\/(sign-agreement|payment|engine-hours)\//;
+
+/** Help for someone partway through: the yard's number, or its email while there is none. */
+function Help({ className }: { className?: string }) {
+  if (PHONE_HREF) return <CallTheYard className={className} />;
+  return (
+    <a href={`mailto:${COMPANY.email}`} className={cn("lettering inline-flex min-h-11 items-center text-xl text-gilt underline-offset-[6px] hover:underline", className)}>
+      Email the yard
+    </a>
+  );
+}
+
 export default function Header() {
+  const { isAdmin } = useAuth();
+  const [path] = useLocation();
+  return isAdmin && /^\/admin(\/|$)/.test(path) ? <Suspense fallback={<div className="band h-[65px]" />}><AdminHeader /></Suspense> : <PublicHeader renting={RENTING.test(path)} />;
+}
+
+function PublicHeader({ renting }: { renting: boolean }) {
   const { user, isAdmin, logout } = useAuth();
   const [, navigate] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -69,9 +92,14 @@ export default function Header() {
               </span>
             </span>
           </Link>
-          <RentButton href="/#trailers" tone="gold" className="hidden px-6 md:inline-flex">
-            Rent a trailer
-          </RentButton>
+          <div className="hidden shrink-0 items-center gap-6 text-center md:flex">
+            {renting ? <Help className="text-right" /> : (
+              <>
+                <CallTheYard />
+                <RentButton href="/#trailers" tone="gold" className="px-6">Rent a trailer</RentButton>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-brass py-1.5 md:py-0">
@@ -87,21 +115,12 @@ export default function Header() {
             />
             <span className="ml-auto flex items-center gap-2.5 lg:gap-4">
               {account ? (
-                <>
-                  <Link href={account.href} className={navLink}>{account.label}</Link>
-                  <span className="hidden max-w-[10rem] truncate font-sans text-sm normal-case tracking-normal text-muted-foreground lg:inline">
-                    {user!.firstName}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="grid h-11 w-11 place-items-center text-cream hover:text-gilt"
-                    title="Sign out"
-                    aria-label="Sign out"
-                  >
-                    <LogOut className="h-5 w-5" />
-                  </button>
-                </>
+                <Dotted
+                  items={[
+                    <Link key="account" href={account.href} className={navLink}>{account.label}</Link>,
+                    <button key="signout" type="button" onClick={handleLogout} className={cn(navLink, "uppercase")}>Sign Out</button>,
+                  ]}
+                />
               ) : (
                 <Dotted
                   items={[
@@ -125,14 +144,24 @@ export default function Header() {
             {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
             Menu
           </button>
-          <RentButton href="/#trailers" tone="gold" onClick={closeMenu} className="h-12 px-5 text-2xl md:hidden">
-            Rent a trailer
-          </RentButton>
+          {renting ? <Help className="text-right md:hidden" /> : (
+            <>
+              {PHONE_HREF && (
+                <a href={PHONE_HREF} aria-label={`Call the yard, ${COMPANY.phone}`} className="inline-flex min-h-11 items-center gap-1.5 px-1 font-label text-2xl uppercase tracking-wider text-gilt md:hidden">
+                  <Phone aria-hidden="true" className="h-5 w-5" /> Call
+                </a>
+              )}
+              <RentButton href="/#trailers" tone="gold" onClick={closeMenu} className="h-12 px-5 text-2xl md:hidden">
+                Rent a trailer
+              </RentButton>
+            </>
+          )}
         </div>
 
         {/* Mobile nav */}
         {mobileOpen && (
           <nav id="mobile-menu" aria-label="Menu" className="max-h-[calc(100dvh-9.5rem)] overflow-y-auto border-t border-brass pb-3 md:hidden">
+            {PHONE_HREF && <a href={PHONE_HREF} onClick={closeMenu} className={cn(menuLink, "text-gilt")}>Call the yard: {COMPANY.phone}</a>}
             {NAV.map((n) => (
               <SectionLink key={n.href} href={n.href} onClick={closeMenu} className={menuLink}>{n.label}</SectionLink>
             ))}

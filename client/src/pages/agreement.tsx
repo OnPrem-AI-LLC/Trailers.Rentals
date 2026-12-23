@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
@@ -18,7 +19,7 @@ import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
 import { canBeSigned, isClosed, needsNewSignature } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import UnitHeading from "@/components/unit-heading";
-import { PageTitle, Panel, PinstripeRule } from "@/components/brand";
+import { BackLink, PageTitle, Panel, PinstripeRule } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 
 interface TrailerInfo {
@@ -127,11 +128,11 @@ function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => v
       {hasContent && (
         <button
           onClick={clear}
-          className="absolute right-1 top-1 grid h-11 w-11 place-items-center border border-input bg-card text-primary hover:bg-accent"
+          className="lettering absolute right-1 top-1 inline-flex h-11 items-center gap-1.5 border border-input bg-card px-3 text-lg text-primary hover:bg-accent"
           title="Clear and redraw"
           aria-label="Clear and redraw"
         >
-          <Trash2 className="h-5 w-5" />
+          <Trash2 className="h-4 w-4" /> Clear
         </button>
       )}
     </div>
@@ -226,6 +227,12 @@ export default function AgreementPage() {
     else if (user.role === "admin") navigate("/admin");
   }, [user, authLoading, navigate]);
 
+  // The confirmation is far shorter than the agreement it replaces, so without
+  // this the renter would be left looking at the footer.
+  useEffect(() => {
+    if (signed) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [signed]);
+
   const { data, isLoading, error } = useQuery<AgreementData>({
     queryKey: ["/api/agreements", rentalId],
     queryFn: async () => {
@@ -301,7 +308,7 @@ export default function AgreementPage() {
     return (
       <MessagePage>
         <AlertTriangle className="mx-auto mb-4 h-12 w-12 text-destructive" />
-        <h1 className="mb-3 text-3xl leading-tight">Agreement Not Found</h1>
+        <h1 className="mb-3 text-[1.75rem] uppercase leading-tight">Agreement Not Found</h1>
         <p className="mb-6 text-[1.0625rem]">{error instanceof Error ? error.message : "Unable to load agreement."}</p>
         <Button size="lg" onClick={() => navigate("/dashboard")}>Back to Dashboard</Button>
       </MessagePage>
@@ -324,7 +331,7 @@ export default function AgreementPage() {
     return (
       <MessagePage>
         <FileText className="mx-auto mb-4 h-12 w-12 text-primary" />
-        <h1 className="mb-3 text-3xl leading-tight">Nothing to Sign</h1>
+        <h1 className="mb-3 text-[1.75rem] uppercase leading-tight">Nothing to Sign</h1>
         <p className="mb-6 text-[1.0625rem]">
           {rental.status === "cancelled" ? "This rental was cancelled." : "This rental is completed."}
         </p>
@@ -338,7 +345,7 @@ export default function AgreementPage() {
     return (
       <MessagePage>
         <CheckCircle className="mx-auto mb-4 h-14 w-14 text-success" />
-        <h1 className="mb-3 text-3xl leading-tight">Agreement Signed</h1>
+        <h1 className="mb-3 text-[1.75rem] uppercase leading-tight">Agreement Signed</h1>
         <p className="text-[1.0625rem]">
           {isAlreadySigned && !signed
             ? "This agreement was previously signed."
@@ -370,7 +377,7 @@ export default function AgreementPage() {
   return (
     <PageShell width="medium">
       <PageTitle
-        kicker="Equipment Rental Agreement"
+        kicker={<BackLink href="/dashboard">Back to dashboard</BackLink>}
         title={isAmendment ? "Sign Your Updated Rental Agreement" : "Sign Your Rental Agreement"}
         lead={isAmendment
           ? "The terms of your active rental have changed. Read the updated agreement below and sign it. It replaces the earlier one, and your rental carries on in the meantime."
@@ -452,7 +459,7 @@ export default function AgreementPage() {
           </DocSection>
 
           <DocSection title="Terms &amp; Conditions">
-            <div className="max-h-96 space-y-4 overflow-y-auto border-2 border-input bg-background p-4 leading-relaxed">
+            <div className="space-y-4 leading-relaxed">
               {agreementClauses(rental, trailer).map((clause, i) => (
                 <div key={clause.title}>
                   <p className="mb-1 font-bold uppercase">{i + 1}. {clause.title}</p>
@@ -467,15 +474,15 @@ export default function AgreementPage() {
       {/* Signature section */}
       <Panel title="Electronic Signature" className="[&>*+*]:mt-6">
         {/* Mode toggle */}
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex">
           {([
             { mode: "draw", icon: PenLine, label: "Draw Signature" },
             { mode: "type", icon: Type, label: "Type Signature" },
           ] as const).map(({ mode, icon: Icon, label }) => (
             <Button
               key={mode}
-              variant={signMode === mode ? "outline" : "secondary"}
-              className={signMode === mode ? "bg-accent" : ""}
+              variant={signMode === mode ? "default" : "outline"}
+              className="px-1 text-lg sm:px-4 sm:text-xl"
               aria-pressed={signMode === mode}
               onClick={() => setSignMode(mode)}
             >
@@ -488,7 +495,7 @@ export default function AgreementPage() {
         {signMode === "draw" ? (
           <div>
             <SignatureCanvas onChange={setDrawDataUrl} />
-            <p className="mt-1.5 text-sm text-muted-foreground">Draw your signature with mouse or touch. Click the trash icon to clear and redraw.</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">Draw your signature with mouse or touch.{drawDataUrl ? " Press Clear to start again." : ""}</p>
           </div>
         ) : (
           <div>
@@ -509,16 +516,16 @@ export default function AgreementPage() {
         {/* Legal name field */}
         <div>
           <label className="mb-2 block font-bold">
-            Full Legal Name <span className="text-destructive">*</span>
+            Full Legal Name *
           </label>
           <Input
             value={legalName}
             onChange={e => setLegalName(e.target.value)}
-            placeholder="Type your full legal name as it appears on your ID"
+            placeholder="First and last name"
             className="md:text-base"
           />
           <p className="mt-1.5 text-sm text-muted-foreground">
-            This will appear on the signed agreement. Enter first and last name.
+            Type your full legal name as it appears on your ID. This will appear on the signed agreement.
           </p>
         </div>
 
@@ -551,13 +558,7 @@ export default function AgreementPage() {
 
         {/* Agreement checkbox */}
         <div className="flex items-start gap-3 border border-input bg-secondary p-4">
-          <input
-            type="checkbox"
-            id="agree"
-            checked={agreed}
-            onChange={e => setAgreed(e.target.checked)}
-            className="mt-0.5 h-6 w-6 shrink-0 accent-primary"
-          />
+          <Checkbox id="agree" checked={agreed} onCheckedChange={v => setAgreed(v === true)} className="mt-0.5 h-6 w-6" />
           <label htmlFor="agree" className="cursor-pointer leading-relaxed">
             I, <strong>{legalName.trim() || "[your full name]"}</strong>, representing{" "}
             <strong>{company?.name ?? "my company"}</strong>, confirm that I have read and agree to all terms of this Rental Agreement. I understand that this constitutes a legally binding electronic signature under the Electronic Signatures in Global and National Commerce Act (ESIGN).
@@ -571,6 +572,7 @@ export default function AgreementPage() {
           {!hasSig && <Missing>Signature required</Missing>}
           {legalName.trim().split(" ").length < 2 && <Missing>Full legal name required (first and last)</Missing>}
           {!isAmendment && !pickupDate && <Missing>Pickup date required</Missing>}
+          {!agreed && <Missing>Tick the box above to agree to the terms</Missing>}
         </div>
 
         {/* Submit */}

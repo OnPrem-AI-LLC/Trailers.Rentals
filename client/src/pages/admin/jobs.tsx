@@ -8,7 +8,7 @@ import { useLocation, Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AdminPage, EmptyState, RULED } from "@/components/admin/kit";
+import { AdminPage, EmptyState, RULED, DANGER_OUTLINE, SUCCESS_OUTLINE } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,7 +18,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Plus, Pencil, Trash2, Loader2, ToggleLeft, ToggleRight } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
 import type { JobListing } from "@shared/schema";
 
 const formSchema = z.object({
@@ -231,8 +231,6 @@ export default function AdminJobsPage() {
     <AdminPage
       title="Job Listings"
       lead="Manage open driving positions shown on the Jobs page"
-      width="medium"
-      footer={false}
       actions={<Button onClick={openNew}><Plus /> Add Listing</Button>}
     >
       {isLoading ? (
@@ -260,29 +258,15 @@ export default function AdminJobsPage() {
                   <p className="mt-1 line-clamp-2 text-sm">{listing.description}</p>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="[&_svg]:size-6"
-                    onClick={() => toggleStatus(listing)}
-                    title={active ? "Deactivate" : "Activate"}
-                    aria-label={active ? "Deactivate" : "Activate"}
-                  >
-                    {active ? <ToggleRight className="text-success" /> : <ToggleLeft />}
+                <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:shrink-0">
+                  <Button variant="outline" size="sm" className={active ? "" : SUCCESS_OUTLINE} onClick={() => toggleStatus(listing)}>
+                    {active ? "Deactivate" : "Activate"}
                   </Button>
-                  <Button variant="ghost" size="icon" title="Edit" aria-label="Edit listing" onClick={() => openEdit(listing)}>
-                    <Pencil />
+                  <Button variant="outline" size="sm" aria-label="Edit listing" onClick={() => openEdit(listing)}>
+                    <Pencil /> Edit
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive hover:text-destructive"
-                    title="Delete"
-                    aria-label="Delete listing"
-                    onClick={() => setDeleteConfirm(listing.id)}
-                  >
-                    <Trash2 />
+                  <Button variant="outline" size="sm" className={DANGER_OUTLINE} aria-label="Delete listing" onClick={() => setDeleteConfirm(listing.id)}>
+                    <Trash2 /> Delete
                   </Button>
                 </div>
               </div>

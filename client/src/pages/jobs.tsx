@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { Notice, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
+import TickToContinue from "@/components/tick-to-continue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -457,6 +458,7 @@ export default function Jobs() {
                         "Submit Application"
                       )}
                     </Button>
+                    <TickToContinue ticked={ageConfirmed} />
                     <p className="text-[0.9375rem] text-muted-foreground">
                       We'll respond within 2 business days. No spam, ever.
                     </p>

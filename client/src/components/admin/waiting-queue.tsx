@@ -2,11 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { CheckCircle, ChevronRight } from "lucide-react";
 import { Panel } from "@/components/brand";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { COMPANY } from "@shared/constants";
 
-interface QueueGroup {
+export interface QueueGroup {
   key: string;
   title: string;
   dateLabel: "since" | "ends";
@@ -28,7 +27,7 @@ export default function WaitingQueue() {
   const total = groups.reduce((n, g) => n + g.items.length, 0);
 
   return (
-    <Panel title="Waiting on you" action={total > 0 && <Badge>{total}</Badge>} className="mb-6">
+    <Panel title="Waiting on you" action={total > 0 && <span className="bg-maroon px-2.5 py-1 font-display text-2xl leading-none text-cream">{total}</span>} className="mb-6">
       {isError ? (
         <p className="text-[0.9375rem] font-semibold text-destructive">This list could not be loaded. Reload the page.</p>
       ) : total === 0 ? (

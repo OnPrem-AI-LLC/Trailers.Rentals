@@ -10,7 +10,7 @@ export default function FirstPaymentLines({ rental, totalLabel }: { rental: Pric
       ))}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 border-t-[3px] border-maroon pt-2">
         <dt className="lettering text-2xl text-heading">{totalLabel}</dt>
-        <dd className="font-display text-3xl">{formatCents(firstPaymentCents(rental))}</dd>
+        <dd className="ml-auto font-display text-3xl">{formatCents(firstPaymentCents(rental))}</dd>
       </div>
     </dl>
   );

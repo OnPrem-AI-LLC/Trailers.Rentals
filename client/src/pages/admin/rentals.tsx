@@ -3,7 +3,7 @@ import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { Panel } from "@/components/brand";
-import { AdminPage, EmptyState, RentalStatusBadge, StatTile } from "@/components/admin/kit";
+import { AdminPage, EmptyState, RentalStatusBadge, RowUnit, StatTile, withoutUnit } from "@/components/admin/kit";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -49,19 +49,20 @@ export default function AdminRentals() {
         href={`/admin/rentals/${r.id}`}
         className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1 py-3 hover:bg-secondary focus-visible:-outline-offset-2 sm:flex-nowrap"
       >
-        <div className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
+        <RowUnit label={r.trailerName} />
+        <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-6rem)]">
           <p className="font-bold">
             {r.companyName} <span className="ml-1 text-[0.8125rem] font-medium text-muted-foreground">#{r.id.slice(-8).toUpperCase()}</span>
           </p>
-          <p className="mt-0.5 break-words text-sm text-muted-foreground">{r.trailerName}, VIN {r.trailerVin}</p>
+          <p className="mt-0.5 break-words text-sm text-muted-foreground">{withoutUnit(r.trailerName)}, VIN {r.trailerVin}</p>
         </div>
-        <div className="shrink-0 sm:text-right">
+        <div className="shrink-0 max-sm:basis-[calc(100%-13rem)] sm:text-right">
           <p className="font-bold">${(r.monthlyRate / 100).toLocaleString()}<span className="text-sm font-medium text-muted-foreground">/mo</span></p>
           <p className={`text-[0.8125rem] font-semibold ${r.depositPaid ? "text-success" : "text-muted-foreground"}`}>
-            {r.depositPaid ? "First payment in" : "Not paid"}
+            {r.depositPaid ? "First payment paid" : "Not paid"}
           </p>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2 sm:ml-0 sm:w-44 sm:justify-end">
+        <div className="ml-auto flex shrink-0 items-center gap-2 sm:ml-0 sm:w-48 sm:justify-end">
           <RentalStatusBadge status={r.status} />
           <ChevronRight className="h-4 w-4 text-primary" />
         </div>

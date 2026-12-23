@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
-import { AdminPage, TH, type StatusVariant } from "@/components/admin/kit";
+import { AdminPage, TH, humanize, type StatusVariant } from "@/components/admin/kit";
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,6 +107,12 @@ const ENTITY_VARIANT: Record<string, StatusVariant> = {
   rental_application: "warning",
 };
 
+/** "Dec 22 09:47 PM" */
+function stamp(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 const PAGE_SIZE = 50;
 
 function buildParams(opts: {
@@ -200,8 +206,8 @@ export default function AdminAuditPage() {
     >
         {/* Filters */}
         <div className="mb-5 space-y-2 border-2 border-maroon bg-card p-3">
-          <div className="flex flex-wrap gap-2">
-            <div className="relative flex-1 min-w-[200px]">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            <div className="relative col-span-2 min-w-[200px] flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 value={search}
@@ -236,7 +242,7 @@ export default function AdminAuditPage() {
             </Select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <Select value={filterActor} onValueChange={v => { setFilterActor(v); resetPage(); }}>
               <SelectTrigger className="w-full sm:w-[220px] md:h-9 [&>span]:mr-auto" aria-label="Filter by user">
                 <User className="mr-1.5 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -251,22 +257,23 @@ export default function AdminAuditPage() {
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="grid w-full grid-cols-2 items-end gap-2 sm:flex sm:w-auto sm:flex-wrap">
+              <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold sm:flex-row sm:items-center sm:gap-2">From
               <Input
                 type="date"
-                aria-label="From date"
                 value={fromDate}
                 onChange={e => { setFromDate(e.target.value); resetPage(); }}
-                className="w-full sm:w-[10rem] md:h-9"
+                className="w-full min-w-0 px-2 max-sm:px-1.5 max-sm:text-[0.8125rem] sm:w-[10rem] md:h-9"
               />
-              <span className="hidden sm:inline">–</span>
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold sm:flex-row sm:items-center sm:gap-2">To
               <Input
                 type="date"
-                aria-label="To date"
                 value={toDate}
                 onChange={e => { setToDate(e.target.value); resetPage(); }}
-                className="w-full sm:w-[10rem] md:h-9"
+                className="w-full min-w-0 px-2 max-sm:px-1.5 max-sm:text-[0.8125rem] sm:w-[10rem] md:h-9"
               />
+              </label>
               {hasFilters && (
                 <Button
                   size="sm"
@@ -286,9 +293,25 @@ export default function AdminAuditPage() {
           </div>
         </div>
 
-        {/* Table */}
+        {/* A table where it fits; on a phone each entry is three short lines. */}
         <div className="border-2 border-maroon bg-card">
-          <div className="overflow-x-auto">
+          <ul className="divide-y divide-border md:hidden">
+            {isLoading ? (
+              <li className="space-y-2 p-3"><Skeleton className="h-12" /><Skeleton className="h-12" /></li>
+            ) : (data?.logs ?? []).length === 0 ? (
+              <li className="px-3 py-10 text-center text-sm text-muted-foreground">No audit log entries match your filters</li>
+            ) : (data?.logs ?? []).map(log => (
+              <li key={log.id} className="px-3 py-2.5 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[0.9375rem] font-bold">{ACTION_TYPE_LABELS[log.actionType] ?? humanize(log.actionType)}</span>
+                  {log.entityType && <Badge variant={ENTITY_VARIANT[log.entityType] ?? "secondary"} className="shrink-0">{log.entityType.replace(/_/g, " ")}</Badge>}
+                </div>
+                <p className="mt-0.5 break-words">{log.description}</p>
+                <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{stamp(log.createdAt)} · {log.actorName}{log.isAdminEntry ? " (admin)" : ""}</p>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b-2 border-maroon bg-secondary">
@@ -319,19 +342,15 @@ export default function AdminAuditPage() {
                 ) : (data?.logs ?? []).map(log => (
                   <tr key={log.id} className="border-b border-border align-top last:border-0 hover:bg-secondary">
                     <td className="whitespace-nowrap px-3 py-2 tabular-nums text-muted-foreground">
-                      {new Date(log.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}{" "}
-                      {new Date(log.createdAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
+                      {stamp(log.createdAt)}
                     </td>
-                    <td className="max-w-[150px] truncate px-3 py-2" title={log.actorName}>{log.actorName}</td>
-                    <td className="whitespace-nowrap px-3 py-2 font-bold">{ACTION_TYPE_LABELS[log.actionType] ?? log.actionType}</td>
+                    <td className="max-w-[190px] truncate px-3 py-2" title={log.actorName}>{log.actorName}{log.isAdminEntry && <span className="text-muted-foreground"> (admin)</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-bold">{ACTION_TYPE_LABELS[log.actionType] ?? humanize(log.actionType)}</td>
                     <td className="min-w-[260px] px-3 py-2">{log.description}</td>
                     <td className="px-3 py-2">
-                      <div className="flex gap-1">
-                        {log.entityType && (
-                          <Badge variant={ENTITY_VARIANT[log.entityType] ?? "secondary"}>{log.entityType.replace(/_/g, " ")}</Badge>
-                        )}
-                        {log.isAdminEntry && <Badge>Admin</Badge>}
-                      </div>
+                      {log.entityType && (
+                        <Badge variant={ENTITY_VARIANT[log.entityType] ?? "secondary"}>{log.entityType.replace(/_/g, " ")}</Badge>
+                      )}
                     </td>
                   </tr>
                 ))}

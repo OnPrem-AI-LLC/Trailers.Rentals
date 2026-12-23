@@ -13,7 +13,7 @@ export const SectionLink = forwardRef<HTMLAnchorElement, SectionLinkProps>(({ on
     onClick={(e: React.MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
       // After the address changes. From another page, Home does this when it mounts.
-      if (href.includes("#")) setTimeout(scrollToHash, 0);
+      if (href.includes("#")) setTimeout(() => scrollToHash(), 0);
     }}
     {...props}
   />

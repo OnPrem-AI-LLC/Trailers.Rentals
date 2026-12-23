@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import { ShieldCheck, Lock, ChevronLeft, CheckCircle, AlertTriangle } from "lucide-react";
+import { ShieldCheck, Lock, CheckCircle, AlertTriangle } from "lucide-react";
 import { loadStripe, type Appearance } from "@stripe/stripe-js";
 import {
   Elements,
@@ -15,11 +15,12 @@ import {
   useStripe,
   useElements,
 } from "@stripe/react-stripe-js";
-import { RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
+import { FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION } from "@shared/renewal";
 import { firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
-import { Notice, PageTitle, Panel } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -82,8 +83,8 @@ const STRIPE_APPEARANCE: Appearance = {
 
 // The first payment is what enrols the renter in automatic monthly billing
 // (the server starts the subscription when it settles), so the
-// renewal terms and the consent checkbox sit directly above the Pay button,
-// at normal size and colour, and the button stays disabled until ticked.
+// renewal terms and the consent checkbox come before the card fields and the
+// Pay button, at normal size and colour, and the button stays disabled until ticked.
 function RenewalConsentBox({
   monthlyRate,
   servicePlanMonthly = 0,
@@ -97,10 +98,10 @@ function RenewalConsentBox({
 }) {
   const checkboxId = "deposit-renewal-consent";
   return (
-    <div className="space-y-2 border-2 border-maroon bg-card p-4 text-base">
-      <p className="leading-relaxed">
-        <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(monthlyRate, servicePlanMonthly)}
-      </p>
+    <Panel title="Monthly billing" className="[&>*+*]:mt-3">
+      <RenewalTerms monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly}>
+        Today you pay the first payment above. Monthly billing starts {FIRST_PERIOD_DAYS} days later.
+      </RenewalTerms>
       <div className="flex items-start gap-3">
         <Checkbox
           id={checkboxId}
@@ -112,7 +113,7 @@ function RenewalConsentBox({
           I agree to these automatic renewal terms
         </label>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -180,17 +181,17 @@ function PreConsentForm({
     <form onSubmit={e => e.preventDefault()} className="space-y-6">
       <PaymentSummary rental={priced} hoursIncluded={hoursIncluded} />
 
+      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
+
       <Panel title="Card details">
         {preparing ? (
           <Skeleton className="h-24" />
         ) : (
           <p className="text-[0.9375rem]">
-            Card details load after you agree to the automatic renewal terms below.
+            Card details load after you agree to the automatic renewal terms above.
           </p>
         )}
       </Panel>
-
-      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
 
       <PayButton total={firstPaymentCents(priced)} disabled />
       <TrustLine />
@@ -266,6 +267,8 @@ function CheckoutForm({
     <form onSubmit={handleSubmit} className="space-y-6">
       <PaymentSummary rental={intentData} hoursIncluded={hoursIncluded} />
 
+      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
+
       {/* Stripe card element */}
       <Panel title="Card details">
         <PaymentElement
@@ -278,8 +281,6 @@ function CheckoutForm({
       {errorMsg && (
         <Notice tone="danger" title={errorMsg} />
       )}
-
-      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
 
       <PayButton
         total={intentData.amount}
@@ -424,9 +425,7 @@ export default function PaymentPage() {
   return (
     <PageShell width="narrow">
       {/* Back link */}
-      <Button variant="link" className="mb-2 px-0" onClick={() => navigate("/dashboard")}>
-        <ChevronLeft /> Back to dashboard
-      </Button>
+      <BackLink href="/dashboard">Back to dashboard</BackLink>
 
       {/* Success state */}
       {result ? (
@@ -435,7 +434,7 @@ export default function PaymentPage() {
             {result === "refund"
               ? <AlertTriangle className="mx-auto mb-4 h-14 w-14 text-warning" />
               : <CheckCircle className="mx-auto mb-4 h-14 w-14 text-success" />}
-            <h1 className="mb-3 text-3xl leading-tight">{RESULT_COPY[result].title}</h1>
+            <h1 className="mb-3 text-[1.75rem] uppercase leading-tight">{RESULT_COPY[result].title}</h1>
             <p className="mb-6 text-[1.0625rem]">{RESULT_COPY[result].body}</p>
             <Button size="lg" onClick={() => navigate("/dashboard")}>Go to Dashboard</Button>
           </div>

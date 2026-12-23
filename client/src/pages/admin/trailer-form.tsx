@@ -309,7 +309,6 @@ export default function TrailerForm() {
       title={isEdit ? "Edit Trailer" : "Add New Trailer"}
       back={{ href: "/admin/inventory", label: "Inventory" }}
       width="medium"
-      footer={false}
       actions={isEdit && (
         <Button
           variant="outline"
@@ -484,7 +483,7 @@ export default function TrailerForm() {
                       setNewFeature("");
                     }
                   }}
-                  placeholder="e.g. Thermo King unit, E-track flooring…"
+                  placeholder="e.g. 53 ft"
                 />
                 <Button
                   type="button"
@@ -568,7 +567,7 @@ export default function TrailerForm() {
                 {photos.map((photo, idx) => (
                   <div
                     key={idx}
-                    className={`border-4 bg-card ${photo.isPrimary ? "border-maroon" : "border-border"}`}
+                    className={`border-maroon bg-card ${photo.isPrimary ? "border-4" : "border-2"}`}
                   >
                     <div className="relative aspect-video">
                     {photo.uploading ? (
@@ -626,9 +625,10 @@ export default function TrailerForm() {
           </Panel>
 
           {/* ── Submit ────────────────────────────────────────────────── */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-5 max-sm:border-t-2 max-sm:border-maroon max-sm:bg-background max-sm:px-5 max-sm:py-2">
             <Button
               type="submit"
+              className="max-sm:flex-1"
               size="lg"
               disabled={submitting || photos.some(p => p.uploading)}
             >

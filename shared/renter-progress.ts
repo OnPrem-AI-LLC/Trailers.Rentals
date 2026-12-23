@@ -4,7 +4,7 @@
  * so they cannot disagree.
  */
 
-import { COMPANY, YARD } from "./constants";
+import { COMPANY, PHONE_HREF, YARD } from "./constants";
 import { docList, missingDocs } from "./documents";
 import { isClosed, isLive, needsNewSignature } from "./rental-rules";
 import type { Rental } from "./schema";
@@ -17,8 +17,10 @@ export const rentalAnchor = (id: string) => `rental-${id}`;
 
 export interface NextAction {
   label: string;
-  /** A path of this site, an #anchor on the dashboard, a mailto: link, or "submit-documents", which the dashboard does in place. */
+  /** A path of this site, an #anchor on the dashboard, a mailto: or tel: link, or "submit-documents", which the dashboard does in place. */
   to: string;
+  /** A second way to do the same thing, offered beside it. */
+  or?: NextAction;
 }
 
 type When = Date | string;
@@ -67,6 +69,12 @@ export function rentalOf<R extends ProgressRental>(applicationId: string, rental
   return own.find(isOpen) ?? own[0];
 }
 
+/** By phone when the yard has a number on file, else by email. */
+function pickupAction(): NextAction {
+  const email = { label: "Email us about pickup", to: `mailto:${COMPANY.email}` };
+  return PHONE_HREF ? { label: "Call the yard to set pickup", to: PHONE_HREF, or: email } : email;
+}
+
 export function rentalStage(rental: ProgressRental): Stage {
   if (needsNewSignature(rental as Rental)) {
     return { step: null, text: "The terms of your rental changed. Your rental carries on while you sign the updated agreement.", action: { label: "Sign the updated agreement", to: `/agreement/${rental.id}` } };
@@ -77,7 +85,7 @@ export function rentalStage(rental: ProgressRental): Stage {
     case "pending_payment":
       return { step: 4, text: "Your agreement is signed. Your first payment activates the rental and is due before pickup.", action: { label: "Make your first payment", to: `/dashboard/payment/${rental.id}` } };
     case "active":
-      return { step: 5, text: `Your rental is active. Confirm your pickup time with us. Our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`, action: { label: "Email us about pickup", to: `mailto:${COMPANY.email}` } };
+      return { step: 5, text: `Your rental is active. Confirm your pickup time with us. Our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`, action: pickupAction() };
     case "active_in_use":
       return { step: null, text: "Your rental is active and you have the trailer.", action: null };
     case "completed":

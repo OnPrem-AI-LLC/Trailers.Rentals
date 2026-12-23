@@ -11,7 +11,7 @@ import type { PublicTrailer } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
 import { FAQ, faqById } from "@shared/faq";
 import type { FaqEntry } from "@shared/faq";
-import { HEAD_ONLY_PAGES, HOME, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
+import { HEAD_ONLY_PAGES, HOME, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WHERE, homeH1, homeTitle, landingForPath, privateTitle, townList, trailerTitle } from "@shared/seo";
 import type { Landing, PageHead } from "@shared/seo";
 import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import type { Guide } from "@shared/guides";
@@ -318,15 +318,14 @@ function contactLines(): string {
 
 export function homeBody(trailers: PublicTrailer[]): string {
   const n = trailers.length;
-  const rates = ratesPhrase(listedRates(trailers));
   const units = n
     ? `<ul class="units">\n${trailers.map(unitLine).join("\n")}\n</ul>`
     : `<p>No units are listed right now. Email <a href="mailto:${COMPANY.email}">${COMPANY.email}</a> to ask about upcoming availability.</p>`;
   return `<div id="ssr">
 ${PRERENDER_CSS}
-<h1>${escapeHtml(HOME.sign)}. ${escapeHtml(HOME.line)}</h1>
+<p>${escapeHtml(HOME.sign)}. ${escapeHtml(HOME.line)}</p>
+<h1>${escapeHtml(homeH1(listedRates(trailers)))}</h1>
 <p>${escapeHtml(HOME.lead)}</p>
-<p><strong>${escapeHtml(rates ? `${rates}, reefer hours included.` : "Flat monthly rates, reefer hours included.")}</strong></p>
 <p>${escapeHtml(BRAND)} rents reefer trailers and dry vans to carriers and owner-operators from our yard in ${escapeHtml(WHERE)}, at a flat monthly rate per unit. No mileage fees. Reefer engine hours included. ${escapeHtml(DEPOSIT)} ${escapeHtml(REVIEW)}</p>
 <p>${[...LANDING_LIST.map((l) => ({ path: l.path, text: l.cta })), ...GUIDE_LIST.map((g) => ({ path: g.path, text: g.nav }))].map((o) => `<a href="${o.path}">${escapeHtml(o.text)}</a>`).join(" · ")}</p>
 <h2>${escapeHtml(HOME.headings.units)}</h2>

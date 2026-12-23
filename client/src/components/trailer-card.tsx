@@ -1,6 +1,7 @@
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { RentButton, UnitTag } from "@/components/brand";
+import FleetPhoto, { RepresentativeTag } from "@/components/fleet-photo";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTrailerName, formatPrice } from "@/lib/trailer-utils";
 import { formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
@@ -30,16 +31,16 @@ export default function TrailerCard({ trailer, onQuickView }: TrailerCardProps) 
   const facts = [trailer.location, trailer.vinLast6 ? `VIN ending ${trailer.vinLast6}` : null].filter(Boolean).join(" · ");
 
   return (
-    <article className="flex min-w-0 flex-col">
+    <article className="flex w-full min-w-0 flex-col">
       {/* Photo + headline open the expanded details */}
       <button type="button" onClick={openDetails} aria-label={`View details for ${name}`} className="group flex w-full flex-1 flex-col text-left">
-        <div className="relative w-full border-4 border-maroon bg-secondary">
+        <div className="relative w-full overflow-hidden border-4 border-maroon bg-secondary">
           {primaryPhoto ? (
-            <img
+            <FleetPhoto
               src={primaryPhoto.url}
               alt={formatTrailerAlt(trailer, representative ? "representative fleet photo" : undefined)}
               loading="lazy"
-              className="block aspect-[3/2] w-full object-cover object-[50%_35%] sm:aspect-[6/5]"
+              className="aspect-[3/2] w-full object-[50%_35%] sm:aspect-[6/5]"
             />
           ) : (
             <div className="grid aspect-[3/2] w-full place-items-center sm:aspect-[6/5]">
@@ -47,18 +48,14 @@ export default function TrailerCard({ trailer, onQuickView }: TrailerCardProps) 
             </div>
           )}
           {statusTag && <span className={`absolute left-2 top-2 ${statusTag.className}`}>{statusTag.label}</span>}
-          {representative && (
-            <span className="absolute bottom-0 right-0 bg-maroon px-2 py-1 text-xs font-semibold text-cream">
-              Representative fleet photo
-            </span>
-          )}
+          {representative && <RepresentativeTag />}
         </div>
 
         <div className="flex w-full gap-3 pb-2.5">
           <UnitTag unit={trailer.unitNumber} />
           <div className="min-w-0 pt-2">
             <h3 className="font-label text-[1.8125rem] font-normal leading-[1.05] tracking-[0.02em] underline-offset-4 group-hover:underline">{name}</h3>
-            {trailer.description && <p className="mt-1 line-clamp-2 text-[0.9375rem] leading-snug">{trailer.description}</p>}
+            {trailer.description && <p className="mt-1 text-[0.9375rem] leading-snug">{trailer.description}</p>}
             <p className="mt-1 text-[0.9375rem] leading-snug">
               {trailer.type === "reefer"
                 ? trailer.engineHourRate

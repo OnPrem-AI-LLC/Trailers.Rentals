@@ -18,7 +18,7 @@ export function NextActionButton({ action, onSubmitDocuments, submitting, small 
     return <Button {...look} disabled={submitting} onClick={onSubmitDocuments}>{submitting ? "Submitting…" : action.label}</Button>;
   }
   // An anchor on this page or an email address is for the browser, a path for the router.
-  const plain = /^(#|mailto:)/.test(action.to);
+  const plain = /^(#|mailto:|tel:)/.test(action.to);
   return (
     <Button asChild {...look}>
       {plain ? <a href={action.to}>{action.label}</a> : <Link href={action.to}>{action.label}</Link>}
@@ -56,7 +56,12 @@ export default function RenterProgressCard({ progress, ...actions }: { progress:
           </>
         )}
         <p className="text-[1.0625rem]">{text}</p>
-        {action && <div className="mt-4"><NextActionButton action={action} {...actions} /></div>}
+        {action && (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <NextActionButton action={action} {...actions} />
+            {action.or && <NextActionButton action={action.or} {...actions} small />}
+          </div>
+        )}
         {outstanding.length > 0 && (
           <div className="mt-5 border-t border-brass pt-4">
             <p className="mb-2 flex items-center gap-2 font-bold">

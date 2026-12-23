@@ -16,9 +16,11 @@ export const COMPANY = {
   state: "WV",
   zip: "25405", // per the company's FMCSA registration (MCS-150 updated 2026-04)
   email: "info@trailers.rentals",
-  // Telephone number for the DMCA designated-agent block on /legal.
-  // 17 U.S.C. 512(c)(2) requires it; the page hides the line while this is
-  // empty. Sam must supply it before relying on the safe harbour.
+  // The yard's telephone, as it should be printed: "703-555-0100". While this
+  // is empty every "Call the yard" line on the site stays hidden and the email
+  // takes its place. Filling it in also prints it in the DMCA designated-agent
+  // block on /legal (17 U.S.C. 512(c)(2) requires one there). Sam must confirm
+  // the number before it is published.
   phone: "" as string,
   // Mailbox for notices of claimed infringement. Must be one the business
   // controls: deluxelogistics.com is NOT the owner's domain.
@@ -34,6 +36,9 @@ export const COMPANY = {
   // different days for the same instant.
   timeZone: "America/New_York",
 } as const;
+
+/** tel: link for COMPANY.phone; empty while there is no number on file. */
+export const PHONE_HREF = COMPANY.phone ? `tel:+1${COMPANY.phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")}` : "";
 
 export const YARD = {
   address: YARD_STREET,

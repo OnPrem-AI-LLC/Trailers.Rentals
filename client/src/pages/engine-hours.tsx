@@ -15,9 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
-import { ChevronLeft } from "lucide-react";
 import UnitHeading from "@/components/unit-heading";
-import { Notice, PageTitle, Panel, SectionHeading } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel, SectionHeading } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import type { EngineHourEntry, Rental } from "@shared/schema";
 import { hasEngineHours } from "@shared/trailer-format";
@@ -111,9 +110,7 @@ export default function EngineHoursPage() {
 
   return (
     <PageShell width="narrow">
-      <Button variant="link" className="mb-2 px-0" onClick={() => navigate("/dashboard")}>
-        <ChevronLeft /> Back to Dashboard
-      </Button>
+      <BackLink href="/dashboard">Back to dashboard</BackLink>
 
       <PageTitle title="Engine Hours" className="mb-5" />
       <div className="mb-6">
