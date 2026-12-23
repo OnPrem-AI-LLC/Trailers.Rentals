@@ -21,7 +21,7 @@ export const COMPANY = {
   // takes its place. Filling it in also prints it in the DMCA designated-agent
   // block on /legal (17 U.S.C. 512(c)(2) requires one there). Sam must confirm
   // the number before it is published.
-  phone: "" as string,
+  phone: "703-729-1212" as string,
   // Mailbox for notices of claimed infringement. Must be one the business
   // controls: deluxelogistics.com is NOT the owner's domain.
   dmcaEmail: "info@trailers.rentals",
