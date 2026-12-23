@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import FirstPaymentLines from "@/components/first-payment-lines";
 import { NATIVE_SELECT } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -188,6 +189,12 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                   {SERVICE_PLAN.name} ({formatCents(hasPlan ? terms.servicePlanMonthly : SERVICE_PLAN.monthlyCents)}/month, billed with rent)
                 </Label>
               </div>
+
+              {!rental.depositPaid && rateValid && (
+                <div className="border border-input bg-background p-3">
+                  <FirstPaymentLines rental={newPrice} totalLabel="First payment" />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {dateField("startDate", "Start date",

@@ -5,7 +5,7 @@ import { emailLogs, users, marketingSuppressions, type Trailer } from "@shared/s
 import { COMPANY, YARD } from "@shared/constants";
 import { docLabel, docList, missingDocs } from "@shared/documents";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
-import { REFUND_RULE, SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
+import { LATE_FEE_RULE, REFUND_RULE, SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { renderLetter, type Block, type Letter, type Row } from "./email-letter";
 import { makeUnsubscribeToken } from "./unsubscribe";
@@ -721,6 +721,56 @@ export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Pr
   }, rentalMeta("monthly_invoice", data));
 }
 
+interface PaymentFailedData extends TrailerFields {
+  rentalId: string;
+  companyName: string;
+  amount: number; // cents still owed
+  /** Monthly rent, charged to the card on file. Otherwise an invoice the renter pays from its email. */
+  monthly: boolean;
+  payUrl: string | null; // Stripe's page for this invoice
+  retryAt: Date | null; // null when Stripe will not try the card again
+}
+
+/** Sent once per failed try. */
+export async function sendPaymentFailedEmail(data: PaymentFailedData & RentalEmail): Promise<void> {
+  const amount = formatCents(data.amount);
+  await sendToRenter(data.renterEmail, `Action required: your ${data.monthly ? "monthly payment" : "invoice"} of ${amount} was not paid`, {
+    title: data.monthly ? "Your Monthly Payment Did Not Go Through" : "Your Invoice Is Overdue",
+    accent: "#b91c1c",
+    name: data.renterName,
+    blocks: [
+      data.monthly
+        ? `We could not charge your card for this month's rental of the ${data.trailerName}. Please pay now with the same card or a new one. A new card is also used for the following months.`
+        : `An invoice for your rental of the ${data.trailerName} is past its due date.`,
+      { rows: [["Company", data.companyName], ...trailerRows(data), ["Amount due", amount]] },
+      !!data.retryAt && `If you do not pay before then, we will try your card again on ${billingDay(data.retryAt)}.`,
+      LATE_FEE_RULE,
+    ],
+    button: data.payUrl ? { label: data.monthly ? "Update Card and Pay" : "Pay Now", url: data.payUrl } : { label: "Go to Your Dashboard", url: dashboardUrl() },
+    after: [{ small: "If you have already paid, you can ignore this email." }],
+  }, rentalMeta("payment_failed", data));
+}
+
+export async function sendPaymentOverdueAdminEmail(data: PaymentFailedData & { attempt: number }): Promise<void> {
+  const amount = formatCents(data.amount);
+  await sendLetter(ADMIN_EMAIL, `[Overdue] ${data.companyName}: ${amount} not paid, ${data.trailerName}`, {
+    title: "Payment Overdue",
+    accent: "#b91c1c",
+    blocks: [
+      `${data.monthly ? "The monthly payment" : "An invoice"} for this rental was not paid. The renter has been emailed a link to pay it.`,
+      { rows: [
+        ["Company", data.companyName],
+        ...trailerRows(data),
+        ["Amount due", amount],
+        ["Attempt", data.monthly ? String(data.attempt) : null],
+        ["Next attempt", data.retryAt ? billingDay(data.retryAt) : "None: Stripe will not try again by itself"],
+      ] },
+      "The rental is marked as overdue until the invoice is paid, or voided in Stripe.",
+    ],
+    button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },
+  }, rentalMeta("admin_payment_overdue", data));
+}
+
 export interface SubscriptionCancelRequestedData extends RentalEmail, TrailerFields, PricedRental {
   /** The signed-in renter, when the company uses another address. */
   alsoTo?: string;
@@ -779,10 +829,10 @@ export async function sendSubscriptionBlockedNoConsentAdminEmail(data: TrailerFi
 }
 
 /** Something about a rental's money needs a person. */
-export async function sendActionRequiredAdminEmail(data: { rentalId: string; title: string; message: string }): Promise<void> {
+export async function sendActionRequiredAdminEmail(data: { rentalId: string; title: string; message: string; forInformation?: boolean }): Promise<void> {
   const what = `Rental #${data.rentalId.slice(-8).toUpperCase()}: ${data.title}`;
-  await sendLetter(ADMIN_EMAIL, `[Action] ${what}`, {
-    title: "Action Required",
+  await sendLetter(ADMIN_EMAIL, `[${data.forInformation ? "Notice" : "Action"}] ${what}`, {
+    title: data.forInformation ? "For Your Information" : "Action Required",
     accent: "#f59e0b",
     blocks: [{ strong: what }, data.message],
     button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },

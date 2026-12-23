@@ -58,8 +58,8 @@ export default function AdminRentals() {
         </div>
         <div className="shrink-0 max-sm:basis-[calc(100%-13rem)] sm:text-right">
           <p className="font-bold">${(r.monthlyRate / 100).toLocaleString()}<span className="text-sm font-medium text-muted-foreground">/mo</span></p>
-          <p className={`text-[0.8125rem] font-semibold ${r.depositPaid ? "text-success" : "text-muted-foreground"}`}>
-            {r.depositPaid ? "First payment paid" : "Not paid"}
+          <p className={`text-[0.8125rem] font-semibold ${r.paymentOverdueSince ? "text-destructive" : r.depositPaid ? "text-success" : "text-muted-foreground"}`}>
+            {r.paymentOverdueSince ? "Payment overdue" : r.depositPaid ? "First payment paid" : "Not paid"}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:ml-0 sm:w-48 sm:justify-end">

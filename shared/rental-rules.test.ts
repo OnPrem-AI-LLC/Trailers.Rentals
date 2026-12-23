@@ -5,7 +5,7 @@ import type { Rental } from "./schema";
 import { agreementPaymentRows, agreementPaymentTerms, firstPaymentTerms, monthlyTotalCents } from "./pricing";
 import { rentalReasons } from "./rental-queue";
 import {
-  canBeSigned, doubleBookings, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
+  canBeSigned, doubleBookings, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
   termsEffect, termsToSign, trailerIsOut,
 } from "./rental-rules";
 
@@ -17,7 +17,7 @@ function rental(over: Partial<Rental>): Rental {
     status: "pending_agreement", createdAt: daysFromNow(-3), agreementSentAt: null, agreementSignedAt: null, agreementResignRequestedAt: null,
     startDate: null, endDate: null, pickupConfirmedAt: null, returnConfirmedAt: null, cancelledAt: null,
     returnReportedAt: null, noticeGivenAt: null, subscriptionCancelRequestedAt: null, cancelWhenBillingEnds: false, firstPaymentAt: null,
-    trailerSwappedAt: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
+    trailerSwappedAt: null, paymentOverdueSince: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
     depositPaid: false, depositSettledAt: null, stripeSubscriptionId: null, subscriptionEndsAt: null,
     ...over,
   } as Rental;
@@ -160,4 +160,25 @@ test("a changed agreement on a paid rental asks for no second first payment", ()
   assert.equal(agreementPaymentRows(paid).at(-1)?.value, "$1,390");
   assert.match(agreementPaymentTerms({ ...paid, depositAmount: null }), /as stated in the earlier agreement/);
   assert.equal(agreementPaymentTerms({ ...paid, depositPaid: false }), firstPaymentTerms(paid));
+});
+
+test("an unpaid invoice is on the list for open and closed rentals until it is cleared", () => {
+  assert.ok(reasons(active({ paymentOverdueSince: NOW })).includes("payment_overdue"));
+  assert.ok(reasons(active({ status: "completed", depositSettledAt: NOW, paymentOverdueSince: NOW })).includes("payment_overdue"));
+  assert.ok(!reasons(active()).includes("payment_overdue"));
+});
+
+test("a rental activated without its first payment can still pay it, is on the list and earns nothing", () => {
+  const unpaid = active({ depositPaid: false });
+  assert.equal(owesFirstPayment(unpaid), true);
+  assert.equal(owesFirstPayment(rental({ status: "pending_payment" })), true);
+  assert.equal(owesFirstPayment(rental({ status: "pending_agreement" })), false);
+  assert.equal(owesFirstPayment(active()), false);
+  assert.equal(owesFirstPayment(active({ status: "cancelled", depositPaid: false })), false);
+  assert.ok(reasons(unpaid).includes("active_unpaid"));
+  assert.equal(monthlyRevenueCents([
+    { status: "active_in_use", depositPaid: true, monthlyRate: 139000, servicePlanMonthly: 25000 },
+    { status: "active", depositPaid: false, monthlyRate: 139000, servicePlanMonthly: 0 },
+    { status: "completed", depositPaid: true, monthlyRate: 139000, servicePlanMonthly: 0 },
+  ]), 164000);
 });

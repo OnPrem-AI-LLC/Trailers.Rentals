@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { Notice, Panel } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
+import FirstPaymentLines from "@/components/first-payment-lines";
 import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, INSET, NATIVE_SELECT, RentalStatusBadge, humanize, type StatusVariant } from "@/components/admin/kit";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -1211,6 +1212,11 @@ export default function AdminRequestDetail() {
                 Include the {SERVICE_PLAN.name} ({formatCents(SERVICE_PLAN.monthlyCents)}/month, billed with rent; the application {app?.servicePlan ? "requested it" : "did not request it"})
               </Label>
             </div>
+            {rateValid && (
+              <div className="border border-input bg-background p-3">
+                <FirstPaymentLines rental={{ monthlyRate: rate, servicePlanMonthly: rentalForm.servicePlan ? SERVICE_PLAN.monthlyCents : 0 }} totalLabel="First payment" />
+              </div>
+            )}
           </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setRentalDialog(null)}>Cancel</Button>

@@ -74,8 +74,9 @@ import { finalizeDepositPayment } from "./deposit-service";
 import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent, paymentProblem } from "./first-payment";
 import { accountState, registerAdminRentalRoutes } from "./admin-rental-routes";
 import { RefusedError, confirmReturn, pickupChange, recordNotice, recordSignature, reportReturn, startBillingAtPickup } from "./rental-service";
+import { clearIfSettled } from "./payment-overdue";
 import { signedAgreementHtml } from "./agreement-document";
-import { canBeSigned, isListable, isLive, needsNewSignature, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
+import { canBeSigned, isListable, isLive, monthlyRevenueCents, needsNewSignature, owesFirstPayment, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
 import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { z } from "zod";
@@ -1493,7 +1494,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const allRentals = await storage.listRentals();
       const held = await storage.getOpenRentalsByTrailer();
       const activeRentals = allRentals.filter(r => r.status === "active" || r.status === "active_in_use");
-      const mrr = activeRentals.reduce((sum, r) => sum + monthlyTotalCents(r), 0);
+      const mrr = monthlyRevenueCents(allRentals);
       const pendingPickups = activeRentals.filter(r => !r.pickupConfirmedAt).length;
       return res.json({
         totalTrailers: allTrailers.filter(t => t.status !== "inactive").length,
@@ -2211,10 +2212,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Admin: create one-off invoice for a rental customer
   app.post("/api/admin/rentals/:id/create-invoice", requireAdmin, async (req: Request, res: Response) => {
+    let claimed: string | null = null; // set while a failure may be tried again
     try {
-      const { amount, description } = z.object({
+      const { amount, description, requestId } = z.object({
         amount: z.number().int().min(100, "Minimum $1.00"),
         description: z.string().min(3).max(200),
+        // Made by the page when the form opens, so a second click is the same request.
+        requestId: z.string().uuid({ message: "Reload the page and try again" }),
       }).parse(req.body);
 
       const rental = await storage.getRental(req.params.id);
@@ -2222,6 +2226,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!rental.stripeCustomerId) {
         return res.status(400).json({ message: "No Stripe customer on file for this rental" });
       }
+      const onceKey = `admin_invoice_${rental.id}_${requestId}`;
+      const claim = await storage.claimOnce(onceKey, "admin_invoice");
+      if (claim === "busy") return res.status(409).json({ message: "This invoice is already being sent." });
+      if (claim === "done") return res.json({ success: true, repeated: true });
+      claimed = onceKey;
 
       const stripe = await getUncachableStripeClient();
 
@@ -2252,7 +2261,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       await stripe.invoices.finalizeInvoice(invoice.id);
-      await stripe.invoices.sendInvoice(invoice.id);
+      // It exists now, so another try would charge the renter twice.
+      await storage.finishOnce(onceKey);
+      claimed = null;
+      const emailSent = await stripe.invoices.sendInvoice(invoice.id).then(() => true, (err) => {
+        console.error(`[invoice] ${invoice.id} was created but Stripe did not email it:`, err);
+        return false;
+      });
 
       await logAuditEvent({
         req,
@@ -2260,13 +2275,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "admin_invoice_created",
         entityType: "rental",
         entityId: rental.id,
-        description: `Admin created one-off invoice $${(amount / 100).toFixed(2)} — "${description}" (Stripe invoice: ${invoice.id})`,
+        description: `Admin created one-off invoice $${(amount / 100).toFixed(2)} — "${description}" (Stripe invoice: ${invoice.id})${emailSent ? "" : ". Stripe could not email it to the renter"}`,
         isAdminEntry: true,
       });
 
-      return res.json({ success: true, invoiceId: invoice.id });
+      return res.json({ success: true, invoiceId: invoice.id, emailSent });
     } catch (err: unknown) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
+      if (claimed) await storage.releaseOnce(claimed).catch((e) => console.error("[invoice] could not release the request:", e));
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input", errors: err.errors });
       console.error("Admin create-invoice error:", err);
       return res.status(500).json({ message: err instanceof Error ? err.message : "Failed to create invoice" });
     }
@@ -2519,11 +2535,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || user.companyId !== rental.companyId) {
         return res.status(403).json({ message: "Access denied" });
       }
-      if (rental.status !== "pending_payment") {
-        return res.status(400).json({ message: "Rental is not awaiting payment" });
-      }
       if (rental.depositPaid) {
         return res.status(400).json({ message: "The first payment has already been made" });
+      }
+      // Also on a rental an admin activated before it was paid.
+      if (!owesFirstPayment(rental)) {
+        return res.status(400).json({ message: "Rental is not awaiting payment" });
       }
       if (!rental.monthlyRate || rental.monthlyRate <= 0) {
         return res.status(400).json({ message: "Monthly rate not set on this rental. Contact admin." });
@@ -3023,6 +3040,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           description: c.description,
           createdAt: new Date(c.created * 1000).toISOString(),
           receiptUrl: c.receipt_url,
+          amountRefunded: c.amount_refunded,
+          disputed: c.disputed,
         })),
         invoices: rentalInvoices.map((inv) => ({
           id: inv.id,
@@ -3038,6 +3057,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (err: unknown) {
       console.error("Invoice fetch error:", err);
       return res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  // The renter's way to pay an overdue invoice or change the card: Stripe's page
+  // for it, asked for each time because its address expires.
+  app.get("/api/rentals/:id/overdue-invoice", requireRenter, async (req: Request, res: Response) => {
+    try {
+      const rental = await storage.getRental(req.params.id);
+      if (!rental) return res.status(404).json({ message: "Rental not found" });
+      const user = await storage.getUser(req.session.userId!);
+      if (!user || user.companyId !== rental.companyId) return res.status(403).json({ message: "Access denied" });
+      if (!rental.overdueInvoiceId) return res.json({ settled: true });
+      const stripe = await getUncachableStripeClient();
+      // Paid a moment ago, and the webhook is still on its way.
+      if (await clearIfSettled(stripe, rental)) return res.json({ settled: true });
+      const { hosted_invoice_url: url } = await stripe.invoices.retrieve(rental.overdueInvoiceId);
+      if (!url) return res.status(502).json({ message: `The payment page could not be opened. Please write to ${COMPANY.email}.` });
+      return res.json({ url });
+    } catch (err: unknown) {
+      console.error("Overdue invoice error:", err);
+      return res.status(500).json({ message: `The payment page could not be opened. Please try again, or write to ${COMPANY.email}.` });
     }
   });
 

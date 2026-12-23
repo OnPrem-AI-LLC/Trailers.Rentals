@@ -4,7 +4,7 @@
  */
 
 import { COMPANY, YARD } from "./constants";
-import { SERVICE_PLAN, agreementPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents, servicePlanWork, type AgreementPricing } from "./pricing";
+import { LATE_FEE_RULE, SERVICE_PLAN, agreementPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents, servicePlanWork, type AgreementPricing } from "./pricing";
 import { engineHoursIncluded } from "./trailer-format";
 
 export interface AgreementClause {
@@ -31,7 +31,7 @@ export function agreementClauses(
       title: "Rental rate & payment",
       text: `Lessee agrees to pay ${formatCents(rental.monthlyRate)}/month`
         + (plan > 0 ? ` plus ${formatCents(plan)}/month for the optional ${SERVICE_PLAN.name} (${formatCents(monthlyTotalCents(rental))}/month in total), billed together` : "")
-        + `. ${agreementPaymentTerms(rental)} Payments 10+ days late are subject to a 5% late fee.`,
+        + `. ${agreementPaymentTerms(rental)} ${LATE_FEE_RULE}`,
     },
     {
       title: "No mileage fees, no hidden fees",

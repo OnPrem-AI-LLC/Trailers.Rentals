@@ -26,6 +26,7 @@ import {
   type SiteContent,
   type EmailLog,
   type JobListing,
+  type RentalAdjustment,
   type InsertJobListing,
   users,
   trailers,
@@ -45,6 +46,8 @@ import {
   checkinPhotos,
   jobListings,
   marketingSuppressions,
+  rentalAdjustments,
+  processedEvents,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, or, ne, gt, gte, lte, notInArray, sql, isNull } from "drizzle-orm";
@@ -124,6 +127,24 @@ export interface IStorage {
   getOpenRentalsByTrailer(): Promise<Map<string, Rental>>;
   /** Update only while the rental still records this subscription id. */
   updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
+
+  /** The rental whose first payment this is. */
+  getRentalByFirstPayment(paymentIntentId: string): Promise<Rental | undefined>;
+  listRentalsByStripeCustomer(customerId: string): Promise<Rental[]>;
+  getRentalByOverdueInvoice(invoiceId: string): Promise<Rental | undefined>;
+
+  // Refunds and disputes
+  /** Insert, or bring the stored row to this status and amount. The part is set once. */
+  saveRentalAdjustment(data: typeof rentalAdjustments.$inferInsert): Promise<RentalAdjustment>;
+  /** Oldest first. Without an id: every rental's. */
+  listRentalAdjustments(rentalId?: string): Promise<RentalAdjustment[]>;
+
+  // Things that must happen once
+  /** "new": the caller does it, then calls finishOnce or releaseOnce. "done": it was done. "busy": somebody is doing it. */
+  claimOnce(id: string, type: string): Promise<"new" | "done" | "busy">;
+  finishOnce(id: string): Promise<void>;
+  /** It failed; the next try may start at once. */
+  releaseOnce(id: string): Promise<void>;
 
   // Documents
   createDocument(doc: InsertDocument): Promise<Document>;
@@ -493,6 +514,56 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(rentals.id, id), eq(rentals.stripeSubscriptionId, subscriptionId)))
       .returning();
     return row ?? undefined;
+  }
+
+  async getRentalByFirstPayment(paymentIntentId: string): Promise<Rental | undefined> {
+    const [rental] = await db.select().from(rentals).where(eq(rentals.stripeDepositIntentId, paymentIntentId));
+    return rental;
+  }
+
+  async listRentalsByStripeCustomer(customerId: string): Promise<Rental[]> {
+    return db.select().from(rentals).where(eq(rentals.stripeCustomerId, customerId));
+  }
+
+  async getRentalByOverdueInvoice(invoiceId: string): Promise<Rental | undefined> {
+    const [rental] = await db.select().from(rentals).where(eq(rentals.overdueInvoiceId, invoiceId));
+    return rental;
+  }
+
+  // ── Refunds and disputes ───────────────────────────────────────────
+  async saveRentalAdjustment(data: typeof rentalAdjustments.$inferInsert): Promise<RentalAdjustment> {
+    const [row] = await db.insert(rentalAdjustments).values(data).onConflictDoUpdate({
+      target: rentalAdjustments.stripeId,
+      set: { status: data.status, amount: data.amount, reason: data.reason ?? null, updatedAt: new Date() },
+    }).returning();
+    return row;
+  }
+
+  async listRentalAdjustments(rentalId?: string): Promise<RentalAdjustment[]> {
+    return db.select().from(rentalAdjustments)
+      .where(rentalId ? eq(rentalAdjustments.rentalId, rentalId) : undefined)
+      .orderBy(rentalAdjustments.createdAt);
+  }
+
+  // ── Things that must happen once ───────────────────────────────────
+  async claimOnce(id: string, type: string): Promise<"new" | "done" | "busy"> {
+    const [won] = await db.insert(processedEvents).values({ id, type }).onConflictDoUpdate({
+      target: processedEvents.id,
+      set: { claimedAt: sql`now()` },
+      // Left behind by a run that died, for example in a deploy.
+      setWhere: sql`${processedEvents.processedAt} IS NULL AND ${processedEvents.claimedAt} < now() - interval '2 minutes'`,
+    }).returning({ id: processedEvents.id });
+    if (won) return "new";
+    const [row] = await db.select({ processedAt: processedEvents.processedAt }).from(processedEvents).where(eq(processedEvents.id, id));
+    return row?.processedAt ? "done" : "busy";
+  }
+
+  async finishOnce(id: string): Promise<void> {
+    await db.update(processedEvents).set({ processedAt: sql`now()` }).where(eq(processedEvents.id, id));
+  }
+
+  async releaseOnce(id: string): Promise<void> {
+    await db.delete(processedEvents).where(and(eq(processedEvents.id, id), isNull(processedEvents.processedAt)));
   }
 
   // ── Documents ──────────────────────────────────────────────────────

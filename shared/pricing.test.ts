@@ -1,7 +1,7 @@
 // npx tsx --test shared/pricing.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
+import { agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
 import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, noticeEndsAt, renewalTerms, subscriptionTrialEnd } from "./renewal";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -20,6 +20,16 @@ test("lines add up to the total and the plan line appears only when taken", () =
   }
   assert.deepEqual(firstPaymentLines(withPlan).map((l) => l.key), ["rent", "deposit", "plan"]);
   assert.deepEqual(firstPaymentLines(noPlan).map((l) => l.key), ["rent", "deposit"]);
+});
+
+test("any rate splits into the same parts, and a paid rental's agreement shows what was collected", () => {
+  const odd = { monthlyRate: 152550, servicePlanMonthly: 25000 };
+  const b = firstPaymentBreakdown(odd);
+  assert.equal(b.rentCents + b.depositCents + b.planCents, firstPaymentCents(odd));
+  assert.equal(b.depositCents, 152550);
+  const rows = agreementPaymentRows({ ...odd, depositPaid: true, depositAmount: 139000 });
+  assert.equal(rows.at(-1)?.value, "$1,390");
+  assert.equal(agreementPaymentRows({ ...odd, depositPaid: false }).at(-1)?.value, "$3,301");
 });
 
 test("the Stripe description and agreement clause carry every amount", () => {

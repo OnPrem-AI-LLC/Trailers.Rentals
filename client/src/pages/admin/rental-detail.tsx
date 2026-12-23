@@ -13,11 +13,12 @@ import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { Input } from "@/components/ui/input";
 import { FileText, ExternalLink, CheckCircle, CreditCard, Clock, Download, Phone, PlusCircle, XCircle, Send, Pencil, Archive, Trash2, QrCode, RotateCcw } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import type { Rental, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
+import type { Rental, RentalAdjustment, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
 import { noticeEndsAt } from "@shared/renewal";
 import { STATUS_MOVES, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, termsToSign, trailerIsOut } from "@shared/rental-rules";
+import { REFUND_PART_LABELS, adjustmentStatus, disputeNeedsAnswer, refundDue, returnedCents } from "@shared/refund-rules";
 import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
@@ -41,7 +42,9 @@ interface RentalDetailData {
   /** Never signed or paid, as far as the database knows; Stripe is asked on delete. */
   deletable: boolean;
   account: { state: "none" | "invited" | "active" | "deactivated"; inviteExpiresAt: string | null; userId: string | null };
-  stripeLinks: { customer: string | null; subscription: string | null; payment: string | null };
+  stripeLinks: { customer: string | null; subscription: string | null; payment: string | null; overdueInvoice: string | null };
+  /** Refunds and disputes Stripe reported, newest first. */
+  adjustments: (RentalAdjustment & { link: string | null })[];
 }
 
 interface InvoiceData {
@@ -49,6 +52,7 @@ interface InvoiceData {
   charges: {
     id: string; amount: number; currency: string; status: string | null;
     description: string | null; createdAt: string; receiptUrl: string | null;
+    amountRefunded: number; disputed: boolean;
   }[];
   invoices: {
     id: string; amount: number; currency: string; status: string | null;
@@ -99,6 +103,8 @@ export default function AdminRentalDetail() {
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceDesc, setInvoiceDesc] = useState("");
+  // One per opened form: the server sends one invoice for it, however often the button is pressed.
+  const [invoiceRequestId, setInvoiceRequestId] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [settleNote, setSettleNote] = useState("");
@@ -194,22 +200,23 @@ export default function AdminRentalDetail() {
 
   const createInvoiceMut = useMutation({
     mutationFn: async ({ amount, description }: { amount: number; description: string }) => {
-      const res = await apiRequest("POST", `/api/admin/rentals/${rentalId}/create-invoice`, { amount, description });
+      const res = await apiRequest("POST", `/api/admin/rentals/${rentalId}/create-invoice`, { amount, description, requestId: invoiceRequestId });
       if (!res.ok) {
         const err = await res.json() as { message: string };
         throw new Error(err.message);
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: ({ emailSent }: { emailSent?: boolean }) => {
       qc.invalidateQueries({ queryKey: ["/api/rentals", rentalId, "invoices"] });
       qc.invalidateQueries({ queryKey: ["/api/admin/rentals", rentalId] });
       setShowInvoiceForm(false);
       setInvoiceAmount("");
       setInvoiceDesc("");
-      toast({ title: "Invoice sent!", description: "The customer has been emailed a Stripe invoice." });
+      if (emailSent === false) toast({ title: "Invoice created, not emailed", description: "Stripe did not email it. Send it from the Stripe dashboard.", variant: "destructive" });
+      else toast({ title: "Invoice sent!", description: "The customer has been emailed a Stripe invoice." });
     },
-    onError: (err: Error) => toast({ title: "Invoice failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Invoice failed", description: serverMessage(err, "No invoice was sent."), variant: "destructive" }),
   });
 
   const cancelSubMut = useMutation({
@@ -350,7 +357,11 @@ export default function AdminRentalDetail() {
   }
   if (user.role !== "admin") { navigate("/dashboard"); return null; }
 
-  const { rental, company, trailer, docs, auditLogs, deletable, account, stripeLinks } = data ?? {};
+  const { rental, company, trailer, docs, auditLogs, deletable, account, stripeLinks, adjustments = [] } = data ?? {};
+  // Of the recorded first payment, not of an earlier one that was sent back.
+  const refunded = rental?.depositPaid && rental.stripeDepositIntentId
+    ? returnedCents(adjustments.filter((a) => a.paymentIntentId === rental.stripeDepositIntentId)) : 0;
+  const due = rental ? refundDue(rental) : null;
 
 
   return (
@@ -427,6 +438,18 @@ export default function AdminRentalDetail() {
                   )}
                 </div>
               }>
+                {rental.paymentOverdueSince && (
+                  <Notice tone="danger" className="mt-4" title={`Payment overdue${rental.overdueAmount != null ? `: ${formatCents(rental.overdueAmount)}` : ""}`}>
+                    Not paid since {yardDate(rental.paymentOverdueSince)}. The renter was emailed a link to pay. This clears by itself when the invoice is paid, or voided in Stripe.
+                    {stripeLinks?.overdueInvoice && <> <a href={stripeLinks.overdueInvoice} target="_blank" rel="noreferrer" className="font-bold text-primary underline underline-offset-4">Open the invoice in Stripe</a></>}
+                  </Notice>
+                )}
+                {adjustments.filter((a) => a.kind === "dispute" && disputeNeedsAnswer(a.status)).map((a) => (
+                  <Notice key={a.id} tone="danger" className="mt-4" title={`The renter's bank disputes a payment of ${formatCents(a.amount)}`}>
+                    Answer it in Stripe before its deadline, or it is lost.
+                    {a.link && <> <a href={a.link} target="_blank" rel="noreferrer" className="font-bold text-primary underline underline-offset-4">Open the dispute in Stripe</a></>}
+                  </Notice>
+                ))}
                 {needsNewSignature(rental) && (
                   <Notice tone="warning" className="mt-4">
                     The terms changed on {new Date(rental.agreementResignRequestedAt!).toLocaleDateString()} and the renter has not signed the new agreement yet.
@@ -555,11 +578,15 @@ export default function AdminRentalDetail() {
                   ) : (
                     // What was collected, not what today's rate would give
                     <dl className="text-base">
+                      {rental.firstPaymentAmount != null && rental.depositAmount != null && (
+                        <RateLine label={`First month${rental.firstPaymentAmount > rental.depositAmount * 2 ? `, with ${SERVICE_PLAN.name}` : "'s rent"} (kept after pickup)`}>{formatCents(rental.firstPaymentAmount - rental.depositAmount)}</RateLine>
+                      )}
                       <RateLine label="Refundable security deposit">{rental.depositAmount != null ? formatCents(rental.depositAmount) : "Not recorded; see the signed agreement"}</RateLine>
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 border-t-[3px] border-maroon pt-2">
                         <dt className="lettering flex items-center gap-2 text-2xl text-success"><CheckCircle className="h-5 w-5" /> First payment paid</dt>
                         {rental.firstPaymentAmount != null && <dd className="ml-auto font-display text-3xl">{formatCents(rental.firstPaymentAmount)}</dd>}
                       </div>
+                      {refunded > 0 && <RateLine label="Gone back in Stripe so far">{formatCents(refunded)}{isClosed(rental) && due != null ? ` of ${formatCents(due)} due` : ""}</RateLine>}
                     </dl>
                   )}
                 </div>
@@ -573,7 +600,7 @@ export default function AdminRentalDetail() {
                         <p className="text-sm">
                           {neverPickedUp(rental)
                             ? `The trailer was never picked up, so the whole first payment${rental.firstPaymentAmount != null ? ` of ${formatCents(rental.firstPaymentAmount)}` : ""} goes back. Refund it in Stripe`
-                            : "The deposit is still to be settled. Refund it in Stripe"}{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage.
+                            : "The deposit is still to be settled. Refund it in Stripe"}{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage. A refund of the full amount is recorded by itself.
                         </p>
                         <div className="flex flex-wrap gap-2">
                           <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="min-w-[200px] flex-1" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
@@ -602,6 +629,32 @@ export default function AdminRentalDetail() {
                 )}
               </Panel>
 
+              {adjustments.length > 0 && (
+                <Panel title="Refunds and Disputes">
+                  <div className="-my-2 divide-y divide-border">
+                    {adjustments.map((a) => (
+                      <div key={a.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <div>
+                          <div className="font-semibold">{a.kind === "refund" ? "Refund" : "Dispute"}: {REFUND_PART_LABELS[a.part] ?? a.part}</div>
+                          <div className="text-[0.8125rem] text-muted-foreground">{new Date(a.createdAt).toLocaleDateString()}{a.reason ? `, ${a.reason.replace(/_/g, " ")}` : ""}</div>
+                          <Badge className="mt-1" variant={a.status === "failed" || a.status === "lost" || disputeNeedsAnswer(a.status) ? "destructive" : a.status === "succeeded" || a.status === "won" ? "success" : "secondary"}>
+                            {adjustmentStatus(a)}
+                          </Badge>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="font-bold">{formatCents(a.amount)}</span>
+                          {a.link && (
+                            <a href={a.link} target="_blank" rel="noreferrer" title="Open in Stripe" aria-label="Open in Stripe" className="grid h-11 w-11 place-items-center text-primary hover:bg-accent">
+                              <ExternalLink className="h-4 w-4" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Panel>
+              )}
+
               {/* Stripe payment history */}
               {rental.stripeCustomerId && (
                 <Panel title="Payment History">
@@ -619,6 +672,8 @@ export default function AdminRentalDetail() {
                           <div>
                             <div className="font-semibold">{c.description ?? "Charge"}</div>
                             <div className="text-[0.8125rem] text-muted-foreground">{new Date(c.createdAt).toLocaleDateString()}</div>
+                            {c.amountRefunded > 0 && <Badge className="mt-1 mr-1" variant="secondary">{c.amountRefunded >= c.amount ? "Refunded" : `${formatCents(c.amountRefunded)} refunded`}</Badge>}
+                            {c.disputed && <Badge className="mt-1" variant="destructive">Disputed</Badge>}
                           </div>
                           <div className="flex items-center gap-3">
                             <span className="font-bold">${(c.amount / 100).toLocaleString()}</span>
@@ -949,7 +1004,7 @@ export default function AdminRentalDetail() {
                     <div className="space-y-2 border border-l-8 border-warning bg-warning-soft p-3">
                       <p className="text-sm">
                         The first payment of {formatCents(firstPaymentCents(rental))} has not been received. If the renter paid by check or wire, use
-                        "Record offline payment" below instead. A rental activated here cannot be billed through the site until its first payment is recorded.
+                        "Record offline payment" below instead. The renter can still pay it from their dashboard; monthly billing starts only once it is recorded.
                       </p>
                       <Textarea
                         aria-label="Reason for activating without payment"
@@ -1106,7 +1161,7 @@ export default function AdminRentalDetail() {
                         size="sm"
                         variant="outline"
                         className="w-full"
-                        onClick={() => setShowInvoiceForm(true)}
+                        onClick={() => { setInvoiceRequestId(crypto.randomUUID()); setShowInvoiceForm(true); }}
                       >
                         <PlusCircle />
                         Create One-Off Invoice

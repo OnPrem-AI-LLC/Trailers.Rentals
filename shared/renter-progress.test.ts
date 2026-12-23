@@ -70,3 +70,14 @@ test("a cancelled rental gives way to the one that replaced it", () => {
   assert.equal(rentalOf("a1", [old, rental()])?.id, "r1");
   assert.equal(rentalOf("a1", [old])?.id, "r0");
 });
+
+test("an overdue payment comes first and goes away when it is paid, also on a closed rental", () => {
+  const used = { status: "active_in_use", depositPaid: true, stripeSubscriptionId: "sub_1", startDate: "2026-12-22T00:00:00Z" };
+  assert.deepEqual(at(state({ docTypes: [], rentals: [rental({ ...used, paymentOverdueSince: "2027-01-22T00:00:00Z" })] }))[2], ["#rental-r1", "#documents"]);
+  assert.deepEqual(at(state({ rentals: [rental(used)] }))[2], []);
+  assert.deepEqual(at(state({ rentals: [rental({ ...used, status: "completed", paymentOverdueSince: "2027-01-22T00:00:00Z" })] }))[2], ["#rental-r1"]);
+});
+
+test("a rental activated without its first payment still asks for it", () => {
+  assert.deepEqual(at(state({ rentals: [rental({ status: "active" })] }))[2], ["/dashboard/payment/r1"]);
+});

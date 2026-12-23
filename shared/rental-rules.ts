@@ -1,7 +1,7 @@
 // What an admin may do to a rental at each stage. The server enforces these
 // rules and the admin pages use the same ones to decide what to offer.
 
-import type { PricedRental } from "./pricing";
+import { monthlyTotalCents, type PricedRental } from "./pricing";
 import type { Rental, Trailer } from "./schema";
 
 export const LIVE_STATUSES: readonly string[] = ["active", "active_in_use"];
@@ -25,6 +25,14 @@ export const STATUS_MOVES: Record<string, readonly string[]> = {
 export function trailerIsOut(r: Pick<Rental, "status" | "pickupConfirmedAt" | "returnConfirmedAt">): boolean {
   if (r.status === "completed" || r.returnConfirmedAt) return false;
   return r.status === "active_in_use" || !!r.pickupConfirmedAt;
+}
+
+/** The first payment can be made: due after signing, or still open on a rental an admin activated without it. */
+export const owesFirstPayment = (r: Pick<Rental, "status" | "depositPaid">) => !r.depositPaid && (r.status === "pending_payment" || isLive(r));
+
+/** What active rentals bring in each month. The deposit is never revenue, and a rental whose first payment is outstanding pays nothing yet. */
+export function monthlyRevenueCents(rentals: Pick<Rental, "status" | "depositPaid" | "monthlyRate" | "servicePlanMonthly">[]): number {
+  return rentals.reduce((sum, r) => sum + (isLive(r) && r.depositPaid ? monthlyTotalCents(r) : 0), 0);
 }
 
 /** An active rental whose terms changed after the renter signed. */

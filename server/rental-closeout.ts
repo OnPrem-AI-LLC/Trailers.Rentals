@@ -5,7 +5,8 @@
 
 import type { Rental } from "@shared/schema";
 import { formatCents } from "@shared/pricing";
-import { neverPickedUp } from "@shared/rental-rules";
+import { refundDue, returnedCents } from "@shared/refund-rules";
+import { isClosed, neverPickedUp } from "@shared/rental-rules";
 import { cancelSubscriptionNow, expireOpenCheckoutSessions, findLiveSubscriptionForRental } from "./subscription-service";
 import { getUncachableStripeClient } from "./stripeClient";
 import { storage } from "./storage";
@@ -83,13 +84,35 @@ export function depositRefundMessage(rental: Rental): string {
   return `Refund the security deposit of ${formatCents(rental.depositAmount)} after inspection. The first month's rent and any Service Plan charge are not refundable.${payment}`;
 }
 
+/** What Stripe has sent back of the recorded first payment. */
+async function firstPaymentReturned(rental: Rental): Promise<number> {
+  if (!rental.stripeDepositIntentId) return 0;
+  return returnedCents((await storage.listRentalAdjustments(rental.id)).filter((a) => a.paymentIntentId === rental.stripeDepositIntentId));
+}
+
+/** Everything due back on a closed rental has gone back, so nothing is left to settle. */
+export async function settleIfReturned(rental: Rental): Promise<boolean> {
+  if (!isClosed(rental) || !rental.depositPaid || rental.depositSettledAt) return false;
+  const due = refundDue(rental);
+  const back = await firstPaymentReturned(rental);
+  if (due == null || back < due) return false;
+  if (!(await storage.updateRentalIfCurrent(rental, { depositSettledAt: new Date() }))) return false;
+  await storage.createAuditLog({
+    userId: null, actionType: "deposit_settled", entityType: "rental", entityId: rental.id,
+    description: `${neverPickedUp(rental) ? "First payment" : "Security deposit"} settled: ${formatCents(back)} has gone back in Stripe, all of the ${formatCents(due)} due`,
+    metadata: JSON.stringify({ due, returned: back }), isAdminEntry: false, ipAddress: null,
+  });
+  return true;
+}
+
 export async function flagDepositRefund(rental: Rental, actor: Actor): Promise<void> {
-  if (!rental.depositPaid) return;
+  if (!rental.depositPaid || await settleIfReturned(rental)) return;
+  const back = await firstPaymentReturned(rental);
   await raiseActionRequired({
     rentalId: rental.id,
     actionType: "deposit_refund_needed",
     title: neverPickedUp(rental) ? "first payment refund due" : "deposit refund due",
-    message: depositRefundMessage(rental),
+    message: `${depositRefundMessage(rental)}${back > 0 ? ` ${formatCents(back)} of the first payment has already gone back.` : ""}`,
     dedupeKey: "deposit_refund",
     metadata: { depositAmount: rental.depositAmount, firstPaymentAmount: rental.firstPaymentAmount, paymentIntentId: rental.stripeDepositIntentId },
     userId: actor.userId,

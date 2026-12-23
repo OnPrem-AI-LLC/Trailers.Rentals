@@ -11,7 +11,7 @@ import { seedAdminUser } from "./seed-admin";
 import { runDataFixes, runPrivateFilesMigration } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
 import { applyRateLimits } from "./rate-limits";
-import { WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
+import { WebhookBusyError, WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
 
 const PgSession = connectPgSimple(session);
 
@@ -62,8 +62,8 @@ app.post(
       return res.status(200).json({ received: true });
     } catch (err: any) {
       console.error("Stripe webhook error:", err.message);
-      // 400: not a request from Stripe. 500: ours to fix, and Stripe retries it.
-      return res.status(err instanceof WebhookRequestError ? 400 : 500).json({ error: "Webhook processing error" });
+      // 400: not a request from Stripe. 409: being handled now. 500: ours to fix. Stripe retries the last two.
+      return res.status(err instanceof WebhookRequestError ? 400 : err instanceof WebhookBusyError ? 409 : 500).json({ error: "Webhook processing error" });
     }
   }
 );

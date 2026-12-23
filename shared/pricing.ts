@@ -121,6 +121,9 @@ export function renterPays(type?: string | null): string {
   return `${yours}, damage beyond normal wear, and a 5% late fee on a payment more than 10 days late. That is the whole list.`;
 }
 
+/** The agreement's late fee, word for word. */
+export const LATE_FEE_RULE = "Payments 10+ days late are subject to a 5% late fee.";
+
 export interface PricedRental {
   monthlyRate: number;
   servicePlanMonthly?: number | null;

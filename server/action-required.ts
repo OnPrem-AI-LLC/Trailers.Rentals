@@ -15,6 +15,8 @@ export async function raiseActionRequired(opts: {
   title: string;
   message: string;
   dedupeKey: string;
+  /** Worth an email, but nothing is left to do. */
+  forInformation?: boolean;
   metadata?: Record<string, unknown>;
   userId?: string | null;
   ipAddress?: string | null;
@@ -34,13 +36,13 @@ export async function raiseActionRequired(opts: {
     actionType: opts.actionType,
     entityType: "rental",
     entityId: opts.rentalId,
-    description: `ACTION REQUIRED: ${opts.message}`,
+    description: `${opts.forInformation ? "" : "ACTION REQUIRED: "}${opts.message}`,
     metadata: JSON.stringify({ ...opts.metadata, dedupeKey: opts.dedupeKey }),
     isAdminEntry: true,
     ipAddress: opts.ipAddress ?? null,
   });
   try {
-    await sendActionRequiredAdminEmail({ rentalId: opts.rentalId, title: opts.title, message: opts.message });
+    await sendActionRequiredAdminEmail({ rentalId: opts.rentalId, title: opts.title, message: opts.message, forInformation: opts.forInformation });
   } catch (err) {
     console.error(`[action-required] email failed for rental ${opts.rentalId} (${opts.actionType}):`, err);
   }

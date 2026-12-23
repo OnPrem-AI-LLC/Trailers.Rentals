@@ -17,6 +17,7 @@ import {
 } from "@stripe/react-stripe-js";
 import { FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION } from "@shared/renewal";
 import { REFUND_RULE, firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
+import { owesFirstPayment } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
@@ -361,7 +362,7 @@ export default function PaymentPage() {
       setResult("active");
       return;
     }
-    if (rental && rental.status !== "pending_payment") {
+    if (rental && !owesFirstPayment(rental)) {
       setIntentError(`This rental is not waiting for its first payment. Your dashboard shows the next step.`);
       return;
     }

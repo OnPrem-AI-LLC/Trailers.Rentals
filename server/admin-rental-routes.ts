@@ -90,13 +90,14 @@ export function registerAdminRentalRoutes(app: Express): void {
 
   app.get("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {
     const rental = await requireRental(req.params.id);
-    const [company, trailer, docs, logs, deletable, renter] = await Promise.all([
+    const [company, trailer, docs, logs, deletable, renter, adjustments] = await Promise.all([
       storage.getCompany(rental.companyId).catch(() => null),
       storage.getTrailer(rental.trailerId).catch(() => null),
       storage.getDocuments(undefined, rental.id).catch(() => []),
       storage.getAuditLogs("rental", rental.id).catch(() => []),
       isDeletable(rental),
       storage.getRenterOfCompany(rental.companyId),
+      storage.listRentalAdjustments(rental.id),
     ]);
     const link = (kind: string, id: string | null) => id && stripeDashboardUrl(`${kind}/${id}`);
     res.json({
@@ -106,11 +107,13 @@ export function registerAdminRentalRoutes(app: Express): void {
       docs: docs.map(presentDocument),
       auditLogs: logs,
       deletable,
+      adjustments: adjustments.reverse().map((a) => ({ ...a, link: a.kind === "dispute" ? link("disputes", a.stripeId) : link("payments", a.paymentIntentId ?? a.chargeId) })),
       account: { ...accountState(renter), userId: renter?.id ?? null },
       stripeLinks: {
         customer: link("customers", rental.stripeCustomerId),
         subscription: link("subscriptions", rental.stripeSubscriptionId),
         payment: link("payments", rental.stripeDepositIntentId),
+        overdueInvoice: link("invoices", rental.overdueInvoiceId),
       },
     });
   }));

@@ -58,7 +58,7 @@ export function applyRateLimits(app: Express): void {
   app.use(["/api/pickup", "/api/return"], limiter(15 * MINUTE, 60, REQUESTS, byUser));
   // These email the admin or ask Stripe on every call, so they have their own.
   app.use(["/api/documents", "/api/agreements"], limiter(15 * MINUTE, 60, REQUESTS, byUser));
-  app.use("/api/rentals/:id/invoices", limiter(15 * MINUTE, 60, REQUESTS, byUser));
+  app.use(["/api/rentals/:id/invoices", "/api/rentals/:id/overdue-invoice"], limiter(15 * MINUTE, 60, REQUESTS, byUser));
   app.post(["/api/rentals/:id/engine-hours", "/api/rentals/:id/cancel-subscription"], limiter(15 * MINUTE, 20, REQUESTS, byUser));
   // An open message thread asks again every 30 seconds.
   app.use("/api/rentals", limiter(15 * MINUTE, 300, REQUESTS, byUser));

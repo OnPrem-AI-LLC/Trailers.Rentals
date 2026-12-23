@@ -29,8 +29,8 @@ import RenterProgressCard, { NextActionButton } from "@/components/renter-progre
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY, PHONE_HREF } from "@shared/constants";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, checkoutTrial, noticeEndsAt } from "@shared/renewal";
-import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
-import { canBeSigned, hasPendingPrice, isLive, needsNewSignature, neverPickedUp, termsToSign, trailerIsOut } from "@shared/rental-rules";
+import { LATE_FEE_RULE, SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { canBeSigned, hasPendingPrice, isLive, needsNewSignature, neverPickedUp, owesFirstPayment, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
 import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
@@ -230,6 +230,7 @@ function RentalMessageThread({ rentalId, currentUserId }: { rentalId: string; cu
 interface InvoiceEntry {
   id: string; amount: number; description: string | null;
   createdAt: string; receiptUrl?: string | null; invoiceUrl?: string | null; pdfUrl?: string | null;
+  amountRefunded?: number;
 }
 
 interface InvoiceData {
@@ -271,6 +272,9 @@ function RentalInvoiceHistory({ rentalId }: { rentalId: string }) {
               <div className="min-w-0">
                 <p className="font-bold">{entry.description ?? "Payment"}</p>
                 <p className="text-sm text-muted-foreground">{new Date(entry.createdAt).toLocaleDateString()}</p>
+                {!!entry.amountRefunded && (
+                  <Badge variant="secondary" className="mt-1">{entry.amountRefunded >= entry.amount ? "Refunded" : `${formatCents(entry.amountRefunded)} refunded`}</Badge>
+                )}
                 {entry.status && entry.status !== "succeeded" && (
                   <Badge variant={INVOICE_STATUS[entry.status] ?? "secondary"} className="mt-1">{entry.status}</Badge>
                 )}
@@ -565,6 +569,37 @@ function MonthlyBillingAtPickup({ rental }: { rental: DashboardRental }) {
           : "You can set up monthly billing here once you have picked up the trailer."}
       </span>
     </div>
+  );
+}
+
+// The page to pay on is Stripe's, asked for on each click because its address
+// expires. A new card given there also pays the following months.
+function PaymentOverdue({ rental }: { rental: DashboardRental }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [opening, setOpening] = useState(false);
+  async function open() {
+    setOpening(true);
+    try {
+      const data = await (await apiRequest("GET", `/api/rentals/${rental.id}/overdue-invoice`)).json() as { url?: string };
+      if (data.url) {
+        window.location.href = data.url;
+        return;
+      }
+      toast({ title: "Nothing is overdue", description: "This payment has already been settled." });
+      qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+    } catch (err) {
+      toast({ title: "Payment page not opened", description: serverMessage(err, "Please try again or contact us."), variant: "destructive" });
+    }
+    setOpening(false);
+  }
+  return (
+    <Notice tone="danger" className="mb-4" title={`Payment overdue${rental.overdueAmount != null ? `: ${formatCents(rental.overdueAmount)}` : ""}`}>
+      <p>A payment for this rental did not go through. Pay it now with your card or a new one. {LATE_FEE_RULE}</p>
+      <Button className="mt-3" disabled={opening} onClick={open}>
+        {opening ? <Loader2 className="animate-spin" /> : <CreditCard />} Update Card and Pay
+      </Button>
+    </Notice>
   );
 }
 
@@ -886,6 +921,7 @@ export default function Dashboard() {
                         </UnitHeading>
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                       </div>
+                      {rental.paymentOverdueSince && <PaymentOverdue rental={rental} />}
                       {rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental)) && (
                         <Notice tone="info" className="mb-4">
                           You reported the trailer back on {new Date(rental.returnReportedAt).toLocaleDateString()}. Your rental stays open until the yard confirms it.
@@ -898,7 +934,7 @@ export default function Dashboard() {
                             {needsNewSignature(rental) ? "Sign Updated Agreement" : "Sign Agreement"}
                           </Button>
                         )}
-                        {rental.status === "pending_payment" && !rental.depositPaid && progress.action?.to !== `/dashboard/payment/${rental.id}` && (
+                        {owesFirstPayment(rental) && progress.action?.to !== `/dashboard/payment/${rental.id}` && (
                           <Button variant="outline" onClick={() => startDepositPayment(rental.id)}>
                             Make First Payment
                           </Button>

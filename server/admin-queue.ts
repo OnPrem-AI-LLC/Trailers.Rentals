@@ -6,6 +6,7 @@
 
 import type { Company, Rental, RentalApplication, TrailerWithPhotos } from "@shared/schema";
 import { rentalReasons, type RentalReason } from "@shared/rental-queue";
+import { disputeNeedsAnswer } from "@shared/refund-rules";
 import { hasNoRental } from "@shared/renter-progress";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { storage } from "./storage";
@@ -20,7 +21,7 @@ export interface QueueItem {
 }
 
 export interface QueueGroup {
-  key: "applications" | "documents" | "no_rental" | RentalReason;
+  key: "applications" | "documents" | "no_rental" | "disputes" | RentalReason;
   title: string;
   /** What the date on each item means. */
   dateLabel: "since" | "ends";
@@ -28,10 +29,12 @@ export interface QueueGroup {
 }
 
 const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
+  { key: "payment_overdue", title: "Payment overdue" },
   { key: "return_reported", title: "Renter says trailer is back: confirm at the yard" },
   { key: "notice", title: "Renter gave notice" },
   { key: "agreement_not_sent", title: "Agreement not sent yet" },
   { key: "unpaid", title: "Signed, first payment not made" },
+  { key: "active_unpaid", title: "Active, first payment not made" },
   { key: "pickup", title: "Active, pickup not confirmed" },
   { key: "ending", title: "Rentals ending soon" },
   { key: "not_returned", title: "Cancelled, trailer not returned" },
@@ -43,8 +46,8 @@ const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
 export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
-  const [applications, waitingCompanies, rentals, trailers] = await Promise.all([
-    storage.listRentalApplications(), storage.listCompaniesAwaitingReview(), storage.listRentals(), storage.getTrailers(),
+  const [applications, waitingCompanies, rentals, trailers, adjustments] = await Promise.all([
+    storage.listRentalApplications(), storage.listCompaniesAwaitingReview(), storage.listRentals(), storage.getTrailers(), storage.listRentalAdjustments(),
   ]);
   const trailerById = new Map(trailers.map((t) => [t.id, t]));
   const groups: QueueGroup[] = [
@@ -57,14 +60,20 @@ export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
   await Promise.all(Array.from(new Set(rentals.map((r) => r.companyId))).map(async (id) => {
     names.set(id, (await storage.getCompany(id))?.name ?? "Unknown company");
   }));
+  const rentalItem = (r: Rental, date: Date | null): QueueItem => ({
+    id: r.id,
+    label: names.get(r.companyId)!,
+    detail: `${formatUnitLabel(trailerById.get(r.trailerId))} · #${r.id.slice(-8).toUpperCase()}`,
+    href: `/admin/rentals/${r.id}`,
+    date: iso(date),
+  });
+  const disputes = adjustments.filter((a) => a.kind === "dispute" && disputeNeedsAnswer(a.status)).flatMap((a) => {
+    const rental = rentals.find((r) => r.id === a.rentalId);
+    return rental ? [{ ...rentalItem(rental, a.createdAt), id: a.id }] : [];
+  });
+  groups.push({ key: "disputes", title: "Disputed payments to answer in Stripe", dateLabel: "since", items: oldestFirst(disputes) });
   for (const { key, title } of RENTAL_GROUPS) {
-    const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => ({
-      id: r.id,
-      label: names.get(r.companyId)!,
-      detail: `${formatUnitLabel(trailerById.get(r.trailerId))} · #${r.id.slice(-8).toUpperCase()}`,
-      href: `/admin/rentals/${r.id}`,
-      date: iso(date),
-    })));
+    const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => rentalItem(r, date)));
     groups.push({ key, title, dateLabel: key === "ending" ? "ends" : "since", items: oldestFirst(items) });
   }
   return groups;

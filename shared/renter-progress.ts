@@ -6,7 +6,7 @@
 
 import { COMPANY, PHONE_HREF, YARD } from "./constants";
 import { docList, missingDocs } from "./documents";
-import { isClosed, isLive, needsNewSignature } from "./rental-rules";
+import { isClosed, isLive, needsNewSignature, owesFirstPayment } from "./rental-rules";
 import type { Rental } from "./schema";
 
 export const RENTER_STEPS = ["Application", "Documents", "Agreement", "First payment", "Pickup"] as const;
@@ -39,6 +39,7 @@ export type ProgressRental = Pick<Rental, "id" | "applicationId" | "status" | "d
   createdAt: When;
   agreementResignRequestedAt: When | null;
   subscriptionEndsAt?: When | null;
+  paymentOverdueSince?: When | null;
 };
 
 export interface RenterState {
@@ -148,7 +149,10 @@ export function renterProgress(state: RenterState): RenterProgress {
   const add = (action: NextAction | null) => {
     if (action && action.to !== stage.action?.to && !outstanding.some((o) => o.to === action.to)) outstanding.push(action);
   };
+  // On a closed rental too: the invoice is still owed. The rental's own card has the button.
+  for (const r of state.rentals) if (r.paymentOverdueSince) add({ label: "Pay the overdue payment", to: `#${rentalAnchor(r.id)}` });
   for (const r of open) add(rentalStage(r).action);
+  for (const r of open) if (isLive(r) && owesFirstPayment(r)) add({ label: "Make your first payment", to: `/dashboard/payment/${r.id}` });
   if (open.length && state.hasCompany) add(documentsAction(state));
   for (const r of open) {
     if (isLive(r) && r.depositPaid && r.startDate && !r.stripeSubscriptionId && !r.subscriptionEndsAt) add({ label: "Set up monthly billing", to: `#${rentalAnchor(r.id)}` });

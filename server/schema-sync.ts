@@ -44,6 +44,18 @@ const STATEMENTS = [
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_monthly_rate integer",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_service_plan_monthly integer",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS first_payment_at timestamp",
+  // 2026-12-23: an unpaid invoice, refunds and disputes, and Stripe events handled once.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS payment_overdue_since timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS overdue_invoice_id text",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS overdue_amount integer",
+  `CREATE TABLE IF NOT EXISTS rental_adjustments (
+    id varchar PRIMARY KEY DEFAULT gen_random_uuid(), rental_id varchar NOT NULL, kind text NOT NULL, stripe_id text NOT NULL,
+    charge_id text, payment_intent_id text, amount integer NOT NULL, part text NOT NULL, status text NOT NULL, reason text,
+    created_at timestamp NOT NULL DEFAULT now(), updated_at timestamp NOT NULL DEFAULT now())`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS idx_rental_adjustments_stripe_id ON rental_adjustments (stripe_id)",
+  "CREATE INDEX IF NOT EXISTS idx_rental_adjustments_rental ON rental_adjustments (rental_id)",
+  `CREATE TABLE IF NOT EXISTS processed_events (
+    id text PRIMARY KEY, type text NOT NULL, claimed_at timestamp NOT NULL DEFAULT now(), processed_at timestamp)`,
 ];
 
 export async function ensureSchema(): Promise<void> {

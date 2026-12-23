@@ -5,40 +5,57 @@ import { storage } from './storage';
 import { sendMonthlyInvoiceEmail, trailerFields } from './email-service';
 import { attachSubscriptionToRental, consentAtFromMetadata, markSubscriptionEnded, scheduledEnd } from './subscription-service';
 import { finishScheduledCancellation } from './rental-service';
+import { raiseActionRequired } from './action-required';
+import { clearIfSettled, renterOf, reportUnpaidInvoice } from './payment-overdue';
+import { recordDispute, recordRefunds } from './refunds';
+import { idOf, invoiceSubscriptionId, invoiceSubscriptionMetadata } from './stripe-invoice';
 import { COMPANY } from '@shared/constants';
+import { isClosed } from '@shared/rental-rules';
 import { formatCents } from '@shared/pricing';
 import type { Rental } from '@shared/schema';
 import type Stripe from 'stripe';
 
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
-/** Extract subscription ID from an Invoice (Stripe v20+ moved it to parent.subscription_details) */
-function getInvoiceSubscriptionId(inv: Stripe.Invoice): string | null {
-  const sub = inv.parent?.subscription_details?.subscription;
-  if (!sub) return null;
-  return typeof sub === 'string' ? sub : sub.id;
-}
-
-function idOf(ref: string | { id: string } | null | undefined): string | null {
-  if (!ref) return null;
-  return typeof ref === 'string' ? ref : ref.id;
-}
-
 /** The request itself is bad (signature or body): 400, and retrying cannot help. */
 export class WebhookRequestError extends Error {}
+
+/** Another delivery of this event is being handled right now: 409, and Stripe asks again later. */
+export class WebhookBusyError extends Error {}
+
+/**
+ * Events are handled one after another. Stripe sends several about the same
+ * thing within one second (a refund is also a change of its charge, a failed
+ * charge a change of its subscription), and each must see what the one before
+ * it wrote. They do not all name the customer, so there is one line for all.
+ */
+let line: Promise<void> = Promise.resolve();
+function inOrder(handle: () => Promise<void>): Promise<void> {
+  const mine = line.then(handle);
+  line = mine.catch(() => {}); // the caller reports it
+  return mine;
+}
 
 /**
  * The rental an invoice bills. The first invoice of a subscription can arrive
  * before the subscription id is written to the rental; the subscription's own
  * metadata names the rental then. A rental that records a different
- * subscription is not matched: that invoice belongs to a duplicate.
+ * subscription is not matched: that invoice belongs to a duplicate. A one-off
+ * invoice an admin sent has no subscription and names the rental itself.
  */
-async function rentalForInvoice(inv: Stripe.Invoice, subId: string): Promise<Rental | undefined> {
+async function rentalForInvoice(inv: Stripe.Invoice, subId: string | null): Promise<Rental | undefined> {
+  if (!subId) return inv.metadata?.rentalId ? storage.getRental(inv.metadata.rentalId) : undefined;
   const bySubscription = await storage.getRentalBySubscriptionId(subId);
   if (bySubscription) return bySubscription;
-  const rentalId = inv.parent?.subscription_details?.metadata?.rentalId;
+  const { rentalId } = invoiceSubscriptionMetadata(inv);
   const rental = rentalId ? await storage.getRental(rentalId) : undefined;
   return rental && !rental.stripeSubscriptionId ? rental : undefined;
+}
+
+/** Found by the invoice alone: the rental may have another subscription by now. */
+async function clearOverdue(stripe: Stripe, inv: Stripe.Invoice): Promise<void> {
+  const flagged = inv.id ? await storage.getRentalByOverdueInvoice(inv.id) : undefined;
+  if (flagged) await clearIfSettled(stripe, flagged);
 }
 
 function billingPeriodOf(inv: Stripe.Invoice): string {
@@ -110,9 +127,17 @@ export class WebhookHandlers {
       throw new WebhookRequestError(`Webhook signature verification failed: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    const claim = await storage.claimOnce(event.id, event.type);
+    if (claim === 'done') {
+      console.log(`[webhook] ${event.type} ${event.id} was already handled`);
+      return;
+    }
+    if (claim === 'busy') throw new WebhookBusyError(`${event.type} ${event.id} is being handled`);
     try {
-      await handleEvent(stripe, event);
+      await inOrder(() => handleEvent(stripe, event));
+      await storage.finishOnce(event.id);
     } catch (err) {
+      await storage.releaseOnce(event.id).catch((e) => console.error(`[webhook] could not release ${event.id}:`, e));
       console.error(`[webhook] ${event.type} ${event.id} failed; Stripe will retry:`, err);
       throw err;
     }
@@ -169,24 +194,31 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
     // ── Monthly invoices ─────────────────────────────────────────────────────
     case 'invoice.paid': {
       const inv = event.data.object;
-      const subId = getInvoiceSubscriptionId(inv);
-      // A subscription that starts with days already paid for opens with a $0
-      // invoice, which is finalized and paid at once. Nothing was charged.
-      if (!subId || inv.amount_paid === 0) return;
+      const subId = invoiceSubscriptionId(inv);
+      // Before the amount is looked at: one settled outside Stripe shows nothing paid.
+      await clearOverdue(stripe, inv);
       const rental = await rentalForInvoice(inv, subId);
       if (!rental) {
-        console.warn(`[webhook] invoice.paid: no rental found for subscription ${subId}`);
+        console.warn(`[webhook] invoice.paid: no rental found for invoice ${inv.id} (subscription: ${subId ?? 'none'})`);
         return;
       }
-      await oncePerEvent(event, rental, 'recurring_payment_received',
-        `Recurring monthly invoice paid: ${formatCents(inv.amount_paid)} for ${billingPeriodOf(inv)}. Invoice: ${inv.id}`);
+      // A subscription that starts with days already paid for opens with a $0
+      // invoice, which is finalized and paid at once. Nothing was charged.
+      if (inv.amount_paid === 0) return;
+      await oncePerEvent(event, rental, subId ? 'recurring_payment_received' : 'invoice_paid', subId
+        ? `Recurring monthly invoice paid: ${formatCents(inv.amount_paid)} for ${billingPeriodOf(inv)}. Invoice: ${inv.id}`
+        : `One-off invoice paid: ${formatCents(inv.amount_paid)}. Invoice: ${inv.id}`);
       return;
     }
 
+    case 'invoice.voided':
+    case 'invoice.marked_uncollectible':
+      return clearOverdue(stripe, event.data.object);
+
     case 'invoice.finalized': {
       const inv = event.data.object;
-      const subId = getInvoiceSubscriptionId(inv);
-      // Skipped on the amount, not on billing_reason: billing restarted from
+      const subId = invoiceSubscriptionId(inv);
+      // A one-off invoice is emailed by Stripe itself. Skipped on the amount, not on billing_reason: billing restarted from
       // the dashboard after the first 30 days opens with a real charge.
       if (!subId || inv.amount_due === 0) return;
       const rental = await rentalForInvoice(inv, subId);
@@ -200,16 +232,39 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
       return;
     }
 
-    case 'invoice.payment_failed': {
+    // A charge was refused, or a one-off invoice passed its due date.
+    case 'invoice.payment_failed':
+    case 'invoice.overdue': {
       const inv = event.data.object;
-      const subId = getInvoiceSubscriptionId(inv);
-      console.warn(`[webhook] Invoice payment FAILED: ${inv.id} (subscription: ${subId ?? 'none'})`);
-      const rental = subId ? await rentalForInvoice(inv, subId) : undefined;
+      const subId = invoiceSubscriptionId(inv);
+      console.warn(`[webhook] ${event.type}: ${inv.id} (subscription: ${subId ?? 'none'})`);
+      const rental = await rentalForInvoice(inv, subId);
       if (!rental) return;
-      await oncePerEvent(event, rental, 'recurring_payment_failed',
-        `Recurring payment FAILED: ${formatCents(inv.amount_due)}, invoice ${inv.id}, attempt #${inv.attempt_count ?? 1}. Check Stripe dashboard.`);
+      // Refused on Stripe's Checkout page, where the renter is looking at it and
+      // can try another card. No billing has started yet. (Only Checkout writes
+      // the consent into the subscription.)
+      if (inv.billing_reason === 'subscription_create' && !rental.stripeSubscriptionId && invoiceSubscriptionMetadata(inv).renewalConsentAt) return;
+      await reportUnpaidInvoice(stripe, rental, inv.id!, event.id);
       return;
     }
+
+    // ── Money going back ─────────────────────────────────────────────────────
+    case 'charge.refunded':
+      return recordRefunds(stripe, event.data.object.id);
+
+    case 'refund.created':
+    case 'refund.updated':
+    case 'refund.failed':
+    case 'charge.refund.updated': {
+      const chargeId = idOf(event.data.object.charge);
+      if (chargeId) await recordRefunds(stripe, chargeId);
+      return;
+    }
+
+    case 'charge.dispute.created':
+    case 'charge.dispute.updated':
+    case 'charge.dispute.closed':
+      return recordDispute(stripe, event.data.object.id);
 
     // ── Subscription lifecycle ───────────────────────────────────────────────
     case 'customer.subscription.deleted': {
@@ -228,6 +283,7 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
       // actual end kept for the dashboard, renewal consent revoked.
       await markSubscriptionEnded(rental, { subscriptionId: sub.id, endedAt, how: 'webhook event' });
       await finishScheduledCancellation(rental.id);
+      await reportEndedByStripe(rental, sub);
       return;
     }
 
@@ -250,6 +306,18 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
         console.log(`[webhook] customer.subscription.updated: ${sub.id} already canceled; leaving to .deleted`);
         return;
       }
+
+      // The first charge was never paid and Stripe gave up: nothing bills this rental.
+      if (sub.status === 'incomplete_expired') {
+        await markSubscriptionEnded(rental, { subscriptionId: sub.id, endedAt: sub.ended_at ? new Date(sub.ended_at * 1000) : new Date(), how: 'first charge never paid' });
+        await reportEndedByStripe(rental, sub);
+        return;
+      }
+
+      // The invoice events say the same; this covers one that was missed.
+      const latest = idOf(sub.latest_invoice);
+      if ((sub.status === 'past_due' || sub.status === 'unpaid') && latest) await reportUnpaidInvoice(stripe, rental, latest, event.id);
+      else if (rental.overdueInvoiceId) await clearIfSettled(stripe, rental);
 
       // A scheduled cancellation keeps the subscription (and the rental)
       // active until the end date; only .deleted ends it. Mirroring here
@@ -278,28 +346,42 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
         `Stripe subscription ${sub.id} updated, status: ${sub.status}.${scheduleNote}`);
       return;
     }
+
+    default:
+      console.log(`[webhook] ${event.type} is not used by this site`);
   }
+}
+
+/**
+ * Stripe ends a subscription by itself after too many failed charges, or after
+ * a dispute. One an admin or the renter ended needs no alarm.
+ */
+async function reportEndedByStripe(rental: Rental, sub: Stripe.Subscription): Promise<void> {
+  const why = sub.cancellation_details?.reason;
+  if (sub.status !== 'incomplete_expired' && why !== 'payment_failed' && why !== 'payment_disputed') return;
+  if (isClosed(rental)) return;
+  await raiseActionRequired({
+    rentalId: rental.id,
+    actionType: 'subscription_ended_by_stripe',
+    title: 'monthly billing was ended by Stripe',
+    message: `Stripe ended monthly billing for this rental because ${why === 'payment_disputed' ? 'a payment was disputed' : 'the payment kept failing'}. The rental is still open and nothing bills it now. What is unpaid stays owed. Contact the renter: they can set up billing again from their dashboard, or you can end the rental.`,
+    dedupeKey: sub.id,
+    metadata: { stripeSubscriptionId: sub.id, reason: why ?? sub.status, overdueInvoiceId: rental.overdueInvoiceId },
+  });
 }
 
 /** A failed email is logged (and shows in the admin email log), not retried by Stripe. */
 async function emailInvoice(inv: Stripe.Invoice, rental: Rental): Promise<void> {
   try {
-    const user = rental.userId ? await storage.getUser(rental.userId) : null;
+    const renter = await renterOf(rental);
     const trailer = await storage.getTrailer(rental.trailerId);
-    const company = rental.companyId ? await storage.getCompany(rental.companyId) : null;
-    const renterEmail = user?.username ?? company?.email ?? null;
-    if (!trailer || !renterEmail) {
+    if (!trailer || !renter) {
       console.warn(`[webhook] invoice.finalized: no recipient for rental ${rental.id}; skipping email`);
       return;
     }
-    const displayName = user
-      ? [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username
-      : company?.name ?? renterEmail;
     await sendMonthlyInvoiceEmail({
       rentalId: rental.id,
-      renterEmail,
-      renterName: displayName,
-      companyName: company?.name ?? displayName,
+      ...renter,
       ...trailerFields(trailer),
       amount: inv.amount_due,
       monthlyRate: rental.monthlyRate,

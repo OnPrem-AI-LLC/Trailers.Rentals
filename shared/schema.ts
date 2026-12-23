@@ -166,6 +166,10 @@ export const rentals = pgTable("rentals", {
   cancelWhenBillingEnds: boolean("cancel_when_billing_ends").notNull().default(false), // an admin chose to cancel at the end of the paid period
   depositSettledAt: timestamp("deposit_settled_at"), // an admin recorded what happened to the deposit after the rental closed
   archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
+  // An invoice Stripe could not collect (server/payment-overdue.ts). Cleared when it is paid or voided.
+  paymentOverdueSince: timestamp("payment_overdue_since"),
+  overdueInvoiceId: text("overdue_invoice_id"),
+  overdueAmount: integer("overdue_amount"), // cents still owed on that invoice
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   // Prevent double-booking: only one non-terminal rental per trailer.
@@ -176,6 +180,37 @@ export const rentals = pgTable("rentals", {
   index("idx_rentals_status").on(table.status),
   index("idx_rentals_company").on(table.companyId),
 ]);
+
+// ── Refunds and disputes ───────────────────────────────────────────────
+// What Stripe reports about money going back (server/refunds.ts). One row per
+// Stripe refund or dispute, kept at its latest status.
+export const rentalAdjustments = pgTable("rental_adjustments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  rentalId: varchar("rental_id").notNull(),
+  kind: text("kind").notNull(), // "refund" | "dispute"
+  stripeId: text("stripe_id").notNull(),
+  chargeId: text("charge_id"),
+  paymentIntentId: text("payment_intent_id"),
+  amount: integer("amount").notNull(), // cents
+  part: text("part").notNull(), // "deposit" | "first_payment" | "monthly" | "other" (shared/refund-rules.ts)
+  status: text("status").notNull(), // Stripe's own word
+  reason: text("reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("idx_rental_adjustments_stripe_id").on(table.stripeId),
+  index("idx_rental_adjustments_rental").on(table.rentalId),
+]);
+
+// ── Things that must happen once ───────────────────────────────────────
+// Stripe event ids, and the ids of admin requests that charge somebody.
+// `processed_at` is null while one is being worked on.
+export const processedEvents = pgTable("processed_events", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  claimedAt: timestamp("claimed_at").defaultNow().notNull(),
+  processedAt: timestamp("processed_at"),
+});
 
 // ── Engine Hour Entries ────────────────────────────────────────────────
 export const engineHourEntries = pgTable("engine_hour_entries", {
@@ -512,6 +547,7 @@ export type InsertCompany = z.infer<typeof insertCompanySchema>;
 export type Company = typeof companies.$inferSelect;
 export type InsertRentalApplication = z.infer<typeof insertRentalApplicationSchema>;
 export type RentalApplication = typeof rentalApplications.$inferSelect;
+export type RentalAdjustment = typeof rentalAdjustments.$inferSelect;
 export type Rental = typeof rentals.$inferSelect;
 export type InsertAdminNote = z.infer<typeof insertAdminNoteSchema>;
 export type AdminNote = typeof adminNotes.$inferSelect;
