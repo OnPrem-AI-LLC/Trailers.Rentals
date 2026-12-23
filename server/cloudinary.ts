@@ -185,7 +185,7 @@ export async function deleteFromCloudinary(stored: string): Promise<void> {
   }
 }
 
-export async function destroyFile(file: StoredFile): Promise<string> {
+async function destroyFile(file: StoredFile): Promise<string> {
   const { result } = await cloudinary.uploader.destroy(file.publicId, {
     resource_type: file.resourceType,
     type: file.publicUrl ? "upload" : "authenticated",

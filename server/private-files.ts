@@ -51,6 +51,11 @@ export function presentRentalToRenter(rental: Rental): Rental {
 
 // ── The link itself ────────────────────────────────────────────────────────
 
+/** An earlier signed agreement kept with its rental is a web page. Every other old raw document is a PDF. */
+export function documentRawFormat(doc: Pick<Document, "type" | "rentalId">): string | undefined {
+  return doc.type === "agreement" && doc.rentalId ? "html" : undefined;
+}
+
 interface Found {
   stored: string;
   fileName: string;
@@ -65,7 +70,7 @@ async function findFile(kind: string, id: string, user: User): Promise<Found | n
     case "document": {
       const doc = await storage.getDocument(id);
       if (!doc || !canSeeCompany(user, doc.companyId) || (doc.isAdminOnly && !isAdmin)) return null;
-      return { stored: doc.url, fileName: doc.fileName };
+      return { stored: doc.url, fileName: doc.fileName, rawFormat: documentRawFormat(doc) };
     }
     case "agreement":
     case "signature": {

@@ -4,7 +4,7 @@
 // and every change is logged with the unit numbers it touched so it can be
 // reversed by hand from the admin inventory page if needed.
 
-import { and, desc, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or } from "drizzle-orm";
 import { db } from "./db";
 import { adminNotes, auditLogs, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
@@ -222,6 +222,10 @@ async function dryVanPrice() {
 // Accounts made on the public sign-up page have proved nothing and are asked
 // to confirm their email once.
 
+// The summary lists the renters who already have a company and must confirm: a
+// company was linked to their sign-up without an invite. The dashboard asks them
+// to confirm and shows nothing else until they do.
+
 async function verifiedEmails() {
   const invited = db
     .select({ id: auditLogs.entityId })
@@ -232,7 +236,11 @@ async function verifiedEmails() {
     .set({ emailVerifiedAt: new Date() })
     .where(and(isNull(users.emailVerifiedAt), eq(users.isActive, true), or(eq(users.role, "admin"), inArray(users.id, invited))))
     .returning({ id: users.id });
-  return { verified: verified.length };
+  const mustConfirm = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(isNull(users.emailVerifiedAt), eq(users.isActive, true), isNotNull(users.companyId)));
+  return { verified: verified.length, rentersWhoMustConfirm: mustConfirm.map((u) => u.id) };
 }
 
 // ── 2026-12-22: review links that worked without signing in ───────────────
@@ -254,17 +262,30 @@ async function eraseAdminTokens() {
 // Rental messages, and the questions, replies and insurance requests the site
 // itself records on an application. Every other note was written under the
 // label "internal note (not sent to renter)" and stays internal.
+//
+// Only notes from before this release first started. Since then the site writes
+// internal notes on rentals too, and if this runs late it must not share those.
+
+const FIRST_START_KEY = "datafix:2026-12-22-first-start";
+
+async function firstStart(): Promise<Date> {
+  const known = await storage.getSiteContent(FIRST_START_KEY);
+  if (known) return new Date(known);
+  const now = new Date();
+  await storage.setSiteContent(FIRST_START_KEY, now.toISOString());
+  return now;
+}
 
 async function sharedNotes() {
   const shared = await db
     .update(adminNotes)
     .set({ isShared: true })
-    .where(or(
+    .where(and(lt(adminNotes.createdAt, await firstStart()), or(
       eq(adminNotes.entityType, "rental"),
       like(adminNotes.body, "[More Info Request]%"),
       like(adminNotes.body, "[Renter Reply]%"),
       like(adminNotes.body, "[COI Request]%"),
-    ))
+    )))
     .returning({ id: adminNotes.id });
   return { shared: shared.length };
 }
@@ -301,18 +322,31 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
   { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
   { key: "datafix:2026-12-22-agreements-sent", run: agreementsSent },
-  { key: "datafix:2026-12-22-private-files", run: migratePrivateFiles },
 ];
 
-export async function runDataFixes(): Promise<void> {
-  for (const fix of FIXES) {
-    try {
-      if (await storage.getSiteContent(fix.key)) continue;
-      const summary = { ranAt: new Date().toISOString(), ...(await fix.run()) };
-      await storage.setSiteContent(fix.key, JSON.stringify(summary));
-      console.log(`[datafix] applied ${fix.key}: ${JSON.stringify(summary)}`);
-    } catch (err) {
-      console.error(`[datafix] ${fix.key} failed; it will run again on the next start:`, err);
-    }
+async function applyOnce(fix: DataFix): Promise<void> {
+  try {
+    if (await storage.getSiteContent(fix.key)) return;
+    const summary = { ranAt: new Date().toISOString(), ...(await fix.run()) };
+    await storage.setSiteContent(fix.key, JSON.stringify(summary));
+    console.log(`[datafix] applied ${fix.key}: ${JSON.stringify(summary)}`);
+  } catch (err) {
+    console.error(`[datafix] ${fix.key} failed; it will run again on the next start:`, err);
   }
+}
+
+export async function runDataFixes(): Promise<void> {
+  // Set on the very first start, even when a fix that needs it fails then.
+  await firstStart().catch((err) => console.error("[datafix] could not record the first start:", err));
+  for (const fix of FIXES) await applyOnce(fix);
+}
+
+/**
+ * Not one of FIXES: it calls Cloudinary for every file, so it runs once the site
+ * is already answering, and earlier releases cannot open a file it has moved, so
+ * it waits until MIGRATE_PRIVATE_FILES=true says there is no going back to one.
+ */
+export async function runPrivateFilesMigration(): Promise<void> {
+  if (process.env.MIGRATE_PRIVATE_FILES !== "true") return;
+  await applyOnce({ key: "datafix:2026-12-22-private-files", run: migratePrivateFiles });
 }

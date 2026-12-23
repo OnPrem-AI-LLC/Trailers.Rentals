@@ -86,6 +86,10 @@ Renter documents, signed agreements, signatures and check-in photos are stored i
 (`server/stored-file.ts`), and the browser opens them through `/api/files/<kind>/<id>`
 (`server/private-files.ts`), which checks the session each time. Only trailer listing photos are public.
 
+Files from before 2026-12-22 stay public, and open through the same links, until a start with
+`MIGRATE_PRIVATE_FILES=true` moves them. Set it only when the release will not be rolled back: older
+releases cannot open a moved file. `server/private-files-migration.ts` says how to undo the move.
+
 An applicant can attach the insurance and authority certificates to the application. They are stored with
 `documents.application_id` and no company, so only admins can open them; approval moves them to the company
 and, with both there, puts them straight on the review list.

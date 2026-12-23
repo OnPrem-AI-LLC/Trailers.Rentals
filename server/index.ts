@@ -8,7 +8,7 @@ import multer from "multer";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { seedAdminUser } from "./seed-admin";
-import { runDataFixes } from "./data-fixes";
+import { runDataFixes, runPrivateFilesMigration } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
 import { applyRateLimits } from "./rate-limits";
 import { WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
@@ -215,6 +215,11 @@ async function runReturnReminders() {
 
   const server = await registerRoutes(app);
 
+  // Anything else falls through to the site's pages, which answer 200.
+  app.use("/api", (_req: Request, res: Response) => {
+    res.status(404).json({ message: "Not found" });
+  });
+
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     // An upload over a limit (server/routes.ts) is the sender's to fix.
     if (err instanceof multer.MulterError) {
@@ -239,5 +244,6 @@ async function runReturnReminders() {
   const port = parseInt(process.env.PORT ?? "5000", 10);
   server.listen({ port, host: "0.0.0.0", reusePort: true }, () => {
     log(`serving on port ${port}`);
+    void runPrivateFilesMigration();
   });
 })();
