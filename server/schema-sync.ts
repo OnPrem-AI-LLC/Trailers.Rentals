@@ -34,6 +34,8 @@ const STATEMENTS = [
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS deposit_settled_at timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS archived_at timestamp",
   "ALTER TABLE rental_applications ADD COLUMN IF NOT EXISTS archived_at timestamp",
+  // 2026-12-23: certificates attached to an application, before there is a company.
+  "ALTER TABLE documents ADD COLUMN IF NOT EXISTS application_id varchar",
 ];
 
 export async function ensureSchema(): Promise<void> {

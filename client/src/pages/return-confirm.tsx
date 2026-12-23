@@ -12,8 +12,7 @@ interface ReturnInfo {
   alreadyConfirmed: boolean;
   confirmedAt: string | null;
   trailerVin: string;
-  trailerType: string;
-  trailerMake: string;
+  trailerName: string;
   companyName: string;
   startDate: string | null;
 }
@@ -54,9 +53,7 @@ export default function ReturnConfirmPage() {
     },
   });
 
-  const trailerLabel = data
-    ? [data.trailerMake, data.trailerType?.replace("_", " ")].filter(Boolean).join(" ").trim() || "Trailer"
-    : "Trailer";
+  const trailerLabel = data?.trailerName ?? "Trailer";
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -100,7 +97,7 @@ export default function ReturnConfirmPage() {
               <div className="bg-secondary/30 border border-border rounded-xl p-4 mb-6 space-y-2">
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Trailer</span>
-                  <span className="font-semibold capitalize">{trailerLabel}</span>
+                  <span className="font-semibold text-right">{trailerLabel}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">VIN</span>
@@ -158,7 +155,7 @@ export default function ReturnConfirmPage() {
                 <div className="bg-secondary/30 border border-border rounded-xl p-4 w-full text-sm space-y-1">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Trailer</span>
-                    <span className="font-semibold capitalize">{trailerLabel}</span>
+                    <span className="font-semibold text-right">{trailerLabel}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">VIN</span>

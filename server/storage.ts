@@ -128,6 +128,10 @@ export interface IStorage {
   getDocument(id: string): Promise<Document | undefined>;
   getDocuments(companyId?: string, rentalId?: string): Promise<Document[]>;
   deleteDocument(id: string): Promise<void>;
+  /** Files attached to an application that has not been approved yet. */
+  getApplicationDocuments(applicationId: string): Promise<Document[]>;
+  /** On approval: the application's files become the company's. Safe to repeat. */
+  moveApplicationDocuments(applicationId: string, companyId: string): Promise<Document[]>;
 
   // Admin Notes
   createAdminNote(note: InsertAdminNote): Promise<AdminNote>;
@@ -536,6 +540,18 @@ export class DatabaseStorage implements IStorage {
 
   async deleteDocument(id: string): Promise<void> {
     await db.delete(documents).where(eq(documents.id, id));
+  }
+
+  async getApplicationDocuments(applicationId: string): Promise<Document[]> {
+    return db.select().from(documents)
+      .where(and(eq(documents.applicationId, applicationId), isNull(documents.companyId)))
+      .orderBy(desc(documents.createdAt));
+  }
+
+  async moveApplicationDocuments(applicationId: string, companyId: string): Promise<Document[]> {
+    return db.update(documents).set({ companyId })
+      .where(and(eq(documents.applicationId, applicationId), isNull(documents.companyId)))
+      .returning();
   }
 
   // ── Audit Logs ─────────────────────────────────────────────────────

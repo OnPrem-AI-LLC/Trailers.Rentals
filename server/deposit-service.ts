@@ -237,12 +237,11 @@ async function reportNoConsent(rental: Rental, opts: FinalizeDepositOptions): Pr
   try {
     const company = await storage.getCompany(rental.companyId);
     const trailer = await storage.getTrailer(rental.trailerId);
-    const { sendSubscriptionBlockedNoConsentAdminEmail } = await import('./email-service');
+    const { sendSubscriptionBlockedNoConsentAdminEmail, trailerFields } = await import('./email-service');
     await sendSubscriptionBlockedNoConsentAdminEmail({
       rentalId: rental.id,
       companyName: company?.name ?? rental.companyId,
-      trailerType: trailer?.type ?? 'Trailer',
-      trailerVin: trailer?.vin ?? '',
+      ...trailerFields(trailer),
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
     });
@@ -256,12 +255,11 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
     const company = await storage.getCompany(rental.companyId);
     const trailer = await storage.getTrailer(rental.trailerId);
     if (!company || !trailer) return;
-    const { sendDepositConfirmedEmail, sendDepositReceivedAdminEmail } = await import('./email-service');
+    const { sendDepositConfirmedEmail, sendDepositReceivedAdminEmail, trailerFields } = await import('./email-service');
     const common = {
       rentalId: rental.id,
       companyName: company.name,
-      trailerVin: trailer.vin ?? '',
-      trailerType: trailer.type,
+      ...trailerFields(trailer),
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
     };
@@ -273,6 +271,7 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
         renterName: company.ownerName,
         subscriptionStarted: !!rental.stripeSubscriptionId,
         nextChargeAt: subscriptionTrialEnd(rental.startDate),
+        pickupDate: rental.pickupDate,
       }),
     ]);
     for (const r of results) if (r.status === 'rejected') console.error('[deposit] email failed:', r.reason);

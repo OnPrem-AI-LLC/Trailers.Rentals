@@ -100,7 +100,7 @@ export function renderUnsubscribePage(opts: { state: UnsubscribePageState; email
 <main>
   <h1>${heading}</h1>
   ${body}
-  <footer>${COMPANY.name} &middot; ${COMPANY.fullAddress} &middot; <a href="mailto:${COMPANY.email}">${COMPANY.email}</a></footer>
+  <footer>${COMPANY.name} &middot; Mailing address: ${COMPANY.fullAddress} &middot; <a href="mailto:${COMPANY.email}">${COMPANY.email}</a></footer>
 </main>
 </body>
 </html>`;

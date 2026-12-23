@@ -60,7 +60,7 @@ because a crawler has to fetch a page to see its noindex. A new public page need
 
 Prices are per unit (`trailers.price_monthly`, in cents) and edited in the admin inventory form; the
 list prices per type (reefers $1,790/month, dry vans $1,390/month), the optional Service Plan
-($250/month: tires, brakes, reefer oil changes) and the included-items copy live in
+($250/month: tires and brakes, plus oil changes on reefers; `servicePlanSummary(type)`) and the included-items copy live in
 `shared/pricing.ts`. The home page, the server-rendered head and `llms.txt` quote the rates read from
 listed inventory (`listedRates`), so a unit repriced in admin changes the headline with it; the FAQ,
 the services page and the outreach copy quote the list prices, so reprice with a data fix rather
@@ -85,6 +85,15 @@ Renter documents, signed agreements, signatures and check-in photos are stored i
 `authenticated` files under random names. The database holds a reference, never a link
 (`server/stored-file.ts`), and the browser opens them through `/api/files/<kind>/<id>`
 (`server/private-files.ts`), which checks the session each time. Only trailer listing photos are public.
+
+An applicant can attach the insurance and authority certificates to the application. They are stored with
+`documents.application_id` and no company, so only admins can open them; approval moves them to the company
+and, with both there, puts them straight on the review list.
+
+## Emails
+
+Every email is a `Letter` (`server/email-letter.ts`), rendered as HTML and as plain text from the same raw
+values. Add a block to the letter, not to one of the versions. Trailers are named with `formatUnitLabel`.
 
 ## Environment
 

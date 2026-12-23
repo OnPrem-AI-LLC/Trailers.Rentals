@@ -2,7 +2,7 @@ import { getStripeClient } from './stripeClient';
 import { finalizeDepositPayment } from './deposit-service';
 import { isFirstPaymentFor, paymentFromIntent } from './first-payment';
 import { storage } from './storage';
-import { sendMonthlyInvoiceEmail } from './email-service';
+import { sendMonthlyInvoiceEmail, trailerFields } from './email-service';
 import { attachSubscriptionToRental, consentAtFromMetadata, markSubscriptionEnded, scheduledEnd } from './subscription-service';
 import { finishScheduledCancellation } from './rental-service';
 import { COMPANY } from '@shared/constants';
@@ -300,13 +300,11 @@ async function emailInvoice(inv: Stripe.Invoice, rental: Rental): Promise<void> 
       renterEmail,
       renterName: displayName,
       companyName: company?.name ?? displayName,
-      trailerType: trailer.type,
-      trailerVin: trailer.vin ?? '',
+      ...trailerFields(trailer),
       amount: inv.amount_due,
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
       invoiceUrl: inv.hosted_invoice_url ?? null,
-      pdfUrl: inv.invoice_pdf ?? null,
       billingPeriod: billingPeriodOf(inv),
     });
   } catch (emailErr) {

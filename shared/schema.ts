@@ -189,6 +189,7 @@ export const documents = pgTable("documents", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id"),
   rentalId: varchar("rental_id"),
+  applicationId: varchar("application_id"), // attached to this application; company_id stays null until it is approved
   type: text("type").notNull(), // "coi" | "certificate_of_authority" | "drivers_license" | "registration" | "agreement" | "signature"; with a rental_id, the last two are superseded copies
   url: text("url").notNull(),
   fileName: text("file_name").notNull(),

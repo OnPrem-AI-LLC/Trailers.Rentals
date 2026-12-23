@@ -364,7 +364,7 @@ export async function attachSubscriptionToRental(input: AttachInput): Promise<At
       const displayName = user
         ? [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username
         : company?.ownerName ?? company?.name ?? renterEmail;
-      const { sendSubscriptionStartedEmail } = await import('./email-service');
+      const { sendSubscriptionStartedEmail, trailerFields } = await import('./email-service');
       // The date comes from Stripe, so the email and the charge cannot disagree.
       const stripe = await getUncachableStripeClient();
       const sub = await stripe.subscriptions.retrieve(subId);
@@ -374,8 +374,7 @@ export async function attachSubscriptionToRental(input: AttachInput): Promise<At
         renterEmail,
         renterName: displayName,
         companyName: company?.name ?? displayName,
-        trailerType: trailer?.type ?? 'Trailer',
-        trailerVin: trailer?.vin ?? '',
+        ...trailerFields(trailer),
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: rental.servicePlanMonthly,
         renewalTermsVersion: termsVersion,

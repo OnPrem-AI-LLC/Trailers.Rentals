@@ -6,7 +6,7 @@
 
 import type { Company, RentalApplication, TrailerWithPhotos } from "@shared/schema";
 import { rentalReasons, type RentalReason } from "@shared/rental-queue";
-import { formatTrailerName } from "@shared/trailer-format";
+import { formatUnitLabel } from "@shared/trailer-format";
 import { storage } from "./storage";
 
 export interface QueueItem {
@@ -56,18 +56,13 @@ export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
     const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => ({
       id: r.id,
       label: names.get(r.companyId)!,
-      detail: `${nameOf(trailerById.get(r.trailerId))} · #${r.id.slice(-8).toUpperCase()}`,
+      detail: `${formatUnitLabel(trailerById.get(r.trailerId))} · #${r.id.slice(-8).toUpperCase()}`,
       href: `/admin/rentals/${r.id}`,
       date: iso(date),
     })));
     groups.push({ key, title, dateLabel: key === "ending" ? "ends" : "since", items: oldestFirst(items) });
   }
   return groups;
-}
-
-function nameOf(trailer: TrailerWithPhotos | undefined): string {
-  if (!trailer) return "Trailer";
-  return `${formatTrailerName(trailer)}${trailer.unitNumber ? `, unit ${trailer.unitNumber}` : ""}`;
 }
 
 function oldestFirst(items: QueueItem[]): QueueItem[] {
@@ -78,7 +73,7 @@ async function applicationItems(applications: RentalApplication[], trailerById: 
   const item = (a: RentalApplication, detail: string, date: Date): QueueItem => ({ id: a.id, label: a.companyName, detail, href: `/admin/requests/${a.id}`, date: iso(date) });
   const items = await Promise.all(applications.map(async (a) => {
     if (a.archivedAt) return null;
-    if (a.status === "pending") return item(a, nameOf(trailerById.get(a.trailerId)), a.createdAt);
+    if (a.status === "pending") return item(a, formatUnitLabel(trailerById.get(a.trailerId)), a.createdAt);
     if (a.status !== "needs_info") return null;
     // A reply does not change the status, so the newest message says whose turn it is.
     const [newest] = await storage.getAdminNotes("rental_application", a.id).then((notes) => notes.filter((n) => n.isShared));

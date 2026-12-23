@@ -1,7 +1,7 @@
 import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { Building2, Mail, Scale, FileWarning } from "lucide-react";
-import { COMPANY } from "@shared/constants";
+import { COMPANY, YARD } from "@shared/constants";
 
 // The title stays "Copyright Agent" so it matches what will be filed at
 // dmca.copyright.gov; the page avoids calling it "our designated agent"
@@ -76,6 +76,7 @@ export default function LegalPage() {
             </div>
             <div className="text-sm space-y-1">
               <p className="font-semibold">{COMPANY.name}</p>
+              <p className="text-muted-foreground">Registered and mailing address:</p>
               <p className="text-muted-foreground">{COMPANY.address}</p>
               <p className="text-muted-foreground">{COMPANY.city}, {COMPANY.state} {COMPANY.zip}</p>
               <p className="text-muted-foreground">United States</p>
@@ -97,7 +98,8 @@ export default function LegalPage() {
                 <a href={`mailto:${COMPANY.email}`} className="text-primary hover:underline">{COMPANY.email}</a>
               </p>
               <p>Office hours: {COMPANY.hours}</p>
-              <p>Postal mail: {COMPANY.fullAddress}</p>
+              <p>Mailing address: {COMPANY.fullAddress}</p>
+              <p>Pickup and return yard: {YARD.fullAddress}, {YARD.landmark}</p>
             </div>
           </div>
 
@@ -118,7 +120,7 @@ export default function LegalPage() {
               <h3 className="font-bold text-sm uppercase tracking-wider mb-3">Copyright contact</h3>
               <div className="text-sm space-y-1">
                 <p className="font-semibold">{DMCA_AGENT_NAME}</p>
-                <p className="text-muted-foreground">{COMPANY.fullAddress}</p>
+                <p className="text-muted-foreground">Mailing address: {COMPANY.fullAddress}</p>
                 {PHONE !== "" && (
                   <p className="text-muted-foreground">Telephone: {PHONE}</p>
                 )}

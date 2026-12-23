@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Rental, User } from "@shared/schema";
 import { firstPaymentCents, formatCents } from "@shared/pricing";
 import { STATUS_MOVES } from "@shared/rental-rules";
+import { formatUnitLabel } from "@shared/trailer-format";
 import { requireAdmin } from "./auth";
 import { buildAdminQueue } from "./admin-queue";
 import { sendInviteEmail } from "./email-service";
@@ -81,9 +82,7 @@ export function registerAdminRentalRoutes(app: Express): void {
         companyName: company?.name ?? "Unknown",
         companyEmail: company?.email ?? "",
         trailerVin: trailer?.vin ?? "Unknown",
-        trailerType: trailer?.type ?? "Unknown",
-        trailerMake: trailer?.make ?? null,
-        trailerYear: trailer?.year ?? null,
+        trailerName: formatUnitLabel(trailer),
       };
     })));
   }));
@@ -280,7 +279,10 @@ export function registerAdminRentalRoutes(app: Express): void {
       isAdminEntry: true,
     });
     try {
-      await sendInviteEmail(renter.username, company.ownerName, inviteToken, application?.id);
+      await sendInviteEmail(renter.username, company.ownerName, inviteToken, {
+        applicationId: application?.id,
+        received: (await storage.getDocuments(company.id)).filter((d) => !d.isAdminOnly).map((d) => d.type),
+      });
     } catch (err) {
       console.error(`[admin] invite email for company ${company.id} failed:`, err);
       throw new RefusedError(502, "The email could not be sent. The reason is in the email log.");

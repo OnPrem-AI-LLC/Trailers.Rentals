@@ -20,9 +20,7 @@ interface PickupInfo {
   alreadyConfirmed: boolean;
   confirmedAt: string | null;
   trailerVin: string;
-  trailerType: string;
-  trailerMake: string;
-  trailerYear: string;
+  trailerName: string;
   companyName: string;
   startDate: string | null;
   requiresLogin: boolean;
@@ -97,9 +95,7 @@ export default function PickupConfirmPage() {
     },
   });
 
-  const trailerLabel = data
-    ? [data.trailerYear, data.trailerMake, data.trailerType?.replace("_", " ")].filter(Boolean).join(" ").trim() || "Trailer"
-    : "Trailer";
+  const trailerLabel = data?.trailerName ?? "Trailer";
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -156,7 +152,7 @@ export default function PickupConfirmPage() {
               <div className="bg-secondary/30 border border-border rounded-xl p-4 w-full text-sm space-y-2">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Trailer</span>
-                  <span className="font-semibold capitalize">{trailerLabel}</span>
+                  <span className="font-semibold text-right">{trailerLabel}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">VIN</span>
@@ -215,7 +211,7 @@ export default function PickupConfirmPage() {
                   <div className="bg-secondary/30 border border-border rounded-xl p-4 mb-5 space-y-2">
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">Trailer</span>
-                      <span className="font-semibold capitalize">{trailerLabel}</span>
+                      <span className="font-semibold text-right">{trailerLabel}</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">VIN</span>
@@ -356,7 +352,7 @@ export default function PickupConfirmPage() {
                   <div className="bg-secondary/30 border border-border rounded-xl p-4 mb-4 space-y-2">
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">Trailer</span>
-                      <span className="font-semibold capitalize">{trailerLabel}</span>
+                      <span className="font-semibold text-right">{trailerLabel}</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">VIN</span>
@@ -431,7 +427,7 @@ export default function PickupConfirmPage() {
                 <div className="bg-secondary/30 border border-border rounded-xl p-4 w-full text-sm space-y-1">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Trailer</span>
-                    <span className="font-semibold capitalize">{trailerLabel}</span>
+                    <span className="font-semibold text-right">{trailerLabel}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">VIN</span>

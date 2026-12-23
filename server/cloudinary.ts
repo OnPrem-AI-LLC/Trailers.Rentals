@@ -1,5 +1,6 @@
 import { v2 as cloudinary } from "cloudinary";
 import { randomBytes } from "crypto";
+import { DOC_MAX_BYTES } from "@shared/documents";
 import { parseStoredFile, storedFileRef, type StoredFile } from "./stored-file";
 
 export function isCloudinaryConfigured(): boolean {
@@ -20,7 +21,6 @@ if (isCloudinaryConfigured()) {
 }
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
-const MAX_DOCUMENT_SIZE = 20 * 1024 * 1024; // 20MB (scanned multi-page PDFs can be large)
 const ALLOWED_IMAGE_SIGNATURES: Record<string, string> = {
   "ffd8ff": "image/jpeg",
   "89504e47": "image/png",
@@ -132,13 +132,19 @@ export async function uploadPrivateImage(buffer: Buffer, folder: string): Promis
  * coi.pdf) is rejected.
  */
 export async function uploadPrivateDocument(buffer: Buffer, folder: string): Promise<string> {
-  if (buffer.length > MAX_DOCUMENT_SIZE) {
+  const format = documentFormat(buffer);
+  return uploadPrivate(buffer, folder, format === "pdf" ? "raw" : "image", format);
+}
+
+/** What the file is, by its header. Throws FileRejectedError when it cannot be a document. */
+export function documentFormat(buffer: Buffer): string {
+  if (buffer.length > DOC_MAX_BYTES) {
     throw new FileRejectedError(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 20MB.`);
   }
-  if (isPdf(buffer)) return uploadPrivate(buffer, folder, "raw", "pdf");
+  if (isPdf(buffer)) return "pdf";
   const mime = detectMimeType(buffer);
   if (!mime) throw new FileRejectedError("Unsupported file type. Only PDF, JPEG, PNG, WebP, and HEIC files are allowed.");
-  return uploadPrivate(buffer, folder, "image", mime.replace("image/", ""));
+  return mime.replace("image/", "");
 }
 
 export async function uploadPrivateHtml(html: string, folder: string): Promise<string> {
@@ -171,18 +177,21 @@ export async function deleteFromCloudinary(stored: string): Promise<void> {
   const file = parseStored(stored);
   if (!file) return; // e.g. a seed photo served from this repo
   try {
-    await destroyFile(file);
+    // Cloudinary answers "not found" for a wrong name or type; it does not throw.
+    const result = await destroyFile(file);
+    if (result !== "ok") console.warn(`[cloudinary] ${file.resourceType} ${file.publicId} was not deleted: ${result}`);
   } catch (err) {
     console.error("[cloudinary] Failed to delete:", file.publicId, err instanceof Error ? err.message : err);
   }
 }
 
-export async function destroyFile(file: StoredFile): Promise<void> {
-  await cloudinary.uploader.destroy(file.publicId, {
+export async function destroyFile(file: StoredFile): Promise<string> {
+  const { result } = await cloudinary.uploader.destroy(file.publicId, {
     resource_type: file.resourceType,
     type: file.publicUrl ? "upload" : "authenticated",
     invalidate: true,
-  });
+  }) as { result: string };
+  return result;
 }
 
 /**

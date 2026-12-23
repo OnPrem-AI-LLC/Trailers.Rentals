@@ -18,12 +18,13 @@ import {
   DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed, isLive, needsNewSignature, rateNeedsReason, termsEffect, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
-import { formatTrailerName } from "@shared/trailer-format";
+import { formatUnitLabel } from "@shared/trailer-format";
 import { raiseActionRequired } from "./action-required";
 import { deleteFromCloudinary } from "./cloudinary";
 import { db } from "./db";
 import {
   sendAgreementChangeEmail, sendAgreementRequestEmail, sendPaymentLinkEmail, sendRentalCancelledEmail, sendRentalEndingEmail,
+  trailerFields,
 } from "./email-service";
 import { closeOpenFirstPayments, listFirstPayments } from "./first-payment";
 import { flagDepositRefund, stopBilling, type Actor } from "./rental-closeout";
@@ -49,8 +50,7 @@ async function requireRental(id: string): Promise<Rental> {
 }
 
 function unitName(trailer: Trailer | null | undefined): string {
-  if (!trailer) return "trailer";
-  return `${formatTrailerName(trailer)}${trailer.unitNumber ? `, unit ${trailer.unitNumber}` : ""}`;
+  return trailer ? formatUnitLabel(trailer) : "trailer";
 }
 
 /** The unique index on open rentals per trailer refused the write. */
@@ -164,8 +164,7 @@ async function recipientOf(rental: Rental) {
   if (!company) throw new RefusedError(400, "No company is linked to this rental");
   return {
     company,
-    trailer,
-    letter: { rentalId: rental.id, renterEmail: company.email, renterName: company.ownerName, trailerName: unitName(trailer) },
+    letter: { rentalId: rental.id, renterEmail: company.email, renterName: company.ownerName, ...trailerFields(trailer), trailerName: unitName(trailer) },
   };
 }
 
@@ -180,24 +179,19 @@ export async function sendAgreement(
       ? "The renter has already signed. Send the payment link instead."
       : "This rental has no agreement waiting for a signature.");
   }
-  const { company, trailer, letter } = await recipientOf(rental);
+  const { company, letter } = await recipientOf(rental);
   const amendment = needsNewSignature(rental);
   if (amendment) {
     await sendAgreementChangeEmail({
       ...letter,
-      trailerVin: trailer?.vin ?? "N/A",
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
       billing: opts.billing,
     });
   } else {
     await sendAgreementRequestEmail({
-      rentalId: rental.id,
+      ...letter,
       companyName: company.name,
-      renterEmail: company.email,
-      renterName: company.ownerName,
-      trailerVin: trailer?.vin ?? "N/A",
-      trailerType: trailer?.type ?? "Trailer",
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
       updated: opts.updated ?? rental.agreementVersion > 1,
@@ -739,14 +733,18 @@ export async function deleteApplication(id: string, actor: Actor): Promise<void>
   }
   const HAS_RENTAL = "A rental was created from this application, so it is kept. Archive it instead.";
   if ((await storage.listRentalsByApplication(id)).length) throw new RefusedError(409, HAS_RENTAL);
+  // Files that became a company's on approval are the company's and stay.
+  const files = await storage.getApplicationDocuments(id);
   const deleted = await db.transaction(async (tx) => {
     const gone = await tx.delete(rentalApplications)
       .where(and(eq(rentalApplications.id, id), inArray(rentalApplications.status, DELETABLE_APPLICATION_STATUSES))).returning({ id: rentalApplications.id });
     if (!gone.length) return false;
     await tx.delete(adminNotes).where(and(eq(adminNotes.entityType, "rental_application"), eq(adminNotes.entityId, id)));
+    await tx.delete(documents).where(and(eq(documents.applicationId, id), isNull(documents.companyId)));
     return true;
   });
   if (!deleted) throw new RefusedError(409, "The application changed in the meantime. Reload the page.");
+  for (const file of files) await deleteFromCloudinary(file.url);
   await logApplication(application, actor, "application_deleted",
     `Application from ${application.companyName} (DOT ${application.dotNumber}) deleted; it was ${application.status.replace(/_/g, " ")} and had no rental`,
     { companyName: application.companyName, dotNumber: application.dotNumber, status: application.status, trailerId: application.trailerId, companyId: application.companyId, submittedAt: application.createdAt });

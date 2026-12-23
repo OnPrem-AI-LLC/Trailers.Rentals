@@ -4,6 +4,7 @@ import helmet from "helmet";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import cron from "node-cron";
+import multer from "multer";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { seedAdminUser } from "./seed-admin";
@@ -71,7 +72,8 @@ app.post(
 app.use("/attached_assets", express.static(path.resolve(import.meta.dirname, "..", "attached_assets")));
 
 // ── Body parsing (after webhook route) ──────────────────────────────────
-app.use(express.json());
+// A drawn signature is sent as an image of up to 200,000 characters (server/routes.ts).
+app.use(express.json({ limit: "300kb" }));
 app.use(express.urlencoded({ extended: false }));
 
 // ── Session middleware ───────────────────────────────────────────────────
@@ -157,7 +159,7 @@ async function initStripe() {
 async function runReturnReminders() {
   try {
     const { storage } = await import("./storage");
-    const { sendReturnReminderEmail } = await import("./email-service");
+    const { sendReturnReminderEmail, trailerFields } = await import("./email-service");
     const rentals = await storage.listRentals();
     const now = new Date();
     const targets = [7, 1];
@@ -183,8 +185,7 @@ async function runReturnReminders() {
           renterEmail: user?.username ?? company.email,
           renterName: user ? `${user.firstName} ${user.lastName}`.trim() || user.username : company.ownerName,
           companyName: company.name,
-          trailerVin: trailer.vin ?? '',
-          trailerType: trailer.type,
+          ...trailerFields(trailer),
           endDate,
           daysUntilReturn: daysUntil,
           rentalId: rental.id,
@@ -215,6 +216,10 @@ async function runReturnReminders() {
   const server = await registerRoutes(app);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    // An upload over a limit (server/routes.ts) is the sender's to fix.
+    if (err instanceof multer.MulterError) {
+      return res.status(400).json({ message: err.code === "LIMIT_FILE_SIZE" ? "The file is too large." : "The upload could not be read. Send one file at a time." });
+    }
     const status = typeof err === "object" && err !== null && "status" in err
       ? (err as { status: number }).status
       : 500;

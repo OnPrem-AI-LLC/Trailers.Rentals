@@ -34,7 +34,7 @@ import {
   createMonthlySubscription,
 } from "./subscription-service";
 import {
-  FileRejectedError, deleteFromCloudinary, isCloudinaryConfigured, isPng,
+  FileRejectedError, deleteFromCloudinary, documentFormat, isCloudinaryConfigured, isPng,
   uploadPrivateDocument, uploadPrivateHtml, uploadPrivateImage, uploadToCloudinary,
 } from "./cloudinary";
 import {
@@ -55,15 +55,17 @@ import {
   sendSubscriptionCancelRequestedEmails,
   sendDocumentsSubmittedAdminEmail,
   sendDocumentsReceivedRenterEmail,
+  trailerFields,
 } from "./email-service";
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
-import { COMPANY } from "@shared/constants";
+import { COMPANY, YARD } from "@shared/constants";
+import { DOC_MAX_BYTES, REQUIRED_DOCS, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
 import {
   SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents,
-  agreementPaymentRows, agreementPaymentTerms, firstPaymentBreakdown, firstPaymentCents,
+  agreementPaymentRows, agreementPaymentTerms, firstPaymentBreakdown, firstPaymentCents, servicePlanSummary, servicePlanWork,
 } from "@shared/pricing";
-import { formatTrailerName } from "@shared/trailer-format";
+import { engineHoursIncluded, formatTypeLabel, formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
 import { finalizeDepositPayment } from "./deposit-service";
 import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent } from "./first-payment";
@@ -79,7 +81,7 @@ import { buildSitemap, buildLlmsTxt, INDEXNOW_KEY } from "./seo";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 // Documents (COI, authority, license) may be PDFs up to 20MB. Photos keep the 10MB `upload` limiter above.
-const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: DOC_MAX_BYTES, files: REQUIRED_DOCS.length } });
 
 function getBaseUrl(req: Request): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
@@ -183,7 +185,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { password, firstName, lastName, ...body } = signupSchema.parse(req.body);
       const username = body.username.toLowerCase();
       const existing = await storage.getUserByEmail(username);
-      if (existing) return res.status(409).json({ message: "An account with this email already exists" });
+      if (existing && !existing.isActive && existing.inviteToken && existing.role === "renter") {
+        // Approved, but the invite was never used. A sign-up must not open that
+        // account, so the mailbox gets a working link instead of a dead end.
+        const inviteToken = randomBytes(32).toString("hex");
+        await storage.updateUser(existing.id, { inviteToken, inviteExpiry: new Date(Date.now() + 48 * 60 * 60 * 1000) });
+        const received = existing.companyId ? (await storage.getDocuments(existing.companyId)).filter((d) => !d.isAdminOnly).map((d) => d.type) : [];
+        await logAuditEvent({
+          req,
+          actionType: "invite_resent",
+          entityType: "user",
+          entityId: existing.id,
+          description: `New account invite sent to ${existing.username} after a sign-up attempt with that email`,
+          isAdminEntry: false,
+        });
+        sendInviteEmail(existing.username, `${existing.firstName} ${existing.lastName}`.trim(), inviteToken, { received })
+          .catch((e: unknown) => console.error("[signup] invite email failed:", e));
+        return res.status(409).json({ message: `Your account is waiting for you. We sent a new link to ${username}: open it to set your password.` });
+      }
+      if (existing) return res.status(409).json({ message: "An account with this email already exists. Sign in, or reset your password." });
       const hashed = await bcrypt.hash(password, 10);
       // ageConfirmed validated as literal true above; record when they attested
       const user = await storage.createUser({ username, password: hashed, firstName, lastName, role: "renter", isActive: true, ageConfirmedAt: new Date() });
@@ -397,7 +417,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "create_trailer",
         entityType: "trailer",
         entityId: trailer.id,
-        description: `Created trailer: ${trailer.vin} (${trailer.type})`,
+        description: `Created trailer: ${formatUnitLabel(trailer)} (VIN ${trailer.vin})`,
         isAdminEntry: true,
       });
       return res.json(presentTrailer(trailer));
@@ -716,61 +736,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ── Rental Applications — public submission ──────────────────────────
-  app.post("/api/applications", async (req: Request, res: Response) => {
+  // JSON, or multipart when certificates are attached: the same JSON in the
+  // field `payload`, plus one file per required document type.
+  app.post("/api/applications", uploadDoc.fields(REQUIRED_DOCS.map((name) => ({ name, maxCount: 1 }))), async (req: Request, res: Response) => {
     try {
+      let body: unknown = req.body;
+      if (req.is("multipart/form-data")) {
+        try {
+          body = JSON.parse(String(req.body.payload));
+        } catch {
+          return res.status(400).json({ message: "Invalid input" });
+        }
+      }
       // ageConfirmed is validated (must be true) and stored as a timestamp, not as the flag itself
-      const { ageConfirmed: _ageConfirmed, ...data } = insertRentalApplicationSchema.parse(req.body);
+      const { ageConfirmed: _ageConfirmed, ...data } = insertRentalApplicationSchema.parse(body);
       // Only listed (available) units accept applications, so a renter or an
       // agent arriving from a stale link gets a clear answer, not a dead file.
-      const requested = await storage.getTrailer(data.trailerId);
-      if (!requested || requested.status !== "available") {
+      const trailer = await storage.getTrailer(data.trailerId);
+      if (!trailer || trailer.status !== "available") {
         return res.status(400).json({ message: "This unit is no longer available. Please choose another trailer." });
       }
+
+      // A file the applicant can replace is refused before anything is saved.
+      const files = (req.files ?? {}) as Record<string, Express.Multer.File[]>;
+      const attached = REQUIRED_DOCS.flatMap((type) => (files[type] ?? []).map((file) => ({ type, file })));
+      for (const { type, file } of attached) {
+        try {
+          documentFormat(file.buffer);
+        } catch (err) {
+          if (err instanceof FileRejectedError) return res.status(400).json({ message: `${docLabel(type)}: ${err.message}` });
+          throw err;
+        }
+      }
+
       const renterToken = randomBytes(32).toString("hex");
       const application = await storage.createRentalApplication({ ...data, renterToken, status: "pending", ageConfirmedAt: new Date() });
 
-      // Fetch trailer for email context
-      let trailerVin: string | undefined;
-      let trailerType: string | undefined;
-      let trailerName: string | undefined;
-      let priceMonthly: number | undefined;
-      try {
-        const trailer = await storage.getTrailer(application.trailerId);
-        trailerVin = trailer?.vin ?? undefined;
-        trailerType = trailer?.type;
-        priceMonthly = trailer?.priceMonthly;
-        if (trailer) {
-          const typeLabels: Record<string, string> = {
-            dry_van: "Dry Van", reefer: "Refrigerated", flatbed: "Flatbed",
-            chassis: "Chassis", specialized: "Specialized", tractor: "Tractor",
-            box_truck: "Box Truck", trailer_jockey: "Trailer Jockey",
-          };
-          trailerName = trailer.make && trailer.model
-            ? `${trailer.year || ""} ${trailer.make} ${trailer.model}`.trim()
-            : `${typeLabels[trailer.type] || trailer.type} Trailer`;
+      // From here the application stands. A file that cannot be stored is
+      // reported, not fatal: sending the form again would make a second application.
+      const saved: RequiredDoc[] = [];
+      const failed: RequiredDoc[] = [];
+      for (const { type, file } of attached) {
+        let url: string | undefined;
+        try {
+          url = await uploadPrivateDocument(file.buffer, `documents/${type}`);
+          await storage.createDocument({
+            applicationId: application.id, companyId: null, type, url, fileName: file.originalname, isAdminOnly: false, uploadedBy: null,
+          });
+          saved.push(type);
+        } catch (err) {
+          console.error(`[applications] could not store ${type} of ${application.id}:`, err);
+          if (url) await deleteFromCloudinary(url);
+          failed.push(type);
         }
-      } catch { /* non-fatal */ }
+      }
 
+      const account = await storage.getUserByEmail(application.email).catch(() => undefined);
       const appData = {
-        id: application.id,
-        renterToken: application.renterToken,
-        companyName: application.companyName,
-        ownerName: application.ownerName,
-        email: application.email,
-        phone: application.phone,
-        dotNumber: application.dotNumber,
-        mcNumber: application.mcNumber,
-        intendedUse: application.intendedUse,
-        intendedUseDetails: application.intendedUseDetails,
-        servicePlan: application.servicePlan,
-        authorizedUser: application.authorizedUser,
-        trailerVin,
-        trailerType,
-        trailerName,
-        priceMonthly,
+        ...application,
+        ...trailerFields(trailer),
+        priceMonthly: trailer.priceMonthly,
+        documents: saved,
+        documentsFailed: failed,
+        hasAccount: !!account?.isActive,
       };
 
-      // Fire emails — non-fatal if SendGrid fails
+      // Non-fatal: a failed send shows in the email log
       await Promise.allSettled([
         sendAdminApplicationAlert(appData),
         sendRenterAcknowledgment(appData),
@@ -781,11 +812,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "application_submitted",
         entityType: "rental_application",
         entityId: application.id,
-        description: `New rental application from ${application.companyName} (DOT: ${application.dotNumber})`,
+        description: `New rental application from ${application.companyName} (DOT: ${application.dotNumber})`
+          + (saved.length ? `. Attached: ${docList(saved)}` : "")
+          + (failed.length ? `. Could not be saved: ${docList(failed)}` : ""),
         isAdminEntry: false,
       });
 
-      return res.json({ success: true, id: application.id });
+      return res.json({ success: true, id: application.id, documentsSaved: saved, documentsFailed: failed });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -879,11 +912,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return {
             ...app,
             trailerType: trailer?.type ?? null,
-            trailerName: trailer
-              ? (trailer.make && trailer.model
-                  ? `${trailer.year || ""} ${trailer.make} ${trailer.model}`.trim()
-                  : trailer.type)
-              : null,
+            trailerName: trailer ? formatUnitLabel(trailer) : null,
             trailerVin: trailer?.vin ?? null,
           };
         })
@@ -901,14 +930,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const application = await storage.getRentalApplication(req.params.id);
       if (!application) return res.status(404).json({ message: "Application not found" });
 
-      const trailer = await storage.getTrailer(application.trailerId).catch(() => undefined);
+      const [trailer, documents] = await Promise.all([
+        storage.getTrailer(application.trailerId).catch(() => undefined),
+        storage.getApplicationDocuments(application.id),
+      ]);
       const trailerInfo = {
+        // Only until approval; from then on they are the company's documents
+        documents: documents.map(presentDocument),
         trailerType: trailer?.type ?? null,
-        trailerName: trailer
-          ? (trailer.make && trailer.model
-              ? `${trailer.year || ""} ${trailer.make} ${trailer.model}`.trim()
-              : trailer.type)
-          : null,
+        trailerName: trailer ? formatUnitLabel(trailer) : null,
         trailerVin: trailer?.vin ?? null,
         trailerPriceMonthly: trailer?.priceMonthly ?? null,
         trailerLocation: trailer?.location ?? null,
@@ -1035,6 +1065,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await endUserSessions(renterUser.id);
       }
 
+      // Certificates attached to the application become the company's. With
+      // both on file they count as submitted, so the renter has nothing to
+      // upload and they are on the admin's list to review.
+      const moved = await storage.moveApplicationDocuments(application.id, company.id);
+      const received = (await storage.getDocuments(company.id)).filter((d) => !d.isAdminOnly).map((d) => d.type);
+      if (moved.length && !missingDocs(received).length) {
+        await storage.updateCompany(company.id, { docsStatus: "submitted", docsSubmittedAt: new Date() });
+      }
+
       // Update application status and link company
       const updated = await storage.updateRentalApplication(application.id, {
         status: "approved",
@@ -1047,7 +1086,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "application_approved",
         entityType: "rental_application",
         entityId: application.id,
-        description: `Application approved for ${application.companyName}. ${signsIn ? "Sign-in email" : "Invite"} sent to ${email}`,
+        description: `Application approved for ${application.companyName}. ${signsIn ? "Sign-in email" : "Invite"} sent to ${email}${moved.length ? `. Documents from the application: ${docList(moved.map((d) => d.type))}` : ""}`,
         metadata: { companyId: company.id, userId: renterUser.id },
         isAdminEntry: true,
       });
@@ -1055,7 +1094,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Non-fatal: a failed send shows in the email log
       (signsIn
         ? sendApplicationApprovedEmail(email, application.ownerName, application.id)
-        : sendInviteEmail(email, application.ownerName, invite.inviteToken, application.id)
+        : sendInviteEmail(email, application.ownerName, invite.inviteToken, { applicationId: application.id, received })
       ).catch((e: unknown) => console.warn("[email] approval email failed:", e));
 
       return res.json(updated);
@@ -1455,6 +1494,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         storage.listRentalApplicationsByEmail(user.username),
       ]);
 
+      const rentals = await Promise.all(userRentals.map(async (r) => {
+        const trailer = await storage.getTrailer(r.trailerId).catch(() => undefined);
+        return { ...presentRentalToRenter(r), trailerName: formatUnitLabel(trailer), hasEngineHours: hasEngineHours(trailer) };
+      }));
+
       // Enrich each application with trailer info, renter-visible notes, and audit history
       const applications = await Promise.all(
         rawApplications.map(async (app) => {
@@ -1463,27 +1507,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
             storage.getAdminNotes("rental_application", app.id),
             storage.getAuditLogs("rental_application", app.id),
           ]);
+          const shared = sharedNotes(notes);
           return {
             ...app,
             // Server-only fields
             saferData: undefined,
             renterToken: undefined,
+            // A reply does not change the status, so the newest message says whose turn it is.
+            // The link went to this same confirmed address when the question was asked.
+            replyPath: app.status === "needs_info" && app.renterToken && !shared[0]?.body.startsWith("[Renter Reply]")
+              ? `/applications/respond/${app.renterToken}`
+              : null,
             // Free text an admin can write at any time; it is the renter's only as a rejection reason
             adminNotes: app.status === "rejected" ? app.adminNotes : null,
             trailer: trailer
               ? {
                   id: trailer.id,
+                  name: formatUnitLabel(trailer),
                   vin: trailer.vin,
-                  type: trailer.type,
-                  make: trailer.make,
-                  model: trailer.model,
-                  year: trailer.year,
                   priceMonthly: trailer.priceMonthly,
                   location: trailer.location,
                   primaryPhoto: trailer.photos?.find(p => p.isPrimary)?.url ?? trailer.photos?.[0]?.url ?? null,
                 }
               : null,
-            notes: sharedNotes(notes),
+            notes: shared,
             auditHistory: auditLogs.filter(l => !l.isAdminEntry).map(l => ({
               id: l.id,
               actionType: l.actionType,
@@ -1497,7 +1544,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({
         user: { ...account, companyId: user.companyId },
         emailVerified: true,
-        rentals: userRentals.map(presentRentalToRenter),
+        rentals,
         documents: userDocs.filter(d => !d.isAdminOnly).map(presentDocument),
         company: company ?? null,
         applications,
@@ -1728,7 +1775,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "document_uploaded",
         entityType: "company",
         entityId: user.companyId,
-        description: `Document uploaded: ${type} (${req.file.originalname})`,
+        description: `Document uploaded: ${docLabel(type)} (${req.file.originalname})`,
         isAdminEntry: false,
       });
 
@@ -1756,14 +1803,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const renterDocs = companyDocs.filter(d => !d.isAdminOnly);
 
       // Guard: both required documents must be present before submit.
-      const required = ["coi", "certificate_of_authority"];
-      const missing = required.filter(r => !renterDocs.some(d => d.type === r));
+      const missing = missingDocs(renterDocs.map(d => d.type));
       if (missing.length > 0) {
-        const labels: Record<string, string> = { coi: "Certificate of Insurance", certificate_of_authority: "Certificate of Authority" };
-        return res.status(400).json({ message: `Missing required document(s): ${missing.map(m => labels[m] ?? m).join(", ")}` });
+        return res.status(400).json({ message: `Still needed: ${docList(missing)}` });
       }
 
-      const resubmission = company.docsStatus === "submitted" || company.docsStatus === "reviewed";
+      // The status alone cannot tell: uploading a new file resets it.
+      const resubmission = company.docsStatus !== "not_submitted"
+        || await storage.hasAuditLog({ entityType: "company", entityId: company.id, actionTypes: ["documents_submitted"] });
+      const application = (await storage.listRentalApplicationsByEmail(user.username)).find(a => a.companyId === company.id);
       await storage.updateCompany(user.companyId, {
         docsStatus: "submitted",
         docsSubmittedAt: new Date(),
@@ -1772,10 +1820,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const payload = {
         companyId: user.companyId,
         companyName: company.name,
-        renterEmail: user.username,
+        renterEmail: company.email,
+        alsoTo: user.username,
         renterName: [user.firstName, user.lastName].filter(Boolean).join(" ") || company.ownerName,
         documents: renterDocs.map(d => ({ type: d.type, fileName: d.fileName })),
         resubmission,
+        applicationId: application?.id,
       };
 
       // Fire-and-forget, like the deposit / engine-hours admin emails.
@@ -1808,13 +1858,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (doc.isAdminOnly) return res.status(403).json({ message: "Cannot delete admin-only document" });
       await storage.deleteDocument(doc.id);
       await deleteFromCloudinary(doc.url);
+      // "Submitted" and "reviewed" stand for a complete set; without one of the
+      // required files the renter has to upload it and submit again.
+      const left = (await storage.getDocuments(doc.companyId)).filter(d => !d.isAdminOnly).map(d => d.type);
+      if (missingDocs(left).length) {
+        await storage.updateCompany(doc.companyId, { docsStatus: "not_submitted", docsSubmittedAt: null });
+      }
       await logAuditEvent({
         req,
         userId: user!.id,
         actionType: "document_deleted",
         entityType: "company",
         entityId: doc.companyId!,
-        description: `Document removed by renter: ${doc.type} (${doc.fileName})`,
+        description: `Document removed by renter: ${docLabel(doc.type)} (${doc.fileName})`,
       });
       return res.json({ success: true });
     } catch (err: unknown) {
@@ -1943,7 +1999,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "document_uploaded_by_admin",
         entityType: "company",
         entityId: req.params.id,
-        description: `Admin uploaded document: ${type} (${req.file.originalname})`,
+        description: `Admin uploaded document: ${docLabel(type)} (${req.file.originalname})`,
         isAdminEntry: true,
       });
 
@@ -2029,7 +2085,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const planCents = servicePlanCents(rental);
       const planStr = formatCents(planCents);
       const totalStr = formatCents(monthlyTotalCents(rental));
-      const hoursIncluded = trailer?.type === "reefer" && !trailer.engineHourRate;
+      const hoursIncluded = engineHoursIncluded(trailer);
 
       // HTML escape helper — prevents injection when interpolating user-controlled values into agreement document
       const he = (s: string | null | undefined) =>
@@ -2051,25 +2107,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   td { padding: 8px 12px; border: 1px solid #ddd; font-size: 14px; }
   td:first-child { background: #f5f5f5; font-weight: bold; width: 35%; }
   .sig-block { border: 2px solid #1a1a1a; border-radius: 4px; padding: 16px; margin-top: 32px; }
-  .sig-img { max-width: 300px; height: 80px; display: block; margin: 8px 0; border-bottom: 1px solid #333; }
+  .sig-img { max-width: 300px; height: 80px; display: block; margin: 8px 0; background: #18181b; } /* the pad draws in white */
   .footer { margin-top: 40px; font-size: 12px; color: #666; border-top: 1px solid #ddd; padding-top: 16px; }
   .watermark { font-size: 11px; color: #999; text-align: center; margin-top: 20px; }
 </style>
 </head>
 <body>
 <h1>TRAILER RENTAL AGREEMENT</h1>
-<p><strong>${COMPANY.name}</strong><br>${COMPANY.fullAddress}<br>${COMPANY.email}</p>
+<p><strong>${COMPANY.name}</strong><br>Mailing address: ${COMPANY.fullAddress}<br>Pickup and return yard: ${YARD.fullAddress}, ${YARD.landmark}<br>${COMPANY.email}</p>
 
 <h2>Rental Details</h2>
 <table>
   <tr><td>Agreement ID</td><td>${he(req.params.rentalId)}</td></tr>
   <tr><td>Version</td><td>${rental.agreementVersion}${amendment ? " (replaces the earlier agreement for this rental)" : ""}</td></tr>
   <tr><td>Date Signed</td><td>${he(signedAtStr)}</td></tr>
-  <tr><td>Equipment Type</td><td>${he(trailer?.type ?? "Trailer")}</td></tr>
+  <tr><td>Equipment Type</td><td>${he(trailer ? formatTypeLabel(trailer.type) : "Trailer")}</td></tr>
+  ${trailer?.unitNumber ? `<tr><td>Unit Number</td><td>${he(trailer.unitNumber)}</td></tr>` : ""}
   <tr><td>VIN</td><td>${he(trailer?.vin ?? "N/A")}</td></tr>
   ${trailer?.make ? `<tr><td>Make / Model / Year</td><td>${he(trailer.make)}${trailer.model ? " " + he(trailer.model) : ""}${trailer.year ? " (" + he(trailer.year) + ")" : ""}</td></tr>` : ""}
   <tr><td>Monthly Rental Rate</td><td>${he(monthlyRateStr)}/month</td></tr>
-  ${planCents > 0 ? `<tr><td>${he(SERVICE_PLAN.name)} (optional, selected)</td><td>${he(planStr)}/month — ${he(SERVICE_PLAN.summary)}</td></tr>
+  ${planCents > 0 ? `<tr><td>${he(SERVICE_PLAN.name)} (optional, selected)</td><td>${he(planStr)}/month. ${he(servicePlanSummary(trailer?.type))}</td></tr>
   <tr><td>Total Monthly</td><td>${he(totalStr)}/month</td></tr>` : ""}
   ${agreementPaymentRows(rental).map((row) => `<tr><td>${he(row.label)}</td><td>${he(row.value)}</td></tr>`).join("\n  ")}
   <tr><td>Mileage</td><td>UNLIMITED — No mileage fees</td></tr>
@@ -2094,11 +2151,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   <li><strong>No Mileage Restrictions:</strong> This agreement includes unlimited mileage — no per-mile charges whatsoever.</li>
   <li><strong>No Hidden Fees:</strong> Only the monthly rate${planCents > 0 ? `, the ${he(SERVICE_PLAN.name)} fee` : ""} and the refundable deposit. No setup, origination, administrative or mileage fees${hoursIncluded ? ", and no reefer engine-hour charges" : ""}.</li>
   <li><strong>Term:</strong> Month-to-month with 30 days written notice required to terminate.</li>
-  <li><strong>Condition &amp; Return:</strong> Equipment must be returned in the same condition as received, accounting for normal wear and tear.</li>
+  <li><strong>Condition &amp; Return:</strong> Equipment must be returned to the return yard named above in the same condition as received, accounting for normal wear and tear.</li>
   <li><strong>Insurance:</strong> Renter must maintain commercial auto insurance (minimum $1,000,000 liability) naming Deluxe Logistics Inc. as additional insured at all times.</li>
   <li><strong>Permitted Use:</strong> Equipment may only be used for lawful commercial transportation in compliance with all applicable Federal Motor Carrier Safety Administration (FMCSA) regulations.</li>
   ${planCents > 0
-    ? `<li><strong>Maintenance (${he(SERVICE_PLAN.name)}):</strong> For the ${he(SERVICE_PLAN.name)} fee, Deluxe Logistics provides regular maintenance for normal wear: tires, brakes and reefer engine oil changes. Renter performs daily pre-trip inspections, reports defects within 24 hours, and remains responsible for damage from accidents, road hazards or misuse. Major structural repairs will be addressed by Deluxe Logistics upon timely notice.</li>`
+    ? `<li><strong>Maintenance (${he(SERVICE_PLAN.name)}):</strong> For the ${he(SERVICE_PLAN.name)} fee, Deluxe Logistics provides regular maintenance for normal wear: ${he(servicePlanWork(trailer?.type))}. Renter performs daily pre-trip inspections, reports defects within 24 hours, and remains responsible for damage from accidents, road hazards or misuse. Major structural repairs will be addressed by Deluxe Logistics upon timely notice.</li>`
     : `<li><strong>Maintenance:</strong> Renter is responsible for routine maintenance (tires, lights, brakes). Major structural repairs will be addressed by Deluxe Logistics upon timely notice.</li>`}
   <li><strong>Breach &amp; Default:</strong> Failure to make timely payment or breach of any material term gives Deluxe Logistics the right to repossess the equipment with 3 days notice.</li>
   <li><strong>Indemnification:</strong> Renter agrees to indemnify and hold harmless Deluxe Logistics Inc. from any claims, damages, or liabilities arising from renter's use of the equipment.</li>
@@ -2153,10 +2210,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       sendAgreementSignedEmails({
         rentalId: req.params.rentalId,
         companyName: company?.name ?? "Unknown Company",
-        renterEmail: user!.username,
+        renterEmail: company?.email ?? user!.username,
+        alsoTo: user!.username,
         renterName: `${user!.firstName} ${user!.lastName}`,
-        trailerVin: trailer?.vin ?? "N/A",
-        trailerType: trailer?.type ?? "Trailer",
+        ...trailerFields(trailer),
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: rental.servicePlanMonthly,
         signedAt,
@@ -2413,11 +2470,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ]);
         await sendSubscriptionCancelRequestedEmails({
           rentalId: rental.id,
-          renterEmail: user.username,
+          renterEmail: company?.email ?? user.username,
+          alsoTo: user.username,
           renterName: `${user.firstName} ${user.lastName}`.trim() || user.username,
           companyName: company?.name ?? user.username,
-          trailerType: trailer?.type ?? "Trailer",
-          trailerVin: trailer?.vin ?? "",
+          ...trailerFields(trailer),
           monthlyRate: rental.monthlyRate,
           servicePlanMonthly: rental.servicePlanMonthly,
           endsAt,
@@ -2509,7 +2566,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const trailer = await storage.getTrailer(rental.trailerId);
-      const trailerLabel = trailer ? formatTrailerName(trailer) : "Trailer";
+      const trailerLabel = formatUnitLabel(trailer);
       const payment = await openFirstPayment(stripe, rental, { customerId, trailerName: trailerLabel });
 
       if (payment.state === "processing") {
@@ -2535,7 +2592,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({
         clientSecret: payment.intent.client_secret,
         amount: payment.intent.amount,
-        trailerLabel,
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: servicePlanCents(rental),
       });
@@ -2688,11 +2744,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // this one exists.
       await expireOpenCheckoutSessions(stripe, customerId, rentalId);
 
-      const trailerLabel = trailer ? formatTrailerName(trailer) : "Trailer";
+      const trailerLabel = formatUnitLabel(trailer);
       const baseUrl = getBaseUrl(req);
 
       // Recurring price(s) on the fly: rent, plus the Service Plan when the rental carries one
-      const lineItems = await monthlyPriceItems(stripe, rental, { idempotent: false, rentName: `Monthly Rental — ${trailerLabel}` });
+      const lineItems = await monthlyPriceItems(stripe, rental, { idempotent: false, rentName: `Monthly rental: ${trailerLabel}` });
 
       // The first payment already covers the first 30 days: charge from then
       // on, or now when they have passed.
@@ -2888,7 +2944,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || user.companyId !== rental.companyId) {
         return res.status(403).json({ message: "Access denied" });
       }
+      const trailer = await storage.getTrailer(rental.trailerId);
       return res.json({
+        trailerLabel: formatUnitLabel(trailer),
+        engineHoursIncluded: engineHoursIncluded(trailer),
         rentalId: rental.id,
         status: rental.status,
         depositPaid: rental.depositPaid,
@@ -3004,6 +3063,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rental: user.role === "admin" ? presentRental(rental) : presentRentalToRenter(rental),
         trailer: trailer ? {
           id: trailer.id,
+          name: formatUnitLabel(trailer),
           vin: trailer.vin,
           type: trailer.type,
           make: trailer.make,
@@ -3018,6 +3078,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ── Engine Hours Tracking ─────────────────────────────────────────────────
+  const NO_ENGINE = "Only refrigerated trailers have engine hours.";
 
   // GET /api/rentals/:id/engine-hours — list entries (admin: any; renter: own company)
   app.get("/api/rentals/:id/engine-hours", requireAuth, async (req: Request, res: Response) => {
@@ -3051,12 +3112,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!rental) return res.status(404).json({ message: "Rental not found" });
       if (user.companyId !== rental.companyId) return res.status(403).json({ message: "Access denied" });
 
-      // Get trailer for engine hour rate — only trailers with a configured rate are eligible
+      // A reefer without a rate still takes readings: they plan its service and cost nothing.
       const trailer = await storage.getTrailer(rental.trailerId);
-      const rateAtTime = trailer?.engineHourRate ?? null;
-      if (!rateAtTime || rateAtTime <= 0) {
-        return res.status(400).json({ message: "Engine hour tracking is not enabled for this trailer." });
-      }
+      if (!hasEngineHours(trailer)) return res.status(400).json({ message: NO_ENGINE });
+      const rateAtTime = trailer?.engineHourRate || null;
 
       // Get previous reading and enforce monotonically increasing readings
       const prev = await storage.getLatestEngineHourEntry(req.params.id, rental.trailerSwappedAt);
@@ -3104,8 +3163,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await sendEngineHoursReceivedAdmin({
         rentalId: req.params.id,
         companyName: company?.name ?? "Unknown Company",
-        trailerVin: trailer?.vin ?? "N/A",
-        trailerType: trailer?.type ?? "trailer",
+        ...trailerFields(trailer),
         currentReading,
         hoursUsed,
         calculatedCharge,
@@ -3132,10 +3190,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!rental) return res.status(404).json({ message: "Rental not found" });
 
       const trailer = await storage.getTrailer(rental.trailerId);
-      const rateAtTime = trailer?.engineHourRate ?? null;
-      if (!rateAtTime || rateAtTime <= 0) {
-        return res.status(400).json({ message: "Engine hour tracking is not enabled for this trailer." });
-      }
+      if (!hasEngineHours(trailer)) return res.status(400).json({ message: NO_ENGINE });
+      const rateAtTime = trailer?.engineHourRate || null;
 
       const prev = await storage.getLatestEngineHourEntry(req.params.id, rental.trailerSwappedAt);
       const previousReading = prev?.currentReading ?? null;
@@ -3190,9 +3246,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!company?.email) return res.status(400).json({ message: "Company email not on file" });
 
       const trailer = await storage.getTrailer(rental.trailerId);
-      if (!trailer?.engineHourRate || trailer.engineHourRate <= 0) {
-        return res.status(400).json({ message: "Engine hour tracking is not enabled for this trailer. Set an engine hour rate first." });
-      }
+      if (!hasEngineHours(trailer)) return res.status(400).json({ message: NO_ENGINE });
 
       const prev = await storage.getLatestEngineHourEntry(req.params.id, rental.trailerSwappedAt);
 
@@ -3202,9 +3256,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         renterEmail: company.email,
         renterName: company.ownerName,
         companyName: company.name,
-        trailerVin: trailer?.vin ?? "N/A",
-        trailerType: trailer?.type ?? "trailer",
+        ...trailerFields(trailer),
         previousReading: prev?.currentReading ?? null,
+        billed: !!trailer?.engineHourRate,
       });
 
       await logAuditEvent({
@@ -3242,7 +3296,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const trailer = await storage.getTrailer(rental.trailerId);
-      const trailerLabel = trailer ? `${trailer.type} — VIN ${trailer.vin}` : "Trailer";
+      const trailerLabel = trailer ? `${formatUnitLabel(trailer)}, VIN ${trailer.vin}` : "Trailer";
       const hoursLabel = entry.hoursUsed != null ? `${entry.hoursUsed} engine hrs` : "engine hours";
 
       const stripe = await getUncachableStripeClient();
@@ -3253,7 +3307,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         customer: rental.stripeCustomerId,
         amount: entry.calculatedCharge,
         currency: "usd",
-        description: `Engine hour surcharge — ${hoursLabel} on ${trailerLabel}`,
+        description: `Engine hour surcharge: ${hoursLabel} on ${trailerLabel}`,
         metadata: { rentalId: rental.id, engineHourEntryId: entry.id, type: "engine_hours" },
       };
       // If the rental has an active subscription, attach directly to that subscription
@@ -3346,9 +3400,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         alreadyConfirmed: !!rental.pickupConfirmedAt,
         confirmedAt: rental.pickupConfirmedAt,
         trailerVin: trailer?.vin ?? "Unknown",
-        trailerType: trailer?.type ?? "",
-        trailerMake: trailer?.make ?? "",
-        trailerYear: trailer?.year ?? "",
+        trailerName: formatUnitLabel(trailer),
         companyName: company?.name ?? "",
         startDate: rental.startDate,
         requiresLogin: !isLoggedIn,
@@ -3434,30 +3486,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         metadata: { method: "qr_scan", photoCount: photos.length },
         isAdminEntry: false,
       });
-      // Fire-and-forget: pickup emails + registration delivery
+      // Fire-and-forget. The renter's email carries the registration link too.
       const pickupTrailer = await storage.getTrailer(rental.trailerId);
       const pickupCompany = rental.companyId ? await storage.getCompany(rental.companyId) : null;
       if (pickupCompany) {
-        const { sendPickupConfirmedEmails, sendRegistrationEmail } = await import("./email-service");
+        const { sendPickupConfirmedEmails } = await import("./email-service");
         sendPickupConfirmedEmails({
           rentalId: rental.id,
           companyName: pickupCompany.name,
           renterEmail: pickupCompany.email,
           renterName: pickupCompany.ownerName,
-          trailerVin: pickupTrailer?.vin ?? "Unknown",
-          trailerType: pickupTrailer?.type ?? "",
+          ...trailerFields(pickupTrailer),
           confirmedAt: now,
+          billingActive: !!rental.stripeSubscriptionId,
+          registrationUrl: pickupTrailer?.registrationUrl ? `${getBaseUrl(req)}${fileLink("registration", pickupTrailer.id)}` : null,
         }).catch(console.error);
-        if (pickupTrailer?.registrationUrl) {
-          sendRegistrationEmail({
-            renterEmail: pickupCompany.email,
-            renterName: pickupCompany.ownerName,
-            companyName: pickupCompany.name,
-            trailerVin: pickupTrailer.vin ?? '',
-            trailerType: pickupTrailer.type,
-            registrationUrl: `${getBaseUrl(req)}${fileLink("registration", pickupTrailer.id)}`,
-          }).catch(console.error);
-        }
       }
       return res.json({ success: true, confirmedAt: now });
     } catch (err: unknown) {
@@ -3489,8 +3532,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         alreadyConfirmed: !!rental.returnConfirmedAt,
         confirmedAt: rental.returnConfirmedAt,
         trailerVin: trailer?.vin ?? "Unknown",
-        trailerType: trailer?.type ?? "",
-        trailerMake: trailer?.make ?? "",
+        trailerName: formatUnitLabel(trailer),
         companyName: company?.name ?? "",
         startDate: rental.startDate,
       });
@@ -3562,9 +3604,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           companyName: company2.name,
           renterEmail: company2.email,
           renterName: company2.ownerName,
-          trailerVin: trailer2?.vin ?? "Unknown",
-          trailerType: trailer2?.type ?? "",
+          ...trailerFields(trailer2),
           confirmedAt: now,
+          wasCancelled,
         }).catch(console.error);
       }
       return res.json({ success: true, confirmedAt: now });
