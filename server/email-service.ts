@@ -513,7 +513,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
   const safeType = esc(data.trailerType);
   const safeEmail = esc(data.renterEmail);
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
-  const signedDate = data.signedAt.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const signedDate = data.signedAt.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: COMPANY.timeZone });
   const paymentUrl = `${domain()}/dashboard/payment/${data.rentalId}`;
 
   // Email to renter
@@ -527,7 +527,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
         <tr><td style="padding: 6px 0; color: #64748b;">Monthly Rate</td><td style="padding: 6px 0; font-weight: bold;">${monthlyStr}</td></tr>${planRowHtml(data.servicePlanMonthly, "6px")}
         <tr><td style="padding: 6px 0; color: #64748b;">Signed By</td><td style="padding: 6px 0;">${safeSignedBy}</td></tr>
         <tr><td style="padding: 6px 0; color: #64748b;">Date Signed</td><td style="padding: 6px 0;">${esc(signedDate)}</td></tr>
-        ${data.pickupDate ? `<tr><td style="padding: 6px 0; color: #64748b;">Requested Pickup</td><td style="padding: 6px 0; font-weight: bold;">${esc(data.pickupDate.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" }))}</td></tr>` : ""}
+        ${data.pickupDate ? `<tr><td style="padding: 6px 0; color: #64748b;">Requested Pickup</td><td style="padding: 6px 0; font-weight: bold;">${esc(data.pickupDate.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: COMPANY.timeZone }))}</td></tr>` : ""}
       </table>
     </div>
     <p><strong>Next step:</strong> make your first payment online to activate your rental.</p>
@@ -1394,7 +1394,7 @@ export async function sendRegistrationEmail(data: RegistrationEmailData): Promis
 
   const html = emailTemplate("Trailer Registration Document", `
     <p>Hi ${safeName},</p>
-    <p>Your trailer pickup has been confirmed. Attached below is the electronic registration for your trailer. Please keep a copy in your cab at all times.</p>
+    <p>Your trailer pickup has been confirmed. The registration for your trailer is at the link below; sign in to open it. Please keep a copy in your cab at all times.</p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 4px 0; color: #64748b;">Company</td><td style="padding: 4px 0; font-weight: bold;">${safeCompany}</td></tr>
@@ -1412,7 +1412,7 @@ export async function sendRegistrationEmail(data: RegistrationEmailData): Promis
     from: FROM,
     subject: `Trailer registration — ${data.trailerType} VIN ${data.trailerVin}`,
     html,
-    text: `Hi ${data.renterName},\n\nYour trailer pickup has been confirmed. Here is your electronic registration:\n\n${data.registrationUrl}\n\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nCompany: ${data.companyName}\n\nKeep a copy in your cab at all times.\n\nDeluxe Logistics Inc.`,
+    text: `Hi ${data.renterName},\n\nYour trailer pickup has been confirmed. Your trailer registration is at this link; sign in to open it:\n\n${data.registrationUrl}\n\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nCompany: ${data.companyName}\n\nKeep a copy in your cab at all times.\n\nDeluxe Logistics Inc.`,
   }, { template: "registration_email" });
 }
 

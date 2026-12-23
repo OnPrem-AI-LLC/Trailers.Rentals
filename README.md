@@ -79,6 +79,13 @@ them idempotently at startup (there is no migration runner in this deploy).
 One-time production data fixes ship as code in `server/data-fixes.ts`. Each runs once per database
 (keyed in `site_content`) and logs the unit numbers it touched.
 
+## Private files
+
+Renter documents, signed agreements, signatures and check-in photos are stored in Cloudinary as
+`authenticated` files under random names. The database holds a reference, never a link
+(`server/stored-file.ts`), and the browser opens them through `/api/files/<kind>/<id>`
+(`server/private-files.ts`), which checks the session each time. Only trailer listing photos are public.
+
 ## Environment
 
 See `.env.example`. Production requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` to seed the first admin;

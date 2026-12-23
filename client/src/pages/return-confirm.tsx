@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { useParams } from "wouter";
+import { useLocation, useParams } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Truck, AlertCircle, Loader2, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface ReturnInfo {
   rentalId: string;
@@ -17,6 +20,8 @@ interface ReturnInfo {
 
 export default function ReturnConfirmPage() {
   const { token } = useParams<{ token: string }>();
+  const [, navigate] = useLocation();
+  const { user, isLoading: authLoading } = useAuth();
   const [confirmed, setConfirmed] = useState(false);
   const [confirmedAt, setConfirmedAt] = useState<string | null>(null);
 
@@ -40,8 +45,7 @@ export default function ReturnConfirmPage() {
 
   const confirmMut = useMutation({
     mutationFn: async () => {
-      const res = await fetch(`/api/return/${token}/confirm`, { method: "POST" });
-      if (!res.ok) throw new Error("Failed to confirm return");
+      const res = await apiRequest("POST", `/api/return/${token}/confirm`);
       return res.json() as Promise<{ success: boolean; confirmedAt: string }>;
     },
     onSuccess: (result) => {
@@ -112,19 +116,19 @@ export default function ReturnConfirmPage() {
 
               <Button
                 className="w-full bg-blue-700 hover:bg-blue-600 text-white font-bold h-12 text-base"
-                disabled={confirmMut.isPending}
-                onClick={() => confirmMut.mutate()}
+                disabled={confirmMut.isPending || authLoading}
+                onClick={() => (user ? confirmMut.mutate() : navigate(loginPath()))}
               >
                 {confirmMut.isPending ? (
                   <><Loader2 className="w-4 h-4 animate-spin mr-2" />Confirming Return…</>
                 ) : (
-                  <><PackageCheck className="w-4 h-4 mr-2" />Confirm Return</>
+                  <><PackageCheck className="w-4 h-4 mr-2" />{user || authLoading ? "Confirm Return" : "Sign In to Confirm"}</>
                 )}
               </Button>
 
               {confirmMut.isError && (
                 <p className="text-destructive text-xs text-center mt-3">
-                  Failed to confirm. Please try again or contact Deluxe Logistics.
+                  {serverMessage(confirmMut.error, "Failed to confirm. Please try again or contact Deluxe Logistics.")}
                 </p>
               )}
 

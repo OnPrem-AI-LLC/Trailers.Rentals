@@ -24,7 +24,11 @@ export default function Login() {
 
   // Runs once signed in, whether just now or before this page opened
   useEffect(() => {
-    if (user) navigate(afterLoginPath(redirectTo, user.role), { replace: true });
+    if (!user) return;
+    const path = afterLoginPath(redirectTo, user.role);
+    // A document link is served by the server, not by a page of this app
+    if (path.startsWith("/api/files/")) window.location.replace(path);
+    else navigate(path, { replace: true });
   }, [user, redirectTo, navigate]);
 
   if (user) return null;

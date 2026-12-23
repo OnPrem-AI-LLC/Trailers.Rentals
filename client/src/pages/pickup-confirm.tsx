@@ -6,6 +6,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface PhotoItem {
   id: string;
@@ -86,14 +88,7 @@ export default function PickupConfirmPage() {
 
   const confirmMut = useMutation({
     mutationFn: async () => {
-      const res = await fetch(`/api/pickup/${token}/confirm`, {
-        method: "POST",
-        credentials: "include",
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.message || "Failed to confirm pickup");
-      }
+      const res = await apiRequest("POST", `/api/pickup/${token}/confirm`);
       return res.json() as Promise<{ success: boolean; confirmedAt: string }>;
     },
     onSuccess: (result) => {
@@ -117,8 +112,7 @@ export default function PickupConfirmPage() {
   };
 
   const handleLoginRedirect = () => {
-    const redirectPath = `/pickup/${token}`;
-    navigate(`/login?redirect=${encodeURIComponent(redirectPath)}`);
+    navigate(loginPath());
   };
 
   return (
@@ -405,7 +399,7 @@ export default function PickupConfirmPage() {
 
                   {confirmMut.isError && (
                     <p className="text-destructive text-xs text-center mt-3">
-                      {(confirmMut.error as Error)?.message || "Failed to confirm. Please try again."}
+                      {serverMessage(confirmMut.error, "Failed to confirm. Please try again.")}
                     </p>
                   )}
 

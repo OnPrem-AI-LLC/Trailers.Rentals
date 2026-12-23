@@ -106,6 +106,8 @@ export interface IStorage {
    * both "win". Returns the row when this call attached it, else undefined.
    */
   attachSubscriptionIfUnset(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
+  /** Update only while the rental is still in this status. Undefined: it had moved on. */
+  updateRentalIfStatus(id: string, status: string, data: UpdateRental): Promise<Rental | undefined>;
   /** Update only while the rental still records this subscription id. */
   updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
 
@@ -145,6 +147,7 @@ export interface IStorage {
 
   // Check-in Photos
   createCheckinPhoto(data: typeof checkinPhotos.$inferInsert): Promise<CheckinPhoto>;
+  getCheckinPhoto(id: string): Promise<CheckinPhoto | undefined>;
   getCheckinPhotos(rentalId: string): Promise<CheckinPhoto[]>;
 
   // Marketing suppressions (unsubscribe list, keyed by lowercased email)
@@ -411,6 +414,14 @@ export class DatabaseStorage implements IStorage {
     return row ?? undefined;
   }
 
+  async updateRentalIfStatus(id: string, status: string, data: UpdateRental): Promise<Rental | undefined> {
+    const [row] = await db.update(rentals)
+      .set(data)
+      .where(and(eq(rentals.id, id), eq(rentals.status, status)))
+      .returning();
+    return row ?? undefined;
+  }
+
   async updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined> {
     const [row] = await db.update(rentals)
       .set(data)
@@ -621,6 +632,11 @@ export class DatabaseStorage implements IStorage {
   async createCheckinPhoto(data: typeof checkinPhotos.$inferInsert): Promise<CheckinPhoto> {
     const [row] = await db.insert(checkinPhotos).values(data).returning();
     return row;
+  }
+
+  async getCheckinPhoto(id: string): Promise<CheckinPhoto | undefined> {
+    const [row] = await db.select().from(checkinPhotos).where(eq(checkinPhotos.id, id));
+    return row ?? undefined;
   }
 
   async getCheckinPhotos(rentalId: string): Promise<CheckinPhoto[]> {

@@ -70,6 +70,7 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   engine_hours_manual_entry: "Engine Hours (admin)",
   engine_hours_requested: "Engine Hours Requested",
   engine_hours_billed: "Engine Hours Billed",
+  document_deleted: "Document Removed",
   note_added: "Note Added",
   note_deleted: "Note Deleted",
   email_verified: "Email Confirmed",

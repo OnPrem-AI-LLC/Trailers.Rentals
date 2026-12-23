@@ -1,4 +1,6 @@
 import { v2 as cloudinary } from "cloudinary";
+import { randomBytes } from "crypto";
+import { parseStoredFile, storedFileRef, type StoredFile } from "./stored-file";
 
 export function isCloudinaryConfigured(): boolean {
   return !!(
@@ -51,6 +53,10 @@ function isPdf(buffer: Buffer): boolean {
   return buffer.subarray(0, 4).toString("hex").startsWith("25504446");
 }
 
+/** A file the person can fix by choosing another; the message is for them. */
+export class FileRejectedError extends Error {}
+
+/** Public, for trailer listing photos only. Anything about a renter goes through uploadPrivate*. */
 export async function uploadToCloudinary(
   buffer: Buffer,
   folder = "deluxe-trailers"
@@ -59,10 +65,10 @@ export async function uploadToCloudinary(
     throw new Error("Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.");
   }
   if (buffer.length > MAX_IMAGE_SIZE) {
-    throw new Error(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 10MB.`);
+    throw new FileRejectedError(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 10MB.`);
   }
   if (!detectMimeType(buffer)) {
-    throw new Error("Unsupported file type. Only JPEG, PNG, and WebP images are allowed.");
+    throw new FileRejectedError("Unsupported file type. Only JPEG, PNG, and WebP images are allowed.");
   }
 
   return new Promise((resolve, reject) => {
@@ -77,72 +83,135 @@ export async function uploadToCloudinary(
 }
 
 /**
- * Upload a renter/admin DOCUMENT (COI, certificate of authority, driver's
- * license). Accepts PDF plus the same image types as photos, up to 20MB.
- * PDFs are stored as `raw` static assets (cannot execute); images go through
- * the `image` pipeline. Every byte is header-validated, so a renamed
- * executable (e.g. shell.php -> coi.pdf) is rejected.
+ * Private files: "authenticated" in Cloudinary, so no link opens one without
+ * our signature, under a name nobody can guess. Returns the reference to store
+ * (server/stored-file.ts). Read back with fetchPrivateFile.
  */
-export async function uploadDocumentToCloudinary(
-  buffer: Buffer,
-  folder = "deluxe-documents"
-): Promise<string> {
+async function uploadPrivate(buffer: Buffer, folder: string, resourceType: "raw" | "image", format: string): Promise<string> {
   if (!isCloudinaryConfigured()) {
     throw new Error("Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.");
-  }
-  if (buffer.length > MAX_DOCUMENT_SIZE) {
-    throw new Error(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 20MB.`);
-  }
-
-  const pdf = isPdf(buffer);
-  const isImage = detectMimeType(buffer) !== null;
-  if (!pdf && !isImage) {
-    throw new Error("Unsupported file type. Only PDF, JPEG, PNG, WebP, and HEIC files are allowed.");
-  }
-
-  const resourceType = pdf ? "raw" : "image";
-  return new Promise((resolve, reject) => {
-    cloudinary.uploader
-      .upload_stream({ folder, resource_type: resourceType }, (error, result) => {
-        if (error) return reject(error);
-        if (!result) return reject(new Error("No result from Cloudinary"));
-        resolve(result.secure_url);
-      })
-      .end(buffer);
-  });
-}
-
-export async function uploadRawToCloudinary(
-  buffer: Buffer,
-  folder = "deluxe-agreements",
-  publicId?: string
-): Promise<string> {
-  if (!isCloudinaryConfigured()) {
-    throw new Error("Cloudinary is not configured.");
   }
   return new Promise((resolve, reject) => {
     cloudinary.uploader
       .upload_stream(
-        { folder, resource_type: "raw", ...(publicId ? { public_id: publicId } : {}) },
+        {
+          type: "authenticated",
+          resource_type: resourceType,
+          public_id: `${folder}/${randomBytes(24).toString("hex")}`,
+          // Most browsers cannot show an iPhone's HEIC, so it is stored as JPG.
+          ...(format === "heic" ? { format: "jpg" } : {}),
+        },
         (error, result) => {
           if (error) return reject(error);
           if (!result) return reject(new Error("No result from Cloudinary"));
-          resolve(result.secure_url);
-        }
+          resolve(storedFileRef({
+            resourceType,
+            format: resourceType === "image" ? result.format : format,
+            publicId: result.public_id,
+          }));
+        },
       )
       .end(buffer);
   });
 }
 
-export async function deleteFromCloudinary(url: string): Promise<void> {
+/** A photo or signature about a renter. JPEG, PNG, WebP or HEIC, up to 10MB. */
+export async function uploadPrivateImage(buffer: Buffer, folder: string): Promise<string> {
+  if (buffer.length > MAX_IMAGE_SIZE) {
+    throw new FileRejectedError(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 10MB.`);
+  }
+  const mime = detectMimeType(buffer);
+  if (!mime) throw new FileRejectedError("Unsupported file type. Only JPEG, PNG, WebP, and HEIC images are allowed.");
+  return uploadPrivate(buffer, folder, "image", mime.replace("image/", ""));
+}
+
+/**
+ * Upload a renter/admin DOCUMENT (COI, certificate of authority, driver's
+ * license). Accepts PDF plus the same image types as photos, up to 20MB.
+ * Every byte is header-validated, so a renamed executable (e.g. shell.php ->
+ * coi.pdf) is rejected.
+ */
+export async function uploadPrivateDocument(buffer: Buffer, folder: string): Promise<string> {
+  if (buffer.length > MAX_DOCUMENT_SIZE) {
+    throw new FileRejectedError(`File too large (${(buffer.length / 1024 / 1024).toFixed(1)}MB). Maximum is 20MB.`);
+  }
+  if (isPdf(buffer)) return uploadPrivate(buffer, folder, "raw", "pdf");
+  const mime = detectMimeType(buffer);
+  if (!mime) throw new FileRejectedError("Unsupported file type. Only PDF, JPEG, PNG, WebP, and HEIC files are allowed.");
+  return uploadPrivate(buffer, folder, "image", mime.replace("image/", ""));
+}
+
+export async function uploadPrivateHtml(html: string, folder: string): Promise<string> {
+  return uploadPrivate(Buffer.from(html, "utf8"), folder, "raw", "html");
+}
+
+export function isPng(buffer: Buffer): boolean {
+  return detectMimeType(buffer) === "image/png";
+}
+
+export function parseStored(value: string, rawFormat?: string): StoredFile | null {
+  return parseStoredFile(value, process.env.CLOUDINARY_CLOUD_NAME, rawFormat);
+}
+
+/** The file's bytes, over a link that works for one minute and never leaves this server. */
+export async function fetchPrivateFile(file: StoredFile): Promise<Buffer> {
+  const url = file.publicUrl ?? cloudinary.utils.private_download_url(
+    file.publicId,
+    file.resourceType === "image" ? file.format : "",
+    { resource_type: file.resourceType, type: "authenticated", expires_at: Math.floor(Date.now() / 1000) + 60 },
+  );
+  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Cloudinary answered ${res.status} for ${file.publicId}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Takes a stored reference or a public link. Never throws: the row is already gone. */
+export async function deleteFromCloudinary(stored: string): Promise<void> {
   if (!isCloudinaryConfigured()) return;
+  const file = parseStored(stored);
+  if (!file) return; // e.g. a seed photo served from this repo
   try {
-    // Extract public_id from URL (everything after upload/ and before extension)
-    const match = url.match(/upload\/(?:v\d+\/)?(.+)\.\w+$/);
-    if (match) {
-      await cloudinary.uploader.destroy(match[1]);
-    }
+    await destroyFile(file);
   } catch (err) {
-    console.error("[cloudinary] Failed to delete:", url, err instanceof Error ? err.message : err);
+    console.error("[cloudinary] Failed to delete:", file.publicId, err instanceof Error ? err.message : err);
+  }
+}
+
+export async function destroyFile(file: StoredFile): Promise<void> {
+  await cloudinary.uploader.destroy(file.publicId, {
+    resource_type: file.resourceType,
+    type: file.publicUrl ? "upload" : "authenticated",
+    invalidate: true,
+  });
+}
+
+/**
+ * Make a public file private under a new name. Returns the reference to store,
+ * or null when Cloudinary has the file under neither name. Safe to repeat: a
+ * file moved by an earlier run that stopped before saving is found again.
+ */
+export async function movePublicFile(file: StoredFile, publicId: string): Promise<string | null> {
+  const ref = storedFileRef({ ...file, publicId });
+  const isNotFound = (err: unknown) => {
+    const e = err as { http_code?: number; error?: { http_code?: number } };
+    return (e.http_code ?? e.error?.http_code) === 404;
+  };
+  try {
+    await cloudinary.uploader.rename(file.publicId, publicId, {
+      resource_type: file.resourceType,
+      type: "upload",
+      to_type: "authenticated",
+      invalidate: true,
+    });
+    return ref;
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+  }
+  try {
+    await cloudinary.api.resource(publicId, { resource_type: file.resourceType, type: "authenticated" });
+    return ref;
+  } catch (err) {
+    if (isNotFound(err)) return null;
+    throw err;
   }
 }

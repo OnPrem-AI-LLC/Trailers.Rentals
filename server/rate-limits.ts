@@ -56,6 +56,7 @@ export function applyRateLimits(app: Express): void {
   app.use("/api/admin", limiter(15 * MINUTE, 600, REQUESTS, byUser));
   app.use("/api/stripe", limiter(15 * MINUTE, 60, REQUESTS, byUser));
   app.use(["/api/pickup", "/api/return"], limiter(15 * MINUTE, 60, REQUESTS, byUser));
+  app.use("/api/files", limiter(15 * MINUTE, 300, REQUESTS, byUser));
   app.post(
     ["/api/documents/upload", "/api/admin/upload", "/api/admin/companies/:id/documents", "/api/pickup/:token/photos"],
     limiter(HOUR, 40, { message: "Too many uploads. Please try again later." }, byUser),

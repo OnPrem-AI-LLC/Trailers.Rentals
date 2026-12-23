@@ -33,7 +33,13 @@ import {
   cancelSubscriptionNow,
   createMonthlySubscription,
 } from "./subscription-service";
-import { uploadToCloudinary, uploadDocumentToCloudinary, uploadRawToCloudinary, isCloudinaryConfigured } from "./cloudinary";
+import {
+  FileRejectedError, deleteFromCloudinary, isCloudinaryConfigured, isPng,
+  uploadPrivateDocument, uploadPrivateHtml, uploadPrivateImage, uploadToCloudinary,
+} from "./cloudinary";
+import {
+  fileLink, presentDocument, presentPhoto, presentRental, presentRentalToRenter, presentTrailer, registerPrivateFileRoutes,
+} from "./private-files";
 import {
   sendAdminApplicationAlert,
   sendRenterAcknowledgment,
@@ -92,6 +98,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (req.method !== "GET") res.on("finish", invalidatePublicTrailers);
     next();
   });
+
+  registerPrivateFileRoutes(app);
 
   // ── Auth ────────────────────────────────────────────────────────────
   app.post("/api/auth/login", async (req: Request, res: Response) => {
@@ -295,6 +303,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const url = await uploadToCloudinary(req.file.buffer);
       return res.json({ url });
     } catch (err: unknown) {
+      if (err instanceof FileRejectedError) return res.status(400).json({ message: err.message });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
     }
@@ -355,16 +364,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/admin/trailers", requireAdmin, async (req: Request, res: Response) => {
     try {
       const trailerList = await storage.getTrailers(undefined, false);
-      return res.json(trailerList);
+      return res.json(trailerList.map(presentTrailer));
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
     }
   });
 
+  // Responses carry our own link in place of what is stored, so a client that
+  // sends back what it was given must not overwrite the stored value with it.
+  const trailerWriteSchema = insertTrailerSchema.extend({
+    registrationUrl: z.string().url().nullable().optional().or(z.string().startsWith("/api/files/").transform(() => undefined)),
+  });
+
   app.post("/api/admin/trailers", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const data = insertTrailerSchema.parse(req.body);
+      const data = trailerWriteSchema.parse(req.body);
       const trailer = await storage.createTrailer(data);
       await logAuditEvent({
         req,
@@ -375,7 +390,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         description: `Created trailer: ${trailer.vin} (${trailer.type})`,
         isAdminEntry: true,
       });
-      return res.json(trailer);
+      return res.json(presentTrailer(trailer));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -385,7 +400,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/admin/trailers/:id", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const allowed = insertTrailerSchema.partial().parse(req.body);
+      const allowed = trailerWriteSchema.partial().parse(req.body);
       const before = await storage.getTrailer(req.params.id);
       if (!before) return res.status(404).json({ message: "Trailer not found" });
       const trailer = await storage.updateTrailer(req.params.id, allowed);
@@ -407,7 +422,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         metadata: { before: beforeSnapshot, after: afterSnapshot, fields: changedFields },
         isAdminEntry: true,
       });
-      return res.json(trailer);
+      return res.json(presentTrailer(trailer));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -448,7 +463,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         description: `Restored trailer: ${trailer.vin}`,
         isAdminEntry: true,
       });
-      return res.json(trailer);
+      return res.json(presentTrailer(trailer));
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -486,7 +501,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const photo = await storage.getTrailerPhoto(req.params.id);
       if (photo?.url) {
-        const { deleteFromCloudinary } = await import("./cloudinary");
         await deleteFromCloudinary(photo.url);
       }
       await storage.deleteTrailerPhoto(req.params.id);
@@ -1471,8 +1485,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({
         user: { ...account, companyId: user.companyId },
         emailVerified: true,
-        rentals: userRentals,
-        documents: userDocs.filter(d => !d.isAdminOnly),
+        rentals: userRentals.map(presentRentalToRenter),
+        documents: userDocs.filter(d => !d.isAdminOnly).map(presentDocument),
         company: company ?? null,
         applications,
       });
@@ -1657,7 +1671,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(req.session.userId!);
       if (!user?.companyId) return res.json([]);
       const docs = await storage.getDocuments(user.companyId);
-      return res.json(docs.filter(d => !d.isAdminOnly));
+      return res.json(docs.filter(d => !d.isAdminOnly).map(presentDocument));
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -1672,16 +1686,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { type } = docUploadSchema.parse(req.body);
       if (!req.file) return res.status(400).json({ message: "No file provided" });
-
-      let url: string;
-      if (isCloudinaryConfigured()) {
-        url = await uploadDocumentToCloudinary(req.file.buffer, `documents/${type}`);
-      } else {
-        return res.status(503).json({ message: "Document storage not configured. Please set Cloudinary environment variables." });
-      }
-
       const user = await storage.getUser(req.session.userId!);
       if (!user?.companyId) return res.status(400).json({ message: "No company account linked. Please contact admin." });
+      if (!isCloudinaryConfigured()) {
+        return res.status(503).json({ message: "Document storage not configured. Please set Cloudinary environment variables." });
+      }
+      const url = await uploadPrivateDocument(req.file.buffer, `documents/${type}`);
 
       const doc = await storage.createDocument({
         companyId: user.companyId,
@@ -1710,9 +1720,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: false,
       });
 
-      return res.json(doc);
+      return res.json(presentDocument(doc));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
+      if (err instanceof FileRejectedError) return res.status(400).json({ message: err.message });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
     }
@@ -1781,9 +1792,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(req.session.userId!);
       const doc = await storage.getDocument(req.params.id);
       if (!doc) return res.status(404).json({ message: "Document not found" });
-      if (doc.companyId !== user?.companyId) return res.status(403).json({ message: "Not authorized" });
+      if (!doc.companyId || doc.companyId !== user?.companyId) return res.status(403).json({ message: "Not authorized" });
       if (doc.isAdminOnly) return res.status(403).json({ message: "Cannot delete admin-only document" });
       await storage.deleteDocument(doc.id);
+      await deleteFromCloudinary(doc.url);
+      await logAuditEvent({
+        req,
+        userId: user!.id,
+        actionType: "document_deleted",
+        entityType: "company",
+        entityId: doc.companyId!,
+        description: `Document removed by renter: ${doc.type} (${doc.fileName})`,
+      });
       return res.json({ success: true });
     } catch (err: unknown) {
       console.error(err);
@@ -1797,7 +1817,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompany(req.params.id);
       if (!company) return res.status(404).json({ message: "Company not found" });
       const docs = await storage.getDocuments(req.params.id);
-      return res.json({ company, documents: docs });
+      return res.json({ company, documents: docs.map(presentDocument) });
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -1893,12 +1913,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { type, isAdminOnly } = typeSchema.parse(req.body);
       if (!req.file) return res.status(400).json({ message: "No file provided" });
 
-      let url: string;
-      if (isCloudinaryConfigured()) {
-        url = await uploadDocumentToCloudinary(req.file.buffer, `documents/${type}`);
-      } else {
-        return res.status(503).json({ message: "Document storage not configured." });
-      }
+      if (!isCloudinaryConfigured()) return res.status(503).json({ message: "Document storage not configured." });
+      const url = await uploadPrivateDocument(req.file.buffer, `documents/${type}`);
 
       const doc = await storage.createDocument({
         companyId: req.params.id,
@@ -1919,9 +1935,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: true,
       });
 
-      return res.json(doc);
+      return res.json(presentDocument(doc));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
+      if (err instanceof FileRejectedError) return res.status(400).json({ message: err.message });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
     }
@@ -1939,7 +1956,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const trailer = await storage.getTrailer(rental.trailerId);
       const company = rental.companyId ? await storage.getCompany(rental.companyId) : null;
 
-      return res.json({ rental, trailer: trailer ?? null, company: company ?? null });
+      return res.json({ rental: presentRentalToRenter(rental), trailer: trailer ? presentTrailer(trailer) : null, company: company ?? null });
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -1970,20 +1987,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const trailer = await storage.getTrailer(rental.trailerId).catch(() => null);
       const company = rental.companyId ? await storage.getCompany(rental.companyId).catch(() => null) : null;
 
-      // Upload signature image — required artifact; fail the transaction if Cloudinary is configured but upload fails
+      const signaturePng = Buffer.from(signatureImage.replace(/^data:image\/\w+;base64,/, ""), "base64");
+      if (!isPng(signaturePng)) return res.status(400).json({ message: "The signature could not be read. Please sign again." });
+
+      // Required artifact. A failed upload throws, so the rental does not move on without it.
       let signatureUrl: string | undefined;
       if (isCloudinaryConfigured()) {
-        const base64Data = signatureImage.replace(/^data:image\/\w+;base64,/, "");
-        const imageBuffer = Buffer.from(base64Data, "base64");
-        signatureUrl = await uploadToCloudinary(imageBuffer, `signatures/${req.params.rentalId}`);
-        // ↑ Throws on failure — intentionally propagates to catch block, preventing status advancement
+        signatureUrl = await uploadPrivateImage(signaturePng, `signatures/${req.params.rentalId}`);
       } else {
         // Cloudinary not configured (dev/test mode) — log warning but continue without persisted URL
         console.warn("[signature] Cloudinary not configured — signature not persisted to storage");
       }
 
       const signedAt = new Date();
-      const signedAtStr = signedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+      // The server runs in UTC; the contract must state the yard's date and time.
+      const signedAtStr = signedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: COMPANY.timeZone });
       const monthlyRateStr = `$${(rental.monthlyRate / 100).toLocaleString()}`;
       const planCents = servicePlanCents(rental);
       const planStr = formatCents(planCents);
@@ -2033,7 +2051,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   <tr><td>Total Due Before Pickup</td><td>${he(formatCents(firstPaymentCents(rental)))}</td></tr>
   <tr><td>Mileage</td><td>UNLIMITED — No mileage fees</td></tr>
   ${trailer?.type === "reefer" ? `<tr><td>Reefer Engine Hours</td><td>${trailer.engineHourRate ? `$${(trailer.engineHourRate / 100).toFixed(2)} per hour, billed monthly` : "INCLUDED — no hour allowance, no hour charges"}</td></tr>` : ""}
-  <tr><td>Requested Pickup Date &amp; Time</td><td>${he(new Date(pickupDate).toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</td></tr>
+  <tr><td>Requested Pickup Date &amp; Time</td><td>${he(new Date(pickupDate).toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: COMPANY.timeZone, timeZoneName: "short" }))}</td></tr>
 </table>
 
 <h2>Renter Information</h2>
@@ -2068,7 +2086,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   <p style="margin:0 0 8px;font-size:14px;"><strong>Electronic Signature</strong></p>
   <p style="margin:0 0 4px;font-size:13px;">Signed by: <strong>${he(signedByName)}</strong></p>
   <p style="margin:0 0 8px;font-size:13px;">Date: ${he(signedAtStr)}</p>
-  ${signatureUrl ? `<img src="${he(signatureUrl)}" alt="Signature" class="sig-img" />` : `<p style="font-style:italic;color:#666;font-size:12px;">Signature captured electronically (typed)</p>`}
+  <img src="data:image/png;base64,${signaturePng.toString("base64")}" alt="Signature" class="sig-img" />
   <p style="margin:8px 0 0;font-size:12px;color:#555;">
     By signing this agreement electronically, the renter confirms they have read, understand, and agree to all terms and conditions set forth herein.
     IP Address: ${he(req.ip ?? "recorded")} · Timestamp: ${he(signedAt.toISOString())}
@@ -2081,11 +2099,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 <div class="watermark">EXECUTED COPY — Deluxe Logistics Inc. · ${signedAtStr}</div>
 </body>
 </html>`;
-          agreementUrl = await uploadRawToCloudinary(
-            Buffer.from(agreementHtml, "utf8"),
-            "agreements",
-            `agreement_${req.params.rentalId}`
-          );
+          agreementUrl = await uploadPrivateHtml(agreementHtml, "agreements");
           // ↑ Throws on failure — intentionally propagates, preventing status advancement without stored artifact
       } else {
         console.warn("[agreement] Cloudinary not configured — agreement document not persisted");
@@ -2099,7 +2113,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...(agreementUrl ? { agreementUrl } : {}),
         ...(pickupDate ? { pickupDate: new Date(pickupDate) } : {}),
       };
-      const updated = await storage.updateRental(req.params.rentalId, updatePayload);
+      const updated = await storage.updateRentalIfStatus(req.params.rentalId, "pending_agreement", updatePayload);
+      if (!updated) {
+        // Submitted twice, or cancelled meanwhile: keep the copy already on file.
+        if (signatureUrl) await deleteFromCloudinary(signatureUrl);
+        if (agreementUrl) await deleteFromCloudinary(agreementUrl);
+        return res.status(409).json({ message: "This agreement has already been signed or is no longer pending." });
+      }
 
       await logAuditEvent({
         req,
@@ -2107,8 +2127,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "agreement_signed",
         entityType: "rental",
         entityId: req.params.rentalId,
-        description: `Rental agreement signed by ${signedByName} for rental ${req.params.rentalId} — pickup: ${new Date(pickupDate).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}`,
-        metadata: { signatureUrl: signatureUrl ?? null, agreementUrl: agreementUrl ?? null, pickupDate },
+        description: `Rental agreement signed by ${signedByName} for rental ${req.params.rentalId} — pickup: ${new Date(pickupDate).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: COMPANY.timeZone })}`,
+        metadata: { agreementStored: !!agreementUrl, signatureStored: !!signatureUrl, pickupDate },
         isAdminEntry: false,
       });
 
@@ -2127,7 +2147,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         pickupDate: new Date(pickupDate),
       }).catch(e => console.error("[email] agreement signed email failed:", e));
 
-      return res.json({ success: true, rental: updated });
+      return res.json({ success: true, rental: presentRentalToRenter(updated) });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input", errors: err.errors });
       console.error(err);
@@ -2188,7 +2208,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             storage.getTrailer(r.trailerId).catch(() => null),
           ]);
           return {
-            ...r,
+            ...presentRental(r),
             companyName: company?.name ?? "Unknown",
             companyEmail: company?.email ?? "",
             trailerVin: trailer?.vin ?? "Unknown",
@@ -2215,7 +2235,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         storage.getDocuments(undefined, rental.id).catch(() => []),
         storage.getAuditLogs("rental", rental.id).catch(() => []),
       ]);
-      return res.json({ rental, company, trailer, docs, auditLogs: logs });
+      return res.json({ rental: presentRental(rental), company, trailer: trailer && presentTrailer(trailer), docs: docs.map(presentDocument), auditLogs: logs });
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });
@@ -2295,7 +2315,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isAdminEntry: true,
       });
 
-      return res.status(201).json(rental);
+      return res.status(201).json(presentRental(rental));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       // Catch unique constraint violation (double-booking)
@@ -2441,7 +2461,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         metadata: { fields: changedFields, before: rentalBefore, after: rentalAfter, ...(rateReason ? { rateReason, listPrice } : {}) },
         isAdminEntry: true,
       });
-      return res.json(rental);
+      return res.json(presentRental(rental));
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
       console.error(err);
@@ -3289,7 +3309,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const trailer = await storage.getTrailer(rental.trailerId);
       return res.json({
-        rental,
+        rental: user.role === "admin" ? presentRental(rental) : presentRentalToRenter(rental),
         trailer: trailer ? {
           id: trailer.id,
           vin: trailer.vin,
@@ -3627,7 +3647,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let existingPhotos: { id: string; url: string; label: string | null }[] = [];
       if (isAuthorized) {
         const photos = await storage.getCheckinPhotos(rental.id);
-        existingPhotos = photos.map(p => ({ id: p.id, url: p.url, label: p.label }));
+        existingPhotos = photos.map(p => ({ id: p.id, url: fileLink("checkin", p.id), label: p.label }));
       }
       return res.json({
         rentalId: rental.id,
@@ -3668,7 +3688,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!isCloudinaryConfigured()) {
         return res.status(503).json({ message: "Image storage is not configured. Ask admin to set up Cloudinary." });
       }
-      const url = await uploadToCloudinary(req.file.buffer, "deluxe-checkin");
+      const url = await uploadPrivateImage(req.file.buffer, `checkin/${rental.id}`);
       const label = typeof req.body.label === "string" ? req.body.label : null;
       const photo = await storage.createCheckinPhoto({
         rentalId: rental.id,
@@ -3676,8 +3696,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         label,
         uploadedBy: user.id,
       });
-      return res.json({ id: photo.id, url: photo.url, label: photo.label });
+      return res.json({ id: photo.id, url: fileLink("checkin", photo.id), label: photo.label });
     } catch (err: unknown) {
+      if (err instanceof FileRejectedError) return res.status(400).json({ message: err.message });
       console.error(err);
       return res.status(500).json({ message: "Upload failed" });
     }
@@ -3741,7 +3762,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             companyName: pickupCompany.name,
             trailerVin: pickupTrailer.vin ?? '',
             trailerType: pickupTrailer.type,
-            registrationUrl: pickupTrailer.registrationUrl,
+            registrationUrl: `${getBaseUrl(req)}${fileLink("registration", pickupTrailer.id)}`,
           }).catch(console.error);
         }
       }
@@ -3756,7 +3777,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/admin/rentals/:id/checkin-photos", requireAdmin, async (req: Request, res: Response) => {
     try {
       const photos = await storage.getCheckinPhotos(req.params.id);
-      return res.json(photos);
+      return res.json(photos.map(presentPhoto));
     } catch (err: unknown) {
       console.error(err);
       return res.status(500).json({ message: "Internal server error" });

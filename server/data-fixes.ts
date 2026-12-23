@@ -8,6 +8,7 @@ import { and, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
 import { db } from "./db";
 import { adminNotes, auditLogs, rentalApplications, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
+import { migratePrivateFiles } from "./private-files-migration";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
 import { YARD } from "@shared/constants";
 import { LIST_PRICE_CENTS, REEFER_UNIT } from "@shared/pricing";
@@ -278,6 +279,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-verified-emails", run: verifiedEmails },
   { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
   { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
+  { key: "datafix:2026-12-22-private-files", run: migratePrivateFiles },
 ];
 
 export async function runDataFixes(): Promise<void> {
