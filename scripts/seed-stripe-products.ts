@@ -23,7 +23,7 @@ async function main() {
   }
 
   console.log('\nNote: Deluxe Logistics creates prices dynamically per-rental.');
-  console.log('Security deposits (2x monthly rate) and subscriptions use price_data in checkout sessions.');
+  console.log('The first payment is a PaymentIntent (shared/pricing.ts firstPaymentBreakdown); subscription prices are created per rental.');
   console.log('No seeding needed for the current pricing model.\n');
 }
 

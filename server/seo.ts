@@ -15,7 +15,7 @@ import { HEAD_ONLY_PAGES, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TITLE, WH
 import type { Landing, PageHead } from "@shared/seo";
 import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import type { Guide } from "@shared/guides";
-import { LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
+import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, RENTER_PAYS, formatCents, listedRates, ratesPhrase } from "@shared/pricing";
 import {
   formatTrailerAlt,
   formatTrailerName,
@@ -28,7 +28,7 @@ import { getPublicTrailers, getPublicTrailer } from "./public-trailers";
 
 const SITE = COMPANY.siteUrl;
 const BRAND = COMPANY.name;
-const DEPOSIT = "Security deposit equals two months' rent, billed with the first month.";
+const DEPOSIT = FIRST_PAYMENT_RULE;
 const REVIEW = "Applications are typically reviewed within 24 hours.";
 const PLAN = `Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month covers tires, brakes and reefer engine oil changes.`;
 
@@ -167,7 +167,7 @@ function businessLd(trailers: PublicTrailer[]) {
               offerCount: n,
               lowPrice: (Math.min(...prices) / 100).toFixed(2),
               highPrice: (Math.max(...prices) / 100).toFixed(2),
-              description: `Monthly trailer rentals at a flat rate per unit${rates ? ` (${rates})` : ""}: unlimited miles and reefer engine hours included. Security deposit equals two months' rent.`,
+              description: `Monthly trailer rentals at a flat rate per unit${rates ? ` (${rates})` : ""}: unlimited miles and reefer engine hours included. ${FIRST_PAYMENT_RULE}`,
             },
           ]
         : []),
@@ -343,7 +343,7 @@ ${RATE_INCLUDES.map((line) => `<li>${escapeHtml(line)}</li>`).join("\n")}
 <ol>
 <li>Pick a unit above and open its page.</li>
 <li>Submit the online application: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older.</li>
-<li>Sign the rental agreement online, pay the deposit and first month, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
+<li>Sign the rental agreement online, pay the first month's rent and a one-month refundable deposit, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
 </ol>
 <h2>Frequently asked questions</h2>
 <dl>
@@ -473,7 +473,7 @@ ${faqById(page.faq).map(({ q, a }) => `<dt>${escapeHtml(q)}</dt><dd>${escapeHtml
 <ol>
 <li>Pick a unit above and open its page.</li>
 <li>Submit the online application: company and contact details, DOT number (MC if you have one), intended use. Applicants must be 18 or older.</li>
-<li>Sign the rental agreement online, pay the deposit and first month, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
+<li>Sign the rental agreement online, pay the first month's rent and a one-month refundable deposit, and pick up at our yard in ${escapeHtml(YARD.cityState)}, ${escapeHtml(YARD.landmark)}.</li>
 </ol>
 <p>Also from this yard: <a href="${other.path}">${escapeHtml(other.cta)}</a>. ${GUIDE_LIST.map((g) => `<a href="${g.path}">${escapeHtml(g.nav)}</a>`).join(". ")}. <a href="/">All available trailers</a>.</p>
 ${contactLines()}
@@ -623,7 +623,7 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 - Monthly rate: ${range}, flat, listed per unit below. The rate includes unlimited miles and, on refrigerated units, reefer engine hours
 - Mileage fees: none
 - Reefer engine hours: included in the monthly rate (an hourly rate would be shown on the unit if one were ever set)
-- Security deposit: two months' rent, billed with the first month when you are approved
+- ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; monthly billing starts 30 days later
 - Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month, chosen on the application and billed with the rent. ${SERVICE_PLAN.summary} ${SERVICE_PLAN.scope}
 - What the renter still pays: ${RENTER_PAYS}
 - Term: month to month, 30 days' notice to end. No fleet minimum
@@ -644,7 +644,7 @@ ${unitBlock}
 
 1. Open a unit's listing page and click Apply.
 2. Submit the application: company name, owner/officer name, email, phone, DOT number (MC number if you have one), intended use. Applicants must be 18 or older.
-3. ${REVIEW} Once approved you sign the rental agreement online, pay the deposit plus first month, and pick up at our yard.
+3. ${REVIEW} Once approved you sign the rental agreement online, pay the first month's rent and a one-month refundable deposit, and pick up at our yard.
 
 ## Location and contact
 

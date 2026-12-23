@@ -415,7 +415,7 @@ export default function Home() {
               {
                 step: "03",
                 title: "Sign & get rolling",
-                detail: "Sign the agreement, pay the deposit, and pick up your trailer — all online.",
+                detail: "Sign the agreement and make your first payment online, then pick up your trailer at our yard.",
               },
             ].map(({ step, title, detail }) => (
               <div key={step} className="flex gap-4">

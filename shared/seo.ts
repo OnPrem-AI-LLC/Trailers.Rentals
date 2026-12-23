@@ -193,7 +193,7 @@ export const LANDINGS: Record<RentableType, Landing> = {
     lead: `${BRAND} rents refrigerated trailers to carriers and owner-operators from our yard in ${WHERE}. Rent a reefer by the month for ${REEFER_RATE}, with the reefer engine hours and unlimited miles included, and give it back with 30 days' notice.`,
     body: [
       `Every reefer on the lot runs a ${REEFER_UNIT} unit, ${REEFER_UNIT_NOTE.replace(/\.$/, "")}. Run it continuous or cycle, as the load needs: there is no hour allowance and no meter charge, so a long haul of frozen costs the same as a short run of produce.`,
-      `Most reefer leases bill the rent and then meter the rest: engine hours, miles, fees. Ours doesn't. The price on the listing is the price on the invoice, and the deposit is two months' rent.`,
+      `Most reefer leases bill the rent and then meter the rest: engine hours, miles, fees. Ours doesn't. The price on the listing is the price on the invoice, and the refundable deposit is one month's rent.`,
     ],
     renters: [
       "Carriers hauling produce, meat, dairy and frozen out of the Shenandoah Valley and the Eastern Panhandle",
@@ -224,7 +224,7 @@ export const LANDINGS: Record<RentableType, Landing> = {
     lead: `${BRAND} rents 53-foot dry vans to carriers and owner-operators from our yard in ${WHERE}. Rent a dry van by the month for ${DRY_VAN_RATE}, flat, with unlimited miles, and give it back with 30 days' notice.`,
     body: [
       "General freight, palletized loads, box goods, LTL and FTL: a standard 53-foot van with swing rear doors, from a yard a few minutes off the interstate.",
-      "No mileage fees, no setup or admin fees, no fuel surcharge, no multi-year commitment. The price on the listing is the price on the invoice, and the deposit is two months' rent.",
+      "No mileage fees, no setup or admin fees, no fuel surcharge, no multi-year commitment. The price on the listing is the price on the invoice, and the refundable deposit is one month's rent.",
     ],
     renters: [
       "Power-only operators who want to stop paying for the broker's trailer",

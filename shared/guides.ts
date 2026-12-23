@@ -8,7 +8,7 @@
 // Inwood, WV, five miles north of the state line at I-81 exit 5.
 
 import { YARD } from "./constants";
-import { LIST_PRICE_CENTS, RENTER_PAYS, REEFER_UNIT, SERVICE_PLAN, formatCents } from "./pricing";
+import { FIRST_PAYMENT_RULE, firstPaymentBreakdown, LIST_PRICE_CENTS, RENTER_PAYS, REEFER_UNIT, SERVICE_PLAN, formatCents } from "./pricing";
 import { BRAND } from "./seo";
 
 export interface GuideSection {
@@ -35,7 +35,7 @@ export interface Guide {
 
 const RENT = LIST_PRICE_CENTS.reefer;
 const RATE = formatCents(RENT);
-const DEPOSIT = formatCents(RENT * 2);
+const DEPOSIT = formatCents(firstPaymentBreakdown({ monthlyRate: RENT }).depositCents);
 const PLAN = formatCents(SERVICE_PLAN.monthlyCents);
 const YEAR = formatCents(RENT * 12);
 const YEAR_WITH_PLAN = formatCents((RENT + SERVICE_PLAN.monthlyCents) * 12);
@@ -69,7 +69,7 @@ export const VIRGINIA_GUIDE: Guide = {
     {
       heading: "What a Virginia carrier pays",
       paragraphs: [
-        `${RATE} a month for the trailer. That number is the invoice: no mileage charge, no reefer engine-hour charge, no setup or admin fee, no fuel surcharge. The security deposit is two months' rent. If you want tires, brakes and reefer engine oil changes handled, the optional ${SERVICE_PLAN.name} is ${PLAN} a month.`,
+        `${RATE} a month for the trailer. That number is the invoice: no mileage charge, no reefer engine-hour charge, no setup or admin fee, no fuel surcharge. ${FIRST_PAYMENT_RULE} If you want tires, brakes and reefer engine oil changes handled, the optional ${SERVICE_PLAN.name} is ${PLAN} a month.`,
         "It is month to month with 30 days' notice to end, and there is no fleet minimum. One truck is enough.",
       ],
     },
@@ -112,7 +112,7 @@ export const COST_GUIDE: Guide = {
           ["Mileage", "Unlimited, no charge"],
           ["Setup, origination or admin fees", "None"],
           ["Fuel surcharge", "None"],
-          ["Security deposit", `Two months' rent, ${DEPOSIT}`],
+          ["Security deposit", `One month's rent, ${DEPOSIT}, refundable`],
           [`${SERVICE_PLAN.name}, optional`, `${PLAN} a month: tires, brakes, reefer engine oil changes`],
           ["Term", "Month to month, 30 days' notice to end"],
         ],

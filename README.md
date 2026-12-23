@@ -2,14 +2,14 @@
 
 Trailer rental platform for [Deluxe Logistics Inc.](https://trailers.rentals). Pickup yard in Inwood, WV, just off I-81 at exit 5 south of Martinsburg.
 Carriers and owner-operators browse available reefers and dry vans, apply online, get checked
-against FMCSA SAFER, e-sign the agreement, pay the deposit, and pick up with a QR code.
+against FMCSA SAFER, e-sign the agreement, make the first payment, and pick up with a QR code.
 
 ## Stack
 
 - **Client:** React 18, Vite, Tailwind, shadcn/ui, wouter, TanStack Query (`client/`)
 - **Server:** Express, Drizzle ORM on Postgres, express-session (`server/`)
 - **Shared:** schema, constants, FAQ and display helpers used by both (`shared/`)
-- **Services:** Stripe (deposit + monthly subscription), Resend (email), Cloudinary (photos), FMCSA SAFER lookup
+- **Services:** Stripe (first payment + monthly subscription), Resend (email), Cloudinary (photos), FMCSA SAFER lookup
 - **Hosting:** Railway (Nixpacks, `npm run build` then `npm run start`)
 
 ## Run locally
@@ -64,13 +64,15 @@ list prices per type (reefers $1,790/month, dry vans $1,390/month), the optional
 `shared/pricing.ts`. The home page, the server-rendered head and `llms.txt` quote the rates read from
 listed inventory (`listedRates`), so a unit repriced in admin changes the headline with it; the FAQ,
 the services page and the outreach copy quote the list prices, so reprice with a data fix rather
-than only in the admin form. The security deposit is two months' rent. Reefer
+than only in the admin form. The first payment is the first
+month's rent, a refundable deposit of one month's rent and the first month of the Service Plan when
+taken (`firstPaymentBreakdown`); monthly billing starts 30 days later. Reefer
 engine hours are included in the monthly rate; the per-hour billing path only applies to a unit that
 has `engine_hour_rate` set, and none does.
 
 A renter picks the Service Plan on the application (`rental_applications.service_plan`); the admin's
 Create Rental dialog carries it onto the rental (`rentals.service_plan_monthly`, cents), where it
-appears on the agreement, is collected for the first month with the deposit, and bills as its own
+appears on the agreement, is collected for the first month with the first payment, and bills as its own
 line on the monthly Stripe subscription. New columns ship in `server/schema-sync.ts`, which adds
 them idempotently at startup (there is no migration runner in this deploy).
 

@@ -24,6 +24,8 @@ import { formatTrailerName } from "@/lib/trailer-utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Company } from "@shared/schema";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { FIRST_PERIOD_DAYS } from "@shared/renewal";
+import FirstPaymentLines from "@/components/first-payment-lines";
 
 function formatPrice(cents: number): string {
   return `$${(cents / 100).toLocaleString()}`;
@@ -41,7 +43,7 @@ function ServicePlanOptIn({ id, checked, onChange }: { id: string; checked: bool
             Add the {SERVICE_PLAN.name}: {formatCents(SERVICE_PLAN.monthlyCents)}/month
           </Label>
           <p className="text-sm text-muted-foreground mt-1">
-            {SERVICE_PLAN.summary} Billed with your rent; the first month is due with the deposit.
+            {SERVICE_PLAN.summary} Billed with your rent; the first month is due with your first payment.
           </p>
           <p className="text-xs text-muted-foreground mt-1">{SERVICE_PLAN.scope}</p>
         </div>
@@ -326,9 +328,14 @@ export default function Apply() {
           <ServicePlanOptIn id="servicePlanCompany" checked={servicePlan} onChange={setServicePlan} />
 
           <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground my-6">
-            <strong className="text-foreground">Deposit note:</strong> Upon approval, a security deposit
-            equal to 2 months' rent ({formatPrice(trailer.priceMonthly * 2)}) is required — billed as
-            first month + deposit.{servicePlan ? ` The first month of the ${SERVICE_PLAN.name} (${formatCents(SERVICE_PLAN.monthlyCents)}) is due with it.` : ""} No mileage fees, ever.
+            <p className="mb-3">
+              <strong className="text-foreground">First payment:</strong> due after you are approved and sign the
+              agreement. Only the security deposit is refundable. Monthly billing starts {FIRST_PERIOD_DAYS} days later. No mileage fees.
+            </p>
+            <FirstPaymentLines
+              rental={{ monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 }}
+              totalLabel="Total due before pickup"
+            />
           </div>
 
           {/* Age attestation */}
@@ -569,9 +576,14 @@ export default function Apply() {
 
           {/* Deposit info */}
           <div className="bg-muted rounded-lg p-4 text-sm text-muted-foreground">
-            <strong className="text-foreground">Deposit note:</strong> Upon approval, a security deposit
-            equal to 2 months' rent ({formatPrice(trailer.priceMonthly * 2)}) is required — billed as
-            first month + deposit.{servicePlan ? ` The first month of the ${SERVICE_PLAN.name} (${formatCents(SERVICE_PLAN.monthlyCents)}) is due with it.` : ""} No mileage fees, ever.
+            <p className="mb-3">
+              <strong className="text-foreground">First payment:</strong> due after you are approved and sign the
+              agreement. Only the security deposit is refundable. Monthly billing starts {FIRST_PERIOD_DAYS} days later. No mileage fees.
+            </p>
+            <FirstPaymentLines
+              rental={{ monthlyRate: trailer.priceMonthly, servicePlanMonthly: servicePlan ? SERVICE_PLAN.monthlyCents : 0 }}
+              totalLabel="Total due before pickup"
+            />
           </div>
 
           {/* Age attestation */}

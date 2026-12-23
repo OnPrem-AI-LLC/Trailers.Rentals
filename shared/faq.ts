@@ -4,7 +4,7 @@
 // ("how much does it cost to rent a reefer trailer"), because that is the
 // query a page has to match.
 import { YARD } from "./constants";
-import { LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, RENTER_PAYS, SERVICE_PLAN, formatCents } from "./pricing";
+import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, REEFER_UNIT, REEFER_UNIT_NOTE, RENTER_PAYS, SERVICE_PLAN, formatCents } from "./pricing";
 import { BRAND, MARKET } from "./seo";
 
 export interface FaqEntry {
@@ -28,7 +28,7 @@ const ALL_FAQ: FaqEntry[] = [
   {
     id: "reefer-cost",
     q: "How much does it cost to rent a reefer trailer?",
-    a: `${REEFER_RATE} a month at ${BRAND}, flat, with reefer engine hours and unlimited miles included. Up front you pay a security deposit equal to two months' rent. There are no mileage, hour-meter, setup or admin charges, so the monthly cost is the monthly cost.`,
+    a: `${REEFER_RATE} a month at ${BRAND}, flat, with reefer engine hours and unlimited miles included. ${FIRST_PAYMENT_RULE} There are no mileage, hour-meter, setup or admin charges, so the monthly cost is the monthly cost.`,
   },
   {
     id: "dry-vans",
@@ -73,7 +73,7 @@ const ALL_FAQ: FaqEntry[] = [
   {
     id: "upfront",
     q: "What does a rental cost up front?",
-    a: `When you're approved, a security deposit equal to two months' rent is billed together with the first month. If you add the ${SERVICE_PLAN.name}, its first month is due at the same time. Applying is free.`,
+    a: `${FIRST_PAYMENT_RULE} You pay it online after you are approved and sign the agreement, and monthly billing starts 30 days later. If you add the ${SERVICE_PLAN.name}, its first month is due at the same time. Only the deposit is refundable. Applying is free.`,
   },
   {
     id: "apply",

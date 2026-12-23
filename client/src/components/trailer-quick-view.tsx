@@ -6,7 +6,7 @@ import { ArrowRight, Clock, ExternalLink, CheckCircle } from "lucide-react";
 import type { PublicTrailer } from "@shared/schema";
 import { formatTypeLabel, formatTrailerName, formatPrice } from "@/lib/trailer-utils";
 import { formatTrailerAlt } from "@shared/trailer-format";
-import { REEFER_UNIT, SERVICE_PLAN, formatCents } from "@shared/pricing";
+import { REEFER_UNIT, SERVICE_PLAN, formatCents, firstPaymentBreakdown, firstPaymentCents } from "@shared/pricing";
 
 interface TrailerQuickViewProps {
   trailer: PublicTrailer | null;
@@ -50,7 +50,8 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
     ],
     ["Mileage fees", "None"],
     [SERVICE_PLAN.name, `Optional, ${formatCents(SERVICE_PLAN.monthlyCents)}/month`],
-    ["Security deposit", `${formatPrice(trailer.priceMonthly * 2)} (2 months)`],
+    ["Security deposit", `${formatPrice(firstPaymentBreakdown({ monthlyRate: trailer.priceMonthly }).depositCents)}, refundable (one month)`],
+    ["Due before pickup", `${formatPrice(firstPaymentCents({ monthlyRate: trailer.priceMonthly }))}: first month's rent plus deposit`],
   ];
 
   return (
@@ -96,7 +97,7 @@ function QuickViewBody({ trailer }: { trailer: PublicTrailer }) {
               </div>
             )}
             <p className="text-xs text-muted-foreground border-t border-border pt-2 mt-2">
-              No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Deposit = 2 months rent
+              No mileage fees · {isReefer ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
             </p>
           </div>
 

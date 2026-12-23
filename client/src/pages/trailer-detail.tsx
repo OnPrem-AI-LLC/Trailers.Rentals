@@ -131,7 +131,7 @@ export default function TrailerDetail() {
                 </div>
               )}
               <p className="text-xs text-muted-foreground border-t border-border pt-2 mt-2">
-                No mileage fees · {trailer.type === "reefer" ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Deposit = 2 months rent
+                No mileage fees · {trailer.type === "reefer" ? "Engine hours included" : "No hidden fees"} · Optional {formatCents(SERVICE_PLAN.monthlyCents)}/mo {SERVICE_PLAN.name.toLowerCase()} · Refundable deposit: one month's rent
               </p>
             </div>
 
