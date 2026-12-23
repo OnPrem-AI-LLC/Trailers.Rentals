@@ -15,23 +15,25 @@ import {
   Truck, Building2, ChevronLeft, FileText, ExternalLink, CheckCircle,
   CreditCard, Calendar, Clock, AlertTriangle, Receipt, Download,
   Activity, DollarSign, User, Hash, Mail, Phone, PlusCircle, XCircle,
-  Gauge, Send, QrCode, PackageCheck, RotateCcw, Camera,
+  Gauge, Send, Pencil, Archive, Trash2, QrCode, PackageCheck, RotateCcw, Camera,
 } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { formatTypeLabel } from "@/lib/trailer-utils";
-import type { Rental, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
+import type { Rental, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
+import { STATUS_MOVES, canBeSigned, isClosed, isLive, needsNewSignature, trailerIsOut } from "@shared/rental-rules";
+import { formatTrailerName } from "@shared/trailer-format";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
+import EditRentalDialog from "@/components/admin/edit-rental-dialog";
+import RentalNotes from "@/components/admin/rental-notes";
+import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 
-interface TrailerInfo {
-  id: string;
-  vin: string;
-  type: string;
-  make: string | null;
-  year: string | null;
-  priceMonthly: number;
-}
+type TrailerInfo = Pick<Trailer, "id" | "vin" | "type" | "make" | "model" | "year" | "unitNumber" | "priceMonthly">;
 
 interface RentalDetailData {
   rental: Rental;
@@ -39,12 +41,14 @@ interface RentalDetailData {
   trailer: TrailerInfo | null;
   docs: Document[];
   auditLogs: AuditLog[];
+  /** Never signed or paid, as far as the database knows; Stripe is asked on delete. */
+  deletable: boolean;
+  account: { state: "none" | "invited" | "active" | "deactivated"; inviteExpiresAt: string | null; userId: string | null };
+  stripeLinks: { customer: string | null; subscription: string | null; payment: string | null };
 }
 
 interface InvoiceData {
   nextBillingDate: string | null;
-  stripeCustomerUrl: string | null;
-  stripeSubscriptionUrl: string | null;
   charges: {
     id: string; amount: number; currency: string; status: string | null;
     description: string | null; createdAt: string; receiptUrl: string | null;
@@ -54,19 +58,6 @@ interface InvoiceData {
     description: string; createdAt: string; invoiceUrl: string | null; pdfUrl: string | null;
   }[];
 }
-
-const STATUS_STYLES: Record<string, { label: string; cls: string }> = {
-  pending_agreement: { label: "Pending Agreement", cls: "text-yellow-400 bg-yellow-950 border-yellow-800" },
-  pending_payment:   { label: "Pending Payment",   cls: "text-orange-400 bg-orange-950 border-orange-800" },
-  active:            { label: "Active",             cls: "text-green-400 bg-green-950 border-green-800" },
-  active_in_use:     { label: "In Use",             cls: "text-blue-400 bg-blue-950 border-blue-800" },
-  completed:         { label: "Completed",          cls: "text-muted-foreground bg-muted border-border" },
-  cancelled:         { label: "Cancelled",          cls: "text-red-400 bg-red-950 border-red-800" },
-};
-
-const STATUS_OPTIONS = [
-  "pending_agreement", "pending_payment", "active", "active_in_use", "completed", "cancelled"
-] as const;
 
 export default function AdminRentalDetail() {
   const { id: rentalId } = useParams<{ id: string }>();
@@ -82,6 +73,9 @@ export default function AdminRentalDetail() {
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceDesc, setInvoiceDesc] = useState("");
+  const [editOpen, setEditOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [settleNote, setSettleNote] = useState("");
   const [cancelSubConfirm, setCancelSubConfirm] = useState(false);
   const [showManualHoursForm, setShowManualHoursForm] = useState(false);
   const [manualReading, setManualReading] = useState("");
@@ -97,6 +91,7 @@ export default function AdminRentalDetail() {
       return res.json() as Promise<RentalDetailData>;
     },
     enabled: !!user && user.role === "admin" && !!rentalId,
+    refetchOnMount: "always",
   });
 
   const { data: invoiceData, isLoading: invoicesLoading } = useQuery<InvoiceData>({
@@ -126,6 +121,34 @@ export default function AdminRentalDetail() {
       toast({ title: "Rental updated" });
     },
     onError: (err: Error) => toast({ title: "Update failed", description: serverMessage(err, "The rental was not changed."), variant: "destructive" }),
+  });
+
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["/api/admin/rentals"] });
+    qc.invalidateQueries({ queryKey: ["/api/admin/email-logs", rentalId] });
+  };
+
+  // The one-click actions: a POST, a message, a refresh.
+  const actionMut = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: Record<string, unknown>; done: string }) => apiRequest("POST", path, body ?? {}),
+    onSuccess: (_res, { done }) => {
+      setSettleNote("");
+      toast({ title: done });
+    },
+    onError: (err) => toast({ title: "Not done", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+    onSettled: refresh,
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () => apiRequest("DELETE", `/api/admin/rentals/${rentalId}`),
+    onSuccess: () => {
+      toast({ title: "Rental deleted" });
+      navigate("/admin/rentals");
+      qc.removeQueries({ queryKey: ["/api/admin/rentals", rentalId] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/rentals"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/trailers"] });
+    },
+    onError: (err) => toast({ title: "Not deleted", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   const confirmDepositMut = useMutation({
@@ -299,8 +322,8 @@ export default function AdminRentalDetail() {
   }
   if (user.role !== "admin") { navigate("/dashboard"); return null; }
 
-  const { rental, company, trailer, docs, auditLogs } = data ?? {};
-  const s = rental ? STATUS_STYLES[rental.status] ?? { label: rental.status, cls: "text-muted-foreground bg-muted border-border" } : null;
+  const { rental, company, trailer, docs, auditLogs, deletable, account, stripeLinks } = data ?? {};
+  const s = rental ? RENTAL_STATUS_STYLES[rental.status] ?? { label: rental.status, cls: "text-muted-foreground bg-muted border-border" } : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -337,11 +360,78 @@ export default function AdminRentalDetail() {
                       <span className="font-black text-lg">{company?.name ?? "Unknown Company"}</span>
                     </div>
                     <div className="text-sm text-muted-foreground">
-                      {trailer ? `${trailer.year ? trailer.year + " " : ""}${trailer.make ? trailer.make + " " : ""}${formatTypeLabel(trailer.type)} — VIN: ${trailer.vin}` : "Trailer details unavailable"}
+                      {trailer ? `${formatTrailerName(trailer)}${trailer.unitNumber ? `, unit ${trailer.unitNumber}` : ""}, VIN ${trailer.vin}` : "Trailer details unavailable"}
                     </div>
                   </div>
-                  {s && <Badge className={`text-xs border ${s.cls}`}>{s.label}</Badge>}
+                  <div className="flex items-center gap-2">
+                    {rental.archivedAt && <Badge variant="outline" className="text-xs">Archived</Badge>}
+                    {s && <Badge className={`text-xs border ${s.cls}`}>{s.label}</Badge>}
+                  </div>
                 </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditOpen(true)}>
+                    <Pencil className="w-3.5 h-3.5" /> {isClosed(rental) ? "Add Note" : "Edit Rental"}
+                  </Button>
+                  {!isClosed(rental) && (
+                    <Button size="sm" variant="outline" className="gap-1.5 text-red-400" onClick={() => setCancelOpen(true)}>
+                      <XCircle className="w-3.5 h-3.5" /> Cancel Rental
+                    </Button>
+                  )}
+                  {isClosed(rental) && (
+                    <Button
+                      size="sm" variant="outline" className="gap-1.5" disabled={actionMut.isPending}
+                      onClick={() => actionMut.mutate(rental.archivedAt
+                        ? { path: `/api/admin/rentals/${rental.id}/unarchive`, done: "Rental is back in the main list" }
+                        : { path: `/api/admin/rentals/${rental.id}/archive`, done: "Rental archived" })}
+                    >
+                      <Archive className="w-3.5 h-3.5" /> {rental.archivedAt ? "Unarchive" : "Archive"}
+                    </Button>
+                  )}
+                  {deletable && (
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button size="sm" variant="outline" className="gap-1.5 text-red-400" disabled={deleteMut.isPending}>
+                          <Trash2 className="w-3.5 h-3.5" /> {deleteMut.isPending ? "Deleting…" : "Delete"}
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Delete this rental for good?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            It was never signed or paid. The rental and its notes are removed and cannot be brought back; the audit log keeps a record of the deletion. The renter gets no email, and any agreement link they were sent stops working. The trailer is free for another rental.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Keep Rental</AlertDialogCancel>
+                          <AlertDialogAction onClick={() => deleteMut.mutate()}>Delete Rental</AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  )}
+                </div>
+
+                {needsNewSignature(rental) && (
+                  <p className="mt-4 text-xs text-orange-300 flex gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                    The terms changed on {new Date(rental.agreementResignRequestedAt!).toLocaleDateString()} and the renter has not signed the new agreement yet.
+                  </p>
+                )}
+                {rental.cancelWhenBillingEnds && isLive(rental) && (
+                  <p className="mt-4 text-xs text-orange-300 flex gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                    {rental.stripeSubscriptionId
+                      ? `Set to end on ${rental.subscriptionEndsAt ? new Date(rental.subscriptionEndsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone }) : "the end of the paid period"}.`
+                      : "Billing has ended. The rental closes when the trailer's return is confirmed."}
+                    {rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
+                  </p>
+                )}
+                {rental.status === "cancelled" && (
+                  <p className="mt-4 text-xs text-muted-foreground">
+                    Cancelled{rental.cancelledAt ? ` ${new Date(rental.cancelledAt).toLocaleDateString()}` : ""}.{rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
+                    {trailerIsOut(rental) ? " The trailer has not been returned yet: confirm it with the return QR code below." : ""}
+                  </p>
+                )}
 
                 {/* Company info grid */}
                 <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
@@ -386,7 +476,19 @@ export default function AdminRentalDetail() {
                   {rental.pickupDate && (
                     <div>
                       <div className="text-[10px] uppercase tracking-wide mb-0.5">Pickup</div>
-                      <div className="text-orange-300">{new Date(rental.pickupDate).toLocaleDateString()}</div>
+                      <div className="text-orange-300">{new Date(rental.pickupDate).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>
+                    </div>
+                  )}
+                  {rental.startDate && (
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Started</div>
+                      <div>{new Date(rental.startDate).toLocaleDateString()}</div>
+                    </div>
+                  )}
+                  {rental.endDate && (
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wide mb-0.5">Return due</div>
+                      <div>{new Date(rental.endDate).toLocaleDateString()}</div>
                     </div>
                   )}
                 </div>
@@ -443,6 +545,27 @@ export default function AdminRentalDetail() {
                     </div>
                   )}
                 </div>
+
+                {isClosed(rental) && rental.depositPaid && (
+                  <div className="mt-4 pt-4 border-t border-border text-sm">
+                    {rental.depositSettledAt ? (
+                      <p className="flex items-center gap-1.5 text-green-400"><CheckCircle className="w-4 h-4" /> Deposit settled {new Date(rental.depositSettledAt).toLocaleDateString()}</p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-xs text-muted-foreground">
+                          The deposit is still to be settled. Refund it in Stripe{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage.
+                        </p>
+                        <div className="flex gap-2">
+                          <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="h-8 text-sm" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
+                          <Button size="sm" variant="outline" disabled={actionMut.isPending || settleNote.trim().length < 3}
+                            onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/settle-deposit`, body: { note: settleNote.trim() }, done: "Deposit marked as settled" })}>
+                            Mark Settled
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Agreement link */}
                 {rental.agreementUrl && (
@@ -547,6 +670,8 @@ export default function AdminRentalDetail() {
                   </div>
                 </div>
               )}
+
+              <RentalNotes rentalId={rental.id} renterName={company?.name ?? "Renter"} renterUserId={account?.userId ?? null} />
 
               {/* Audit log */}
               {auditLogs && auditLogs.length > 0 && (
@@ -828,12 +953,12 @@ export default function AdminRentalDetail() {
             {/* Right sidebar — admin controls */}
             <div className="space-y-5">
 
-              {/* Status update */}
-              <div className="bg-card border border-border rounded-xl p-5">
+              {/* Status update: only the moves an admin makes by hand */}
+              {(STATUS_MOVES[rental.status]?.length ?? 0) > 0 && <div className="bg-card border border-border rounded-xl p-5">
                 <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Update Status</h2>
                 <div className="space-y-2">
-                  {STATUS_OPTIONS.map(st => {
-                    const info = STATUS_STYLES[st];
+                  {[rental.status, ...STATUS_MOVES[rental.status]].map(st => {
+                    const info = RENTAL_STATUS_STYLES[st];
                     const isCurrent = rental.status === st;
                     const isPending = pendingStatus === st;
                     // Going active before the money is in needs a reason, asked for below
@@ -899,7 +1024,7 @@ export default function AdminRentalDetail() {
                     </button>
                   )}
                 </div>
-              </div>
+              </div>}
 
               {/* Payment controls */}
               <div className="bg-card border border-border rounded-xl p-5">
@@ -971,8 +1096,8 @@ export default function AdminRentalDetail() {
                         <div className="text-xs text-muted-foreground mb-0.5">Stripe Customer</div>
                         <div className="flex items-center gap-1.5">
                           <span className="font-mono text-xs text-muted-foreground truncate">{rental.stripeCustomerId}</span>
-                          {invoiceData?.stripeCustomerUrl && (
-                            <a href={invoiceData.stripeCustomerUrl} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
+                          {stripeLinks?.customer && (
+                            <a href={stripeLinks.customer} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
                               <ExternalLink className="w-3 h-3" />
                             </a>
                           )}
@@ -983,8 +1108,21 @@ export default function AdminRentalDetail() {
                           <div className="text-xs text-muted-foreground mb-0.5">Monthly Subscription</div>
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-xs text-green-400 truncate">{rental.stripeSubscriptionId}</span>
-                            {invoiceData?.stripeSubscriptionUrl && (
-                              <a href={invoiceData.stripeSubscriptionUrl} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
+                            {stripeLinks?.subscription && (
+                              <a href={stripeLinks.subscription} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      {rental.stripeDepositIntentId && (
+                        <div>
+                          <div className="text-xs text-muted-foreground mb-0.5">First Payment (rent and deposit)</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs text-muted-foreground truncate">{rental.stripeDepositIntentId}</span>
+                            {stripeLinks?.payment && (
+                              <a href={stripeLinks.payment} target="_blank" rel="noreferrer" title="Open in Stripe" className="text-muted-foreground hover:text-primary flex-shrink-0">
                                 <ExternalLink className="w-3 h-3" />
                               </a>
                             )}
@@ -1068,7 +1206,7 @@ export default function AdminRentalDetail() {
                     )}
 
                     {/* Retry subscription if missing on active rental */}
-                    {rental.depositPaid && !rental.stripeSubscriptionId && (
+                    {rental.depositPaid && !rental.stripeSubscriptionId && isLive(rental) && (
                       <div className="pt-2 border-t border-border">
                         <div className="flex items-start gap-2 p-2 bg-orange-950/20 border border-orange-900/50 rounded-lg text-xs text-orange-300 mb-2">
                           <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
@@ -1128,6 +1266,32 @@ export default function AdminRentalDetail() {
                 <h2 className="font-bold text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
                   <Mail className="w-4 h-4 text-muted-foreground" /> Communications
                 </h2>
+                <div className="space-y-2 mb-4">
+                  {account?.state === "invited" && company && (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        The renter has not created their account yet.
+                        {account.inviteExpiresAt ? ` Their invite ${new Date(account.inviteExpiresAt) < new Date() ? "expired" : "expires"} ${new Date(account.inviteExpiresAt).toLocaleString()}.` : ""}
+                      </p>
+                      <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                        onClick={() => actionMut.mutate({ path: `/api/admin/companies/${company.id}/resend-invite`, done: "Invite sent. The new link works for 48 hours" })}>
+                        <Send className="w-3.5 h-3.5" /> Resend Invite
+                      </Button>
+                    </>
+                  )}
+                  {canBeSigned(rental) && (
+                    <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                      onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/send-agreement`, done: "Agreement sent" })}>
+                      <Send className="w-3.5 h-3.5" /> {rental.agreementSentAt ? "Resend Agreement" : "Send Agreement"}
+                    </Button>
+                  )}
+                  {rental.status === "pending_payment" && !rental.depositPaid && (
+                    <Button size="sm" variant="outline" className="w-full gap-2" disabled={actionMut.isPending}
+                      onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/send-payment-link`, done: "Payment link sent" })}>
+                      <Send className="w-3.5 h-3.5" /> Resend Payment Link
+                    </Button>
+                  )}
+                </div>
                 {emailLogs.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No emails sent for this rental yet.</p>
                 ) : (
@@ -1180,6 +1344,8 @@ export default function AdminRentalDetail() {
           </div>
         )}
       </div>
+      {rental && editOpen && <EditRentalDialog rental={rental} onClose={() => setEditOpen(false)} />}
+      {rental && cancelOpen && <CancelRentalDialog rental={rental} onClose={() => setCancelOpen(false)} />}
       <Footer />
     </div>
   );

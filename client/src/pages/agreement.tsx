@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import {
   CheckCircle, FileText, Loader2, Truck, DollarSign, CalendarDays,
   AlertTriangle, Shield, Hash, Building2, PenLine, Type, Trash2,
@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import type { Rental, Company } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
-import { SERVICE_PLAN, firstPaymentLines, firstPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { SERVICE_PLAN, agreementPaymentTerms, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
 interface TrailerInfo {
@@ -199,37 +200,44 @@ export default function AgreementPage() {
       return res.json() as Promise<AgreementData>;
     },
     enabled: !!rentalId && !!user,
+    refetchOnMount: "always", // the terms can have changed since the last visit
   });
+
+  // An active rental whose terms changed. It keeps its dates and asks for no new first payment.
+  const isAmendment = !!data && needsNewSignature(data.rental);
+
+  // Start from the pickup time already on the rental, if it is still ahead.
+  useEffect(() => {
+    const at = data?.rental.pickupDate ? new Date(data.rental.pickupDate) : null;
+    if (!at || at.getTime() < Date.now() || pickupDate) return;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    setPickupDate(`${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`);
+    setPickupTime(`${pad(at.getHours())}:${pad(at.getMinutes())}`);
+  }, [data]);
 
   const signMut = useMutation({
     mutationFn: async () => {
       const sigDataUrl = signMode === "draw" ? drawDataUrl : (typedName.trim() ? renderTypedSignature(typedName.trim()) : null);
       if (!sigDataUrl) throw new Error("Please provide your signature");
       if (!legalName.trim() || legalName.trim().split(" ").length < 2) throw new Error("Please enter your full legal name (first and last)");
-      if (!pickupDate) throw new Error("Please select a preferred pickup date");
-
-      const pickupDateTime = new Date(`${pickupDate}T${pickupTime}:00`);
+      if (!isAmendment && !pickupDate) throw new Error("Please select a preferred pickup date");
 
       const res = await apiRequest("POST", `/api/agreements/${rentalId}/sign`, {
         signedByName: legalName.trim(),
         signatureImage: sigDataUrl,
-        pickupDate: pickupDateTime.toISOString(),
+        ...(isAmendment ? {} : { pickupDate: new Date(`${pickupDate}T${pickupTime}:00`).toISOString() }),
+        agreementVersion: data!.rental.agreementVersion,
         agreed: true,
       });
-
-      if (!res.ok) {
-        const err = await res.json() as { message: string };
-        throw new Error(err.message);
-      }
       return res.json();
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
       setSigned(true);
-      toast({ title: "Agreement signed!", description: "A confirmation email has been sent. Your next step is your first payment." });
+      toast({ title: "Agreement signed!", description: isAmendment ? "A confirmation email has been sent. Your rental carries on." : "A confirmation email has been sent. Your next step is your first payment." });
     },
     onError: (err: Error) => {
-      toast({ title: "Error signing agreement", description: err.message, variant: "destructive" });
+      toast({ title: "Error signing agreement", description: serverMessage(err, "Please try again."), variant: "destructive" });
     },
   });
 
@@ -270,9 +278,12 @@ export default function AgreementPage() {
   }
 
   const { rental, trailer, company } = data;
-  const isAlreadySigned = rental.status !== "pending_agreement";
-  const depositLine = firstPaymentLines(rental).find((l) => l.key === "deposit")!;
-  const awaitingPayment = signed || (rental.status === "pending_payment" && !rental.depositPaid);
+  const isAlreadySigned = !canBeSigned(rental);
+  // Once the first payment is in, the deposit is what was collected then, whatever the rate is now.
+  const depositText = !rental.depositPaid
+    ? `${formatCents(firstPaymentBreakdown(rental).depositCents)} (one month, refundable)`
+    : rental.depositAmount != null ? `${formatCents(rental.depositAmount)} (held, refundable)` : "Held, as stated in the earlier agreement";
+  const awaitingPayment = (signed && rental.status === "pending_agreement") || (rental.status === "pending_payment" && !rental.depositPaid);
   const planCents = servicePlanCents(rental);
   const totalMonthly = monthlyTotalCents(rental);
   const hoursIncluded = trailer?.type === "reefer" && !trailer.engineHourRate;
@@ -314,7 +325,7 @@ export default function AgreementPage() {
   }
 
   const hasSig = signMode === "draw" ? !!drawDataUrl : typedName.trim().length >= 2;
-  const isReady = hasSig && legalName.trim().split(" ").length >= 2 && !!pickupDate && agreed && !signMut.isPending;
+  const isReady = hasSig && legalName.trim().split(" ").length >= 2 && (isAmendment || !!pickupDate) && agreed && !signMut.isPending;
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -327,8 +338,12 @@ export default function AgreementPage() {
             <FileText className="w-4 h-4" />
             <span>Equipment Rental Agreement</span>
           </div>
-          <h1 className="text-3xl font-black tracking-tight">Sign Your Rental Agreement</h1>
-          <p className="text-muted-foreground mt-1">Read the full agreement below, provide your signature, and choose a pickup date.</p>
+          <h1 className="text-3xl font-black tracking-tight">{isAmendment ? "Sign Your Updated Rental Agreement" : "Sign Your Rental Agreement"}</h1>
+          <p className="text-muted-foreground mt-1">
+            {isAmendment
+              ? "The terms of your active rental have changed. Read the updated agreement below and sign it. It replaces the earlier one, and your rental carries on in the meantime."
+              : "Read the full agreement below, provide your signature, and choose a pickup date."}
+          </p>
         </div>
 
         {/* Summary strip */}
@@ -375,7 +390,7 @@ export default function AgreementPage() {
               </div>
               <div className="text-right">
                 <p className="text-sm text-muted-foreground">Date: {today}</p>
-                <p className="text-sm text-muted-foreground font-mono">Ref: {rental.id.slice(-8).toUpperCase()}</p>
+                <p className="text-sm text-muted-foreground font-mono">Ref: {rental.id.slice(-8).toUpperCase()}{rental.agreementVersion > 1 ? `, version ${rental.agreementVersion}` : ""}</p>
               </div>
             </div>
             <div className="mt-4 text-center">
@@ -434,7 +449,7 @@ export default function AgreementPage() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Shield className="w-3 h-3" />Security Deposit</p>
-                <p className="font-semibold">{formatCents(depositLine.cents)} (one month, refundable)</p>
+                <p className="font-semibold">{depositText}</p>
               </div>
               {planCents > 0 && (
                 <div>
@@ -457,7 +472,7 @@ export default function AgreementPage() {
               <p>
                 Lessee agrees to pay <strong>${(rental.monthlyRate / 100).toLocaleString()}/month</strong>
                 {planCents > 0 && <> plus <strong>{formatCents(planCents)}/month</strong> for the optional {SERVICE_PLAN.name} (<strong>{formatCents(totalMonthly)}/month</strong> in total), billed together</>}.
-                {" "}{firstPaymentTerms(rental)} Payments 10+ days late are subject to a 5% late fee.
+                {" "}{agreementPaymentTerms(rental)} Payments 10+ days late are subject to a 5% late fee.
               </p>
             </div>
             <div>
@@ -582,7 +597,7 @@ export default function AgreementPage() {
           </div>
 
           {/* Pickup date/time */}
-          <div>
+          {!isAmendment && <div>
             <label className="text-sm font-bold mb-2 flex items-center gap-2">
               <Calendar className="w-4 h-4 text-primary" /> Preferred Pickup Date &amp; Time
             </label>
@@ -610,7 +625,7 @@ export default function AgreementPage() {
                 />
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Agreement checkbox */}
           <div className="flex items-start gap-3 bg-muted/40 rounded-lg p-4">
@@ -644,7 +659,7 @@ export default function AgreementPage() {
                 <AlertCircle className="w-3 h-3" /> Full legal name required (first and last)
               </p>
             )}
-            {!pickupDate && (
+            {!isAmendment && !pickupDate && (
               <p className="text-xs text-yellow-400 flex items-center gap-1.5">
                 <AlertCircle className="w-3 h-3" /> Pickup date required
               </p>

@@ -25,6 +25,7 @@ import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial, renewalTerms } from "@shared/renewal";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface ApplicationTrailer {
@@ -640,6 +641,12 @@ export default function Dashboard() {
             description: "This rental already had monthly billing, so we kept the existing one and alerted our team to cancel and refund the duplicate.",
             variant: "destructive",
           });
+        } else if (outcome === "rental_closed") {
+          toast({
+            title: "This rental is closed",
+            description: "Monthly billing was not added to it. Our team has been alerted and will cancel it and refund any charge.",
+            variant: "destructive",
+          });
         } else {
           toast({ title: "Monthly billing set up", description: "Your monthly rental billing is now active." });
         }
@@ -735,6 +742,7 @@ export default function Dashboard() {
   if (!docsByType["certificate_of_authority"]?.length) pendingActions.push("Upload Certificate of Authority");
   rentals.forEach(r => {
     if (r.status === "pending_agreement") pendingActions.push("Sign rental agreement");
+    if (needsNewSignature(r)) pendingActions.push("Sign your updated rental agreement");
     if (r.status === "pending_payment") pendingActions.push("Make your first payment");
   });
 
@@ -899,9 +907,9 @@ export default function Dashboard() {
                           </Badge>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          {rental.status === "pending_agreement" && (
+                          {canBeSigned(rental) && (
                             <Button size="sm" className="bg-primary hover:bg-primary/90 text-white gap-2" onClick={() => navigate(`/agreement/${rental.id}`)}>
-                              <FileText className="w-4 h-4" /> Sign Agreement
+                              <FileText className="w-4 h-4" /> {needsNewSignature(rental) ? "Sign Updated Agreement" : "Sign Agreement"}
                             </Button>
                           )}
                           {rental.status === "pending_payment" && !rental.depositPaid && (

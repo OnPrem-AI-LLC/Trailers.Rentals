@@ -86,6 +86,20 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   account_registered: "Account Registered",
   safer_refreshed: "FMCSA SAFER Refreshed",
   rental_updated_by_admin: "Rental Updated",
+  rental_cancel_scheduled: "Cancellation Scheduled",
+  rental_deleted: "Rental Deleted",
+  rental_archived: "Rental Archived",
+  rental_unarchived: "Rental Unarchived",
+  deposit_settled: "Deposit Settled",
+  trailer_swapped: "Trailer Swapped",
+  agreement_email_sent: "Agreement Sent",
+  payment_link_sent: "Payment Link Sent",
+  invite_resent: "Invite Resent",
+  billing_ended_trailer_out: "Billing Ended, Trailer Out",
+  subscription_on_closed_rental: "Billing on Closed Rental",
+  application_deleted: "Application Deleted",
+  application_archived: "Application Archived",
+  application_unarchived: "Application Unarchived",
 };
 
 const KNOWN_ENTITY_TYPES = ["trailer", "rental", "rental_application", "company", "user"];

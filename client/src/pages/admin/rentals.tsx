@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Truck, Building2, CircleDollarSign, CheckCircle, Clock,
-  ArrowRight, ChevronLeft, CreditCard
+  ArrowRight, ChevronLeft, CreditCard, Archive
 } from "lucide-react";
 import type { Rental } from "@shared/schema";
+import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
 
 interface EnrichedRental extends Rental {
   companyName: string;
@@ -23,18 +24,10 @@ interface EnrichedRental extends Rental {
   trailerYear: string | null;
 }
 
-const STATUS_STYLES: Record<string, { label: string; cls: string }> = {
-  pending_agreement: { label: "Pending Agreement", cls: "text-yellow-400 bg-yellow-950 border-yellow-800" },
-  pending_payment:   { label: "Pending Payment",   cls: "text-orange-400 bg-orange-950 border-orange-800" },
-  active:            { label: "Active",             cls: "text-green-400 bg-green-950 border-green-800" },
-  active_in_use:     { label: "In Use",             cls: "text-blue-400 bg-blue-950 border-blue-800" },
-  completed:         { label: "Completed",          cls: "text-muted-foreground bg-muted border-border" },
-  cancelled:         { label: "Cancelled",          cls: "text-red-400 bg-red-950 border-red-800" },
-};
-
 export default function AdminRentals() {
   const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
+  const [showArchived, setShowArchived] = useState(false);
 
   useEffect(() => {
     if (authLoading) return;
@@ -43,13 +36,14 @@ export default function AdminRentals() {
   }, [user, authLoading, navigate]);
 
   const { data: rentals, isLoading } = useQuery<EnrichedRental[]>({
-    queryKey: ["/api/admin/rentals"],
+    queryKey: ["/api/admin/rentals", showArchived ? "archived" : "current"],
     queryFn: async () => {
-      const res = await fetch("/api/admin/rentals", { credentials: "include" });
+      const res = await fetch(`/api/admin/rentals${showArchived ? "?archived=only" : ""}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load rentals");
       return res.json() as Promise<EnrichedRental[]>;
     },
     enabled: !!user && user.role === "admin",
+    refetchOnMount: "always",
   });
 
   const active   = rentals?.filter(r => r.status === "active" || r.status === "active_in_use") ?? [];
@@ -57,7 +51,7 @@ export default function AdminRentals() {
   const historic = rentals?.filter(r => r.status === "completed" || r.status === "cancelled") ?? [];
 
   function RentalRow({ r }: { r: EnrichedRental }) {
-    const s = STATUS_STYLES[r.status] ?? { label: r.status, cls: "text-muted-foreground bg-muted border-border" };
+    const s = RENTAL_STATUS_STYLES[r.status] ?? { label: r.status, cls: "text-muted-foreground bg-muted border-border" };
     return (
       <Link href={`/admin/rentals/${r.id}`}>
         <div className="flex items-center gap-4 p-4 hover:bg-secondary/40 cursor-pointer rounded-lg transition-colors border border-transparent hover:border-border group">
@@ -120,12 +114,15 @@ export default function AdminRentals() {
           </Link>
           <div className="flex-1">
             <h1 className="text-3xl font-black tracking-tight">Rentals & Agreements</h1>
-            <p className="text-muted-foreground text-sm mt-1">All active contracts, payment status, and history</p>
+            <p className="text-muted-foreground text-sm mt-1">{showArchived ? "Archived rentals, hidden from the main list" : "All active contracts, payment status, and history"}</p>
           </div>
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => setShowArchived((v) => !v)}>
+            <Archive className="w-4 h-4" /> {showArchived ? "Show Current" : "Show Archived"}
+          </Button>
         </div>
 
         {/* Stats strip */}
-        {!isLoading && rentals && (
+        {!isLoading && rentals && !showArchived && (
           <div className="grid grid-cols-3 gap-4 mb-8">
             {[
               { label: "Active", count: active.length, icon: Truck, color: "text-green-400" },
@@ -148,8 +145,8 @@ export default function AdminRentals() {
         ) : !rentals || rentals.length === 0 ? (
           <div className="border border-dashed border-border rounded-xl p-16 text-center">
             <Building2 className="w-12 h-12 text-muted-foreground/20 mx-auto mb-4" />
-            <p className="text-muted-foreground font-medium">No rentals yet</p>
-            <p className="text-sm text-muted-foreground/60 mt-1">Approve applications to create rental contracts.</p>
+            <p className="text-muted-foreground font-medium">{showArchived ? "No archived rentals" : "No rentals yet"}</p>
+            {!showArchived && <p className="text-sm text-muted-foreground/60 mt-1">Approve applications to create rental contracts.</p>}
           </div>
         ) : (
           <>
