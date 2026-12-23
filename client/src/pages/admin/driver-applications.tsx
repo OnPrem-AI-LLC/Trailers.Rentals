@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
+import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { AdminPage, CAPTION, EmptyState, FilterRow, INSET, RULED, type StatusVariant } from "@/components/admin/kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
@@ -158,7 +162,13 @@ function ApplicationRow({ app }: { app: DriverApplication }) {
 }
 
 export default function AdminDriverApplications() {
+  const { user, isLoading: authLoading } = useAuth();
+  const [, navigate] = useLocation();
   const [statusFilter, setStatusFilter] = useState("all");
+
+  useEffect(() => {
+    if (!authLoading && user?.role !== "admin") navigate(loginPath());
+  }, [user, authLoading, navigate]);
 
   const { data: applications, isLoading } = useQuery<DriverApplication[]>({
     queryKey: ["/api/admin/driver-applications", statusFilter !== "all" ? statusFilter : undefined],
@@ -170,7 +180,12 @@ export default function AdminDriverApplications() {
       if (!res.ok) throw new Error("Failed to load");
       return res.json();
     },
+    enabled: user?.role === "admin",
   });
+
+  if (authLoading || user?.role !== "admin") {
+    return <div className="min-h-screen bg-background flex items-center justify-center"><Skeleton className="h-8 w-48" /></div>;
+  }
 
   const counts = applications ? {
     all: applications.length,

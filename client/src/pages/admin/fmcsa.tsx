@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { Notice, Panel } from "@/components/brand";
 import { AdminPage, CAPTION } from "@/components/admin/kit";
 import { useQuery } from "@tanstack/react-query";
@@ -56,6 +57,10 @@ export default function AdminFMCSAPage() {
   const [dot, setDot] = useState("");
   const [mc, setMc] = useState("");
   const [queryParams, setQueryParams] = useState<{ dot?: string; mc?: string } | null>(null);
+
+  useEffect(() => {
+    if (!authLoading && !user) navigate(loginPath());
+  }, [user, authLoading, navigate]);
 
   const { data: result, isLoading, isFetching, isError } = useQuery<SaferResult>({
     queryKey: ["/api/admin/fmcsa", queryParams],

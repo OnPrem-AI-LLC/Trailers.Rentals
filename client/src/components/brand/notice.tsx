@@ -19,7 +19,7 @@ interface NoticeProps {
 /** A flagged message box: approved, action needed, refused, for information. */
 export function Notice({ tone = "plain", title, children, className }: NoticeProps) {
   return (
-    <div className={cn("border border-l-8 px-4 py-3 text-[0.9375rem]", TONES[tone], className)}>
+    <div className={cn("break-words border border-l-8 px-4 py-3 text-[0.9375rem]", TONES[tone], className)}>
       {title && <p className="font-bold">{title}</p>}
       {children && <div className="text-ink">{children}</div>}
     </div>

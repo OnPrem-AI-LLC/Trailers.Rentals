@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { useLocation, Link, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { loginPath } from "@/lib/login-path";
 import { Notice, Panel, RateLine } from "@/components/brand";
 import { AdminPage, AuditList, CAPTION, DANGER_OUTLINE, EmailStatusBadge, INSET, RentalStatusBadge, RowUnit, SUCCESS_OUTLINE, humanize, withoutUnit } from "@/components/admin/kit";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -116,6 +117,10 @@ export default function AdminRentalDetail() {
   const [manualNotes, setManualNotes] = useState("");
   const [pickupQR, setPickupQR] = useState<{ url: string; dataUrl: string } | null>(null);
   const [returnQR, setReturnQR] = useState<{ url: string; dataUrl: string } | null>(null);
+
+  useEffect(() => {
+    if (!authLoading && !user) navigate(loginPath());
+  }, [user, authLoading, navigate]);
 
   const { data, isLoading } = useQuery<RentalDetailData>({
     queryKey: ["/api/admin/rentals", rentalId],
@@ -630,7 +635,7 @@ export default function AdminRentalDetail() {
                         {rental.status === "cancelled" && neverPickedUp(rental) && stripeLinks?.payment && (
                           <Button size="sm" disabled={actionMut.isPending}
                             onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/retry-refund`, done: "Refunded in Stripe" })}>
-                            <RotateCcw /> Refund{due != null ? ` ${formatCents(due)}` : ""} in Stripe Now
+                            <RotateCcw /> Refund{due != null ? ` ${formatCents(Math.max(0, due - refunded))}` : ""} in Stripe Now
                           </Button>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -1392,7 +1397,7 @@ export default function AdminRentalDetail() {
         )}
       {rental && editOpen && <EditRentalDialog rental={rental} onClose={() => setEditOpen(false)} />}
       {rental && !isClosed(rental) && cancelOpen && (
-        <CancelRentalDialog rental={rental} onClose={() => {
+        <CancelRentalDialog rental={rental} returned={refunded} onClose={() => {
           setCancelOpen(false);
           window.history.replaceState(null, "", window.location.pathname);
         }} />

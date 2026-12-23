@@ -11,13 +11,17 @@ import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
-import { refundDue } from "@shared/refund-rules";
+import { refundDue, type RefundResult } from "@shared/refund-rules";
 import { beforePickup, isLive, pickupUnrecorded, trailerIsOut } from "@shared/rental-rules";
 
 type When = "now" | "period_end";
-interface Refund { state: "sent" | "by_hand"; amount: number | null }
 
-export default function CancelRentalDialog({ rental, onClose }: { rental: Rental; onClose: () => void }) {
+export default function CancelRentalDialog({ rental, returned, onClose }: {
+  rental: Rental;
+  /** Cents of the first payment that have gone back already. */
+  returned: number;
+  onClose: () => void;
+}) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [when, setWhen] = useState<When>("now");
@@ -26,8 +30,10 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
   const [refundFee, setRefundFee] = useState(false);
   const early = beforePickup(rental);
   const canWait = isLive(rental) && !!rental.stripeSubscriptionId && !early;
-  const refund = early && rental.depositPaid;
-  const due = refundDue(rental);
+  const total = refundDue(rental);
+  const due = total != null ? Math.max(0, total - returned) : null;
+  const allBack = early && rental.depositPaid && due === 0;
+  const refund = early && rental.depositPaid && !allBack;
   const fee = early && rental.reserveFeeAmount ? formatCents(rental.reserveFeeAmount) : null;
   const out = trailerIsOut(rental);
   const unheard = rental.status === "pending_agreement" && !rental.agreementSentAt;
@@ -35,10 +41,10 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
   const cancel = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", `/api/admin/rentals/${rental.id}/cancel`, { when, reason: reason.trim(), ...(when === "now" ? { archive, refundReserveFee: !!fee && refundFee } : {}) });
-      return res.json() as Promise<{ emailSent: boolean | null; endsAt?: string; refund?: Refund | null; reserveFeeRefund?: Refund | null }>;
+      return res.json() as Promise<{ emailSent: boolean | null; endsAt?: string; refund?: RefundResult | null; reserveFeeRefund?: RefundResult | null }>;
     },
     onSuccess: ({ emailSent, endsAt, refund, reserveFeeRefund }) => {
-      const refunds = [refund, reserveFeeRefund].filter((r): r is Refund => !!r);
+      const refunds = [refund, reserveFeeRefund].filter((r): r is RefundResult => !!r);
       const byHand = refunds.some((r) => r.state === "by_hand");
       const sent = refunds.reduce((n, r) => n + (r.state === "sent" ? r.amount ?? 0 : 0), 0);
       for (const queryKey of [["/api/admin/rentals"], ["/api/admin/trailers"], ["/api/admin/email-logs"], ["/api/admin/queue"], ["/api/rentals", rental.id]]) qc.invalidateQueries({ queryKey });
@@ -67,8 +73,9 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
         ...(rental.stripeSubscriptionId ? [early ? "Monthly billing stops at once." : "Monthly billing stops at once. The current month is not refunded."] : []),
         ...(isLive(rental) ? [out ? "The renter still has the trailer. It stays marked as rented until its return is confirmed." : "The trailer becomes available again."] : []),
         ...(refund ? [rental.stripeDepositIntentId
-            ? `The trailer was not picked up, so ${due != null ? formatCents(due) : "the whole first payment"} is refunded to the renter's card now: first month's rent, deposit and any ${SERVICE_PLAN.name}. This cannot be undone.`
+            ? `The trailer was not picked up, so ${due != null ? formatCents(due) : "the whole first payment"} is refunded to the renter's card now: ${returned > 0 ? `what is left of the first payment after ${formatCents(returned)} went back` : `first month's rent, deposit and any ${SERVICE_PLAN.name}`}. This cannot be undone.`
             : `The trailer was not picked up. The first payment was not made by card here, so refund ${due != null ? formatCents(due) : "it"} the way it was paid and record it on this page.`]
+          : allBack ? ["The first payment has already gone back to the renter, so nothing more is refunded for it."]
           : rental.depositPaid ? [`The security deposit${rental.depositAmount != null ? ` of ${formatCents(rental.depositAmount)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`] : []),
         ...(pickupUnrecorded(rental) ? ["No pickup is on file. If the trailer never left the yard, close this and follow the note on the rental page first: the whole first payment is due back then."] : []),
         ...(fee ? [refundFee ? `The ${fee} reserve fee is refunded too.` : `The ${fee} reserve fee is kept.`] : []),

@@ -10,7 +10,7 @@ import type Stripe from "stripe";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { rentals, trailers, type Rental, type RentalAdjustment } from "@shared/schema";
 import { formatCents } from "@shared/pricing";
-import { REFUND_PART_LABELS, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, returnedCents, unpaidByRefund, type RefundPart } from "@shared/refund-rules";
+import { REFUND_PART_LABELS, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, leftToRefund, returnedCents, unpaidByRefund, type RefundPart, type RefundResult } from "@shared/refund-rules";
 import { isClosed, neverPickedUp } from "@shared/rental-rules";
 import { raiseActionRequired } from "./action-required";
 import { findIntent } from "./first-payment";
@@ -181,20 +181,13 @@ async function setUnreserved(rental: Rental): Promise<void> {
 
 // ── Cancelled before pickup: everything goes back ───────────────────────────
 
-/** "sent": it went back in Stripe. "by_hand": there is no card payment to refund, or Stripe refused; an admin was told. */
-export interface RefundResult {
-  state: "sent" | "by_hand";
-  /** Cents. Null when nobody recorded what was paid. */
-  amount: number | null;
-}
-
 /** All that is left of one card payment. Throws when Stripe refuses. Null: there is no such payment. */
-async function refundRest(rental: Rental, intentId: string | null, part: RefundPart): Promise<number | null> {
+async function refundRest(rental: Rental, intentId: string | null, part: RefundPart, rows: RentalAdjustment[]): Promise<number | null> {
   const stripe = await getUncachableStripeClient();
   const intent = await findIntent(stripe, intentId);
   const charge = intent?.latest_charge;
   if (!intent || intent.status !== "succeeded" || !charge || typeof charge === "string") return null;
-  const left = intent.amount_received - charge.amount_refunded;
+  const left = leftToRefund(intent.amount_received, charge.amount_refunded, rows);
   if (left <= 0) return 0;
   // Two clicks are one refund. A try after a failed one is a new request: Stripe would only repeat its first answer.
   const failures = (await storage.getAuditLogs("rental", rental.id)).filter((l) => l.actionType === "cancel_refund_failed" || l.actionType === "stripe_refund_failed").length;
@@ -221,9 +214,13 @@ export async function refundCancelled(rental: Rental, actor: Actor): Promise<{ f
   if (rental.status !== "cancelled" || !neverPickedUp(rental)) return { firstPayment: null, reserveFee: null };
   const send = async (intentId: string | null, part: RefundPart, owed: number | null): Promise<RefundResult> => {
     const what = REFUND_PART_LABELS[part].toLowerCase();
+    // Refunds made earlier and disputes lost: that money is not owed again.
+    const rows = intentId ? (await storage.listRentalAdjustments(rental.id)).filter((a) => a.paymentIntentId === intentId) : [];
+    const already = returnedCents(rows);
+    const rest = owed == null ? null : Math.max(0, owed - already);
     try {
-      const amount = await refundRest(rental, intentId, part);
-      if (amount == null) return { state: "by_hand", amount: owed };
+      const amount = await refundRest(rental, intentId, part, rows);
+      if (amount == null) return { state: "by_hand", amount: rest, already };
       await storage.createAuditLog({
         userId: actor.userId ?? null, actionType: "rental_refunded", entityType: "rental", entityId: rental.id,
         description: amount > 0
@@ -231,15 +228,15 @@ export async function refundCancelled(rental: Rental, actor: Actor): Promise<{ f
           : `Cancelled before pickup: the ${what} had already gone back in full, payment ${intentId}`,
         metadata: JSON.stringify({ paymentIntentId: intentId, amount, part }), isAdminEntry: !!actor.isAdminEntry, ipAddress: actor.ipAddress ?? null,
       });
-      return { state: "sent", amount: amount || owed };
+      return amount > 0 ? { state: "sent", amount, already } : { state: "returned", amount: owed };
     } catch (err) {
       console.error(`[refunds] ${rental.id}: could not refund ${intentId}:`, err);
       await raiseActionRequired({
         rentalId: rental.id, actionType: "cancel_refund_failed", title: "a refund did not go through",
-        message: `The rental was cancelled before pickup, but Stripe did not refund the ${what}${owed != null ? ` of ${formatCents(owed)}` : ""} (payment ${intentId}). Try again from the rental page, or refund it in the Stripe dashboard.`,
+        message: `The rental was cancelled before pickup, but Stripe did not refund the ${what}${rest != null ? ` of ${formatCents(rest)}` : ""} (payment ${intentId}). Try again from the rental page, or refund it in the Stripe dashboard.`,
         dedupeKey: `${intentId}_${Date.now()}`, metadata: { paymentIntentId: intentId, part }, userId: actor.userId, ipAddress: actor.ipAddress,
       });
-      return { state: "by_hand", amount: owed };
+      return { state: "by_hand", amount: rest, already };
     }
   };
 
@@ -247,7 +244,7 @@ export async function refundCancelled(rental: Rental, actor: Actor): Promise<{ f
   if (rental.depositPaid && !rental.depositSettledAt) {
     const { reserveFeeAmount, firstPaymentAmount } = rental;
     firstPayment = await send(rental.stripeDepositIntentId, "first_payment", firstPaymentAmount == null ? null : firstPaymentAmount - (reserveFeeAmount ?? 0));
-    if (firstPayment.state === "sent") await storage.updateRentalIfCurrent(rental, { depositSettledAt: new Date() });
+    if (firstPayment.state !== "by_hand") await storage.updateRentalIfCurrent(rental, { depositSettledAt: new Date() });
     else await flagDepositRefund(rental, actor);
     // Only on a rental from before billing waited for the pickup.
     if (await storage.hasAuditLog({ entityType: "rental", entityId: rental.id, actionTypes: ["recurring_payment_received"] })) {
@@ -259,7 +256,7 @@ export async function refundCancelled(rental: Rental, actor: Actor): Promise<{ f
     }
   }
   const reserveFee = rental.reserveFeeRefundDueAt ? await send(rental.reserveIntentId, "reserve_fee", rental.reserveFeeAmount) : null;
-  if (reserveFee?.state === "sent") await storage.updateRental(rental.id, { reserveFeeRefundDueAt: null });
+  if (reserveFee && reserveFee.state !== "by_hand") await storage.updateRental(rental.id, { reserveFeeRefundDueAt: null });
   return { firstPayment, reserveFee };
 }
 

@@ -9,7 +9,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { ShieldCheck, Lock, CheckCircle, AlertTriangle } from "lucide-react";
-import { loadStripe, type Appearance } from "@stripe/stripe-js";
+import { loadStripe, type Appearance, type PaymentIntentResult } from "@stripe/stripe-js";
 import {
   Elements,
   PaymentElement,
@@ -193,6 +193,17 @@ function TrustLine() {
   );
 }
 
+// Stripe's script or its card fields did not load: a blocked or lost
+// connection, or a fault at Stripe. Loading the page again asks for the same payment.
+function CardFormFailed() {
+  return (
+    <Notice tone="danger" title="The card form could not load">
+      <p>You have not been charged. Check your connection and try again. If it keeps happening, contact us.</p>
+      <Button type="button" className="mt-3" onClick={() => window.location.reload()}>Try Again</Button>
+    </Notice>
+  );
+}
+
 // ── Pre-consent layout ──────────────────────────────────────────────────────
 
 // The PaymentIntent cannot be created until the renter has agreed to the terms
@@ -230,21 +241,31 @@ function CheckoutForm({ rentalId, terms, amount, agreed, onDone }: {
 }) {
   const stripe = useStripe();
   const elements = useElements();
+  const [card, setCard] = useState<"loading" | "ready" | "failed">("loading");
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stripe || !elements || !agreed) return;
+    if (!stripe || !elements || !agreed || card !== "ready") return;
     setIsProcessing(true);
     setErrorMsg(null);
 
     // Confirm the payment using Stripe.js
-    const { error, paymentIntent } = await stripe.confirmPayment({
-      elements,
-      confirmParams: { return_url: `${window.location.origin}/dashboard?payment=success&rentalId=${encodeURIComponent(rentalId)}` },
-      redirect: "if_required",
-    });
+    let confirmed: PaymentIntentResult;
+    try {
+      confirmed = await stripe.confirmPayment({
+        elements,
+        confirmParams: { return_url: `${window.location.origin}/dashboard?payment=success&rentalId=${encodeURIComponent(rentalId)}` },
+        redirect: "if_required",
+      });
+    } catch (err) {
+      console.error("[payment] the payment could not be confirmed:", err);
+      setErrorMsg("Payment could not be completed. Please try again.");
+      setIsProcessing(false);
+      return;
+    }
+    const { error, paymentIntent } = confirmed;
 
     if (error) {
       setErrorMsg(error.message ?? "Payment failed. Please check your card details.");
@@ -279,11 +300,15 @@ function CheckoutForm({ rentalId, terms, amount, agreed, onDone }: {
 
       {/* Stripe card element */}
       <Panel title="Card details">
-        <PaymentElement
-          options={{
-            layout: "tabs",
-          }}
-        />
+        {card === "failed" ? <CardFormFailed /> : (
+          <PaymentElement
+            options={{
+              layout: "tabs",
+            }}
+            onReady={() => setCard("ready")}
+            onLoadError={() => setCard("failed")}
+          />
+        )}
       </Panel>
 
       {errorMsg && (
@@ -292,7 +317,7 @@ function CheckoutForm({ rentalId, terms, amount, agreed, onDone }: {
 
       <PayButton
         total={amount}
-        disabled={isProcessing || !stripe || !elements || !agreed}
+        disabled={isProcessing || !stripe || !elements || !agreed || card !== "ready"}
         processing={isProcessing}
       />
       <TrustLine />
@@ -308,6 +333,7 @@ export default function PaymentPage() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const [stripePromise, setStripePromise] = useState<ReturnType<typeof loadStripe> | null>(null);
+  const [stripeFailed, setStripeFailed] = useState(false);
   const [intentData, setIntentData] = useState<IntentData | null>(null);
   const [intentError, setIntentError] = useState<string | null>(null);
   const [result, setResult] = useState<PaymentResult | null>(null);
@@ -329,7 +355,7 @@ export default function PaymentPage() {
   }, [user, authLoading, navigate]);
 
   // Load Stripe publishable key
-  const { data: configData } = useQuery<{ publishableKey: string }>({
+  const { data: configData, isError: configFailed } = useQuery<{ publishableKey: string }>({
     queryKey: ["/api/stripe/config"],
     queryFn: async () => {
       const res = await fetch("/api/stripe/config", { credentials: "include" });
@@ -357,7 +383,9 @@ export default function PaymentPage() {
   // Initialize Stripe
   useEffect(() => {
     if (configData?.publishableKey) {
-      setStripePromise(loadStripe(configData.publishableKey));
+      const loading = loadStripe(configData.publishableKey);
+      loading.catch(() => setStripeFailed(true));
+      setStripePromise(loading);
     }
   }, [configData]);
 
@@ -499,6 +527,8 @@ export default function PaymentPage() {
                 Return to Dashboard
               </Button>
             </Notice>
+          ) : stripeFailed || configFailed ? (
+            <CardFormFailed />
           ) : !stripePromise || !rental ? (
             <div className="space-y-4">
               <Skeleton className="h-24" />

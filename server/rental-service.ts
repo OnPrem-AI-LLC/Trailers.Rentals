@@ -19,7 +19,7 @@ import {
   noticeAt, pickupUnrecorded, raisesPrice, rateNeedsReason, reserveReminderDue, reserveState, returnScan, startedByPickup, termsEffect, termsToSign, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
-import { refundDue } from "@shared/refund-rules";
+import { refundDue, type RefundResult } from "@shared/refund-rules";
 import { firstRenewalAt, noticeEndsAt, subscriptionTrialEnd } from "@shared/renewal";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { raiseActionRequired } from "./action-required";
@@ -31,7 +31,7 @@ import {
   sendNoticeReceivedEmails, sendPaymentLinkEmail, sendRentalCancelledEmail, sendRentalEndingEmail, sendReturnConfirmedEmails, sendReturnReportedEmails, trailerFields,
 } from "./email-service";
 import { closeOpenFirstPayments, listFirstPayments, paymentFromIntent } from "./first-payment";
-import { refundCancelled, type RefundResult } from "./refunds";
+import { refundCancelled } from "./refunds";
 import { flagDepositRefund, stopBilling, stopBillingOnClose, type Actor } from "./rental-closeout";
 import { closeReservePage } from "./reservation";
 import { isCurrent, storage, type UpdateRental } from "./storage";

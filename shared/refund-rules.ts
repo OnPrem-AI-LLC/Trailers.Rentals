@@ -2,6 +2,7 @@
 // with these rules and the admin pages show them.
 
 import type { Rental, RentalAdjustment } from "./schema";
+import { formatCents } from "./pricing";
 import { isLive, neverPickedUp, trailerIsOut, type PickupRecord } from "./rental-rules";
 
 export type RefundPart = "deposit" | "first_payment" | "monthly" | "reserve_fee" | "other";
@@ -43,6 +44,38 @@ const NOT_RETURNED = ["failed", "canceled"];
 /** Money that left, or is leaving, through this row. An open dispute can still be won. */
 export function returnedCents(rows: Pick<RentalAdjustment, "kind" | "status" | "amount">[]): number {
   return rows.reduce((n, a) => n + ((a.kind === "refund" ? !NOT_RETURNED.includes(a.status) : a.status === "lost") ? a.amount : 0), 0);
+}
+
+/**
+ * What is still to be sent back of one card payment. Stripe counts its own
+ * refunds, but not a lost dispute, which returned money through the bank.
+ */
+export function leftToRefund(received: number, refundedInStripe: number, rows: Pick<RentalAdjustment, "kind" | "status" | "amount">[]): number {
+  return Math.max(0, received - refundedInStripe - returnedCents(rows.filter((a) => a.kind === "dispute")));
+}
+
+/**
+ * "sent": it went back in Stripe now. "returned": all of it had gone back before,
+ * by a refund or a lost dispute. "by_hand": there is no card payment to refund, or
+ * Stripe refused; an admin was told.
+ */
+export interface RefundResult {
+  state: "sent" | "returned" | "by_hand";
+  /** Cents of this refund, or still to be refunded. Null when nobody recorded what was paid. */
+  amount: number | null;
+  /** Cents that had gone back before it. */
+  already?: number;
+}
+
+/** For the renter's email. `what` is what is due back, e.g. "everything you paid". */
+export function refundSentence(r: RefundResult, what: string): string {
+  const amount = r.amount != null ? `, ${formatCents(r.amount)}` : "";
+  if (r.state === "returned") return `${what[0].toUpperCase()}${what.slice(1)}${amount}, has already gone back to you, so there is nothing more to refund.`;
+  const before = r.already ? ` ${formatCents(r.already)} of ${what} had already gone back to you.` : "";
+  const now = r.already ? "the rest" : what;
+  return r.state === "sent"
+    ? `We refunded ${now}${amount}, to the card you paid with. It can take several days to show on your statement.${before}`
+    : `We will refund ${now}${amount}.${before}`;
 }
 
 /** Stripe waits for the yard's answer until a deadline; without one the dispute is lost. */

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Rental } from "./schema";
-import { adjustmentStatus, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, refundDue, returnedCents, unpaidByRefund } from "./refund-rules";
+import { adjustmentStatus, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, leftToRefund, refundDue, refundSentence, returnedCents, unpaidByRefund } from "./refund-rules";
 
 const rental = (over: Partial<Rental> = {}) => ({
   status: "active", depositPaid: true, depositAmount: 139000, firstPaymentAmount: 303000,
@@ -56,4 +56,22 @@ test("dispute states", () => {
   assert.deepEqual(["won", "lost", "warning_closed", "under_review"].map(disputeIsOver), [true, true, true, false]);
   assert.equal(adjustmentStatus({ kind: "dispute", status: "needs_response" }), "answer needed");
   assert.equal(adjustmentStatus({ kind: "refund", status: "succeeded" }), "refunded");
+});
+
+test("money a lost dispute returned is not refunded again", () => {
+  const row = (kind: string, status: string, amount: number) => ({ kind, status, amount });
+  assert.equal(leftToRefund(278000, 0, []), 278000);
+  assert.equal(leftToRefund(278000, 0, [row("dispute", "lost", 278000)]), 0);
+  assert.equal(leftToRefund(278000, 0, [row("dispute", "won", 278000)]), 278000);
+  assert.equal(leftToRefund(278000, 100000, [row("refund", "succeeded", 100000), row("dispute", "lost", 50000)]), 128000, "Stripe's own refunds count once");
+  assert.equal(leftToRefund(278000, 278000, [row("dispute", "lost", 278000)]), 0, "never negative");
+});
+
+test("the renter is promised only what is still to come", () => {
+  const all = "everything you paid";
+  assert.equal(refundSentence({ state: "by_hand", amount: 278000 }, all), "We will refund everything you paid, $2,780.");
+  assert.match(refundSentence({ state: "sent", amount: 278000, already: 0 }, all), /^We refunded everything you paid, \$2,780, to the card/);
+  assert.equal(refundSentence({ state: "returned", amount: 278000 }, all), "Everything you paid, $2,780, has already gone back to you, so there is nothing more to refund.");
+  assert.equal(refundSentence({ state: "by_hand", amount: 178000, already: 100000 }, all), "We will refund the rest, $1,780. $1,000 of everything you paid had already gone back to you.");
+  assert.equal(refundSentence({ state: "by_hand", amount: null }, all), "We will refund everything you paid.");
 });

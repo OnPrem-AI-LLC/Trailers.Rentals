@@ -7,7 +7,7 @@ import { invitePath } from "@shared/account-rules";
 import { docLabel, docList, missingDocs, requiredDocs } from "@shared/documents";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, FIRST_PERIOD_RULE, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
 import { LATE_FEE_RULE, RESERVE_CREDIT_LABEL, RESERVE_RULE, SERVICE_PLAN, firstPaymentDueCents, firstPaymentLines, formatCents, refundRule, reserveCreditCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
-import type { RefundResult } from "./refunds";
+import { refundSentence, type RefundResult } from "@shared/refund-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { renderLetter, type Block, type Letter, type Row } from "./email-letter";
 import { makeUnsubscribeToken } from "./unsubscribe";
@@ -973,17 +973,11 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
   billingStopped: boolean;
   trailerOut: boolean;
   deposit: { amount: number | null } | null;
-  /** Set when the trailer was never picked up: everything paid goes back. "sent": it is on its way already. */
+  /** Set when the trailer was never picked up: everything paid goes back. */
   fullRefund: RefundResult | null;
   /** The reserve fee of a rental that was never picked up, and its refund when we are the ones cancelling. */
   reserveFee: { amount: number; refund: RefundResult | null } | null;
 }): Promise<void> {
-  const refundLine = (r: RefundResult, what: string) => {
-    const amount = r.amount != null ? `, ${formatCents(r.amount)}` : "";
-    return r.state === "sent"
-      ? `We refunded ${what}${amount}, to the card you paid with. It can take several days to show on your statement.`
-      : `We will refund ${what}${amount}.`;
-  };
   const deposit = data.deposit && (data.deposit.amount != null ? `your security deposit of ${formatCents(data.deposit.amount)}` : "your security deposit");
   await sendToRenter(data.renterEmail, "Your Deluxe Logistics rental has been cancelled", {
     title: "Your Rental Has Been Cancelled",
@@ -993,10 +987,10 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
       data.billingStopped && "Monthly billing has stopped. You will not be charged again for this rental's monthly rent.",
       data.trailerOut && `Please return the trailer to our yard: ${YARD_LINE}`,
       data.fullRefund
-        ? refundLine(data.fullRefund, data.reserveFee ? "everything you paid except the reserve fee" : "everything you paid")
+        ? refundSentence(data.fullRefund, data.reserveFee ? "everything you paid except the reserve fee" : "everything you paid")
         : deposit && `We will handle ${deposit} as described in your rental agreement${data.trailerOut ? ", once the trailer is back and inspected" : ""}. Rent already paid is not refundable.`,
       !!data.reserveFee && (data.reserveFee.refund
-        ? refundLine(data.reserveFee.refund, "the reserve fee")
+        ? refundSentence(data.reserveFee.refund, "the reserve fee")
         : `The reserve fee of ${formatCents(data.reserveFee.amount)} is not refunded.`),
     ],
   }, rentalMeta("rental_cancelled", data));
