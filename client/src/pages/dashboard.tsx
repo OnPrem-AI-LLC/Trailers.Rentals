@@ -21,16 +21,18 @@ import {
   Building2, Phone, Mail, Hash, Loader2, MessageSquare, ChevronDown, ChevronUp, Send,
   Receipt, Download, ClipboardList, MapPin, Calendar,
 } from "lucide-react";
+import RenterProgressCard, { NextActionButton } from "@/components/renter-progress-card";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial, renewalTerms } from "@shared/renewal";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
 import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
+import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
+import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface ApplicationTrailer {
-  id: string; vin: string; type: string; make: string | null; model: string | null;
-  year: string | null; priceMonthly: number | null; location: string | null; primaryPhoto: string | null;
+  id: string; name: string; vin: string; priceMonthly: number | null; location: string | null; primaryPhoto: string | null;
 }
 
 interface ApplicationNote {
@@ -45,6 +47,7 @@ interface DashboardApplication {
   id: string; trailerId: string; companyName: string; ownerName: string;
   email: string; dotNumber: string; mcNumber: string | null; phone: string;
   intendedUse: string; status: string; adminNotes: string | null;
+  servicePlan: boolean; replyPath: string | null; archivedAt: string | null;
   createdAt: string;
   trailer: ApplicationTrailer | null;
   notes: ApplicationNote[];
@@ -55,6 +58,8 @@ interface DashboardApplication {
 type DashboardRental = Omit<Rental, "subscriptionEndsAt" | "subscriptionCancelRequestedAt"> & {
   subscriptionEndsAt?: string | null;
   subscriptionCancelRequestedAt?: string | null;
+  trailerName: string;
+  hasEngineHours: boolean;
 };
 
 interface DashboardData {
@@ -67,17 +72,11 @@ interface DashboardData {
 }
 
 const DOC_TYPES = [
-  { key: "coi", label: "Certificate of Insurance (COI)", icon: Shield, required: true },
-  { key: "certificate_of_authority", label: "Certificate of Authority", icon: FileCheck, required: true },
-  { key: "drivers_license", label: "Driver's License", icon: CreditCard, required: false },
-] as const;
-
-const DOC_TYPE_LABELS: Record<string, string> = {
-  coi: "Certificate of Insurance",
-  certificate_of_authority: "Certificate of Authority",
-  drivers_license: "Driver's License",
-  agreement: "Rental Agreement",
-};
+  { key: "coi", icon: Shield },
+  { key: "certificate_of_authority", icon: FileCheck },
+  { key: "drivers_license", icon: CreditCard },
+];
+const isRequired = (type: string) => (REQUIRED_DOCS as readonly string[]).includes(type);
 
 const RENTAL_STATUS_LABELS: Record<string, { label: string; color: string }> = {
   pending_agreement: { label: "Pending Agreement", color: "text-yellow-400 bg-yellow-950 border-yellow-800" },
@@ -93,11 +92,6 @@ const APP_STATUS: Record<string, { label: string; color: string; icon: React.Rea
   needs_info: { label: "Info Needed",     color: "text-blue-400 bg-blue-950 border-blue-800",       icon: <AlertCircle className="w-3 h-3" /> },
   approved:   { label: "Approved",        color: "text-green-400 bg-green-950 border-green-800",    icon: <CheckCircle className="w-3 h-3" /> },
   rejected:   { label: "Not Approved",    color: "text-red-400 bg-red-950 border-red-800",          icon: <AlertCircle className="w-3 h-3" /> },
-};
-
-const TRAILER_TYPE_LABELS: Record<string, string> = {
-  dry_van: "Dry Van", reefer: "Reefer", flatbed: "Flatbed",
-  chassis: "Chassis", specialized: "Specialized",
 };
 
 function RentalMessageThread({ rentalId, currentUserId }: { rentalId: string; currentUserId: string }) {
@@ -284,7 +278,20 @@ function RentalInvoiceHistory({ rentalId }: { rentalId: string }) {
   );
 }
 
-function ApplicationCard({ app, currentUserId }: { app: DashboardApplication; currentUserId: string }) {
+function planNote(cents: number): string {
+  return cents > 0 ? ` + ${formatCents(cents)} ${SERVICE_PLAN.name}` : "";
+}
+
+function ApplicationCard({ app, state, rental, currentUserId, onSubmitDocuments, submitting }: {
+  app: DashboardApplication;
+  state: RenterState;
+  /** The rental that came of this application, if there is one. */
+  rental: DashboardRental | undefined;
+  currentUserId: string;
+  onSubmitDocuments: () => void;
+  submitting: boolean;
+}) {
+  const next = rental ? rentalStage(rental) : applicationStage(app, state);
   const [notesOpen, setNotesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const status = APP_STATUS[app.status] ?? { label: app.status, color: "text-muted-foreground bg-muted border-border", icon: null };
@@ -321,7 +328,7 @@ function ApplicationCard({ app, currentUserId }: { app: DashboardApplication; cu
           )}
           <div className="min-w-0 text-sm">
             <div className="font-semibold">
-              {[t.year, t.make, t.model].filter(Boolean).join(" ") || TRAILER_TYPE_LABELS[t.type] || t.type}
+              {t.name}
             </div>
             <div className="text-xs text-muted-foreground font-mono mt-0.5">VIN: {t.vin}</div>
             {t.location && (
@@ -329,9 +336,14 @@ function ApplicationCard({ app, currentUserId }: { app: DashboardApplication; cu
                 <MapPin className="w-3 h-3" />{t.location}
               </div>
             )}
-            {t.priceMonthly != null && (
+            {rental ? (
               <div className="text-xs font-semibold text-primary mt-1">
-                ${(t.priceMonthly / 100).toLocaleString()}/month
+                Your rate: {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
+                {rental.trailerId !== app.trailerId && <span className="block font-normal text-muted-foreground mt-0.5">Your rental is for the {rental.trailerName}.</span>}
+              </div>
+            ) : t.priceMonthly != null && (
+              <div className="text-xs font-semibold text-primary mt-1">
+                List price: {formatCents(t.priceMonthly)}{app.servicePlan ? planNote(SERVICE_PLAN.monthlyCents) : ""}/month
               </div>
             )}
           </div>
@@ -347,12 +359,14 @@ function ApplicationCard({ app, currentUserId }: { app: DashboardApplication; cu
       )}
       {app.status === "needs_info" && (
         <div className="bg-blue-950/30 border border-blue-800/50 rounded-lg px-3 py-2 mb-3 text-xs text-blue-300">
-          Additional information is required. Check the correspondence below for details.
+          {next.text} {app.replyPath ? "The correspondence below has the details." : "We have your answer."}
+          {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
         </div>
       )}
       {app.status === "approved" && (
         <div className="bg-green-950/30 border border-green-800/50 rounded-lg px-3 py-2 mb-3 text-xs text-green-300">
-          Your application has been approved. Check your rentals above for next steps.
+          {next.text}
+          {next.action && <div className="mt-2"><NextActionButton small action={next.action} onSubmitDocuments={onSubmitDocuments} submitting={submitting} /></div>}
         </div>
       )}
 
@@ -683,9 +697,9 @@ export default function Dashboard() {
     mutationFn: () => apiRequest("POST", "/api/documents/submit"),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
-      toast({ title: "Documents submitted", description: "Our team will review them and follow up by email." });
+      toast({ title: "Documents submitted", description: "We will review them and email you your rental agreement to sign." });
     },
-    onError: (e: unknown) => toast({ title: "Could not submit", description: e instanceof Error ? e.message : "Unknown error", variant: "destructive" }),
+    onError: (e: unknown) => toast({ title: "Could not submit", description: serverMessage(e, "Please try again."), variant: "destructive" }),
   });
 
   const resendVerificationMut = useMutation({
@@ -695,6 +709,10 @@ export default function Dashboard() {
   });
 
   async function handleUpload(type: string, file: File) {
+    if (file.size > DOC_MAX_BYTES) {
+      toast({ title: "File too large", description: "The maximum is 20MB.", variant: "destructive" });
+      return;
+    }
     setUploadingType(type);
     try {
       const form = new FormData();
@@ -737,14 +755,15 @@ export default function Dashboard() {
     return acc;
   }, {});
 
-  const pendingActions: string[] = [];
-  if (!docsByType["coi"]?.length) pendingActions.push("Upload Certificate of Insurance");
-  if (!docsByType["certificate_of_authority"]?.length) pendingActions.push("Upload Certificate of Authority");
-  rentals.forEach(r => {
-    if (r.status === "pending_agreement") pendingActions.push("Sign rental agreement");
-    if (needsNewSignature(r)) pendingActions.push("Sign your updated rental agreement");
-    if (r.status === "pending_payment") pendingActions.push("Make your first payment");
-  });
+  const missing = missingDocs(docs.map(d => d.type));
+  const renterState: RenterState = {
+    hasCompany: !!company,
+    docsStatus: company?.docsStatus ?? "not_submitted",
+    docTypes: docs.map(d => d.type),
+    applications: applications.filter(a => !a.archivedAt),
+    rentals,
+  };
+  const documentActions = { onSubmitDocuments: () => submitDocsMut.mutate(), submitting: submitDocsMut.isPending };
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -781,22 +800,7 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Pending actions banner */}
-        {dashData?.emailVerified && pendingActions.length > 0 && (
-          <div className="bg-yellow-950/40 border border-yellow-800 rounded-xl p-4 mb-6">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-yellow-300 text-sm mb-1">Action Required</p>
-                <ul className="space-y-0.5">
-                  {pendingActions.map(a => (
-                    <li key={a} className="text-sm text-yellow-200">• {a}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        )}
+        {dashData?.emailVerified && <RenterProgressCard progress={renterProgress(renterState)} {...documentActions} />}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left column */}
@@ -859,7 +863,7 @@ export default function Dashboard() {
                 ) : (
                   <div className="space-y-4">
                     {applications.map(app => (
-                      <ApplicationCard key={app.id} app={app} currentUserId={user.id} />
+                      <ApplicationCard key={app.id} app={app} state={renterState} rental={rentalOf(app.id, rentals)} currentUserId={user.id} {...documentActions} />
                     ))}
                   </div>
                 )}
@@ -890,16 +894,16 @@ export default function Dashboard() {
                   {rentals.map((rental) => {
                     const statusInfo = RENTAL_STATUS_LABELS[rental.status] ?? { label: rental.status, color: "text-muted-foreground bg-muted border-border" };
                     return (
-                      <div key={rental.id} className="bg-card border border-border rounded-xl p-5">
+                      <div key={rental.id} id={rentalAnchor(rental.id)} className="bg-card border border-border rounded-xl p-5 scroll-mt-24">
                         <div className="flex items-center justify-between mb-3">
                           <div className="flex items-center gap-3">
                             <Truck className="w-5 h-5 text-primary" />
                             <div>
-                              <div className="font-semibold">Rental #{rental.id.slice(-8).toUpperCase()}</div>
+                              <div className="font-semibold">{rental.trailerName}</div>
                               <div className="text-sm text-muted-foreground">
-                                ${(rental.monthlyRate / 100).toLocaleString()}/month
-                                {servicePlanCents(rental) > 0 ? ` + ${formatCents(servicePlanCents(rental))} ${SERVICE_PLAN.name.toLowerCase()}` : ""}
+                                {formatCents(rental.monthlyRate)}{planNote(servicePlanCents(rental))}/month
                               </div>
+                              <div className="text-xs text-muted-foreground">Rental #{rental.id.slice(-8).toUpperCase()}</div>
                             </div>
                           </div>
                           <Badge className={`text-xs border ${statusInfo.color}`}>
@@ -921,7 +925,7 @@ export default function Dashboard() {
                               <CircleDollarSign className="w-4 h-4" /> Make First Payment
                             </Button>
                           )}
-                          {(rental.status === "active" || rental.status === "active_in_use") && (
+                          {rental.hasEngineHours && (rental.status === "active" || rental.status === "active_in_use") && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -959,8 +963,8 @@ export default function Dashboard() {
           {/* Right column */}
           <div className="space-y-5">
 
-            {/* Document checklist */}
-            <div className="bg-card border border-border rounded-xl p-5">
+            {/* Document checklist. Uploads need a company, which approval creates. */}
+            {(dataLoading || company) && <div id={DOCUMENTS_ANCHOR} className="bg-card border border-border rounded-xl p-5 scroll-mt-24">
               <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Required Documents</h2>
               {dataLoading ? (
                 <div className="space-y-3">
@@ -970,7 +974,7 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {DOC_TYPES.map(({ key, label, icon: Icon, required }) => {
+                  {DOC_TYPES.map(({ key, icon: Icon }) => {
                     const uploaded = docsByType[key] ?? [];
                     const hasDoc = uploaded.length > 0;
                     return (
@@ -983,8 +987,8 @@ export default function Dashboard() {
                               <Icon className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                             )}
                             <div>
-                              <span className="text-sm font-medium">{label}</span>
-                              {required && !hasDoc && (
+                              <span className="text-sm font-medium">{DOC_LABELS[key]}</span>
+                              {isRequired(key) && !hasDoc && (
                                 <span className="text-xs text-red-400 ml-1">*required</span>
                               )}
                             </div>
@@ -992,7 +996,7 @@ export default function Dashboard() {
                           <input
                             ref={el => { fileRefs.current[key] = el; }}
                             type="file"
-                            accept=".pdf,.jpg,.jpeg,.png"
+                            accept={DOC_ACCEPT}
                             className="hidden"
                             onChange={e => {
                               const file = e.target.files?.[0];
@@ -1008,7 +1012,7 @@ export default function Dashboard() {
                             onClick={() => fileRefs.current[key]?.click()}
                           >
                             <Upload className="w-3 h-3" />
-                            {uploadingType === key ? "Uploading…" : hasDoc ? "Replace" : "Upload"}
+                            {uploadingType === key ? "Uploading…" : hasDoc ? "Add another" : "Upload"}
                           </Button>
                         </div>
                         {/* Uploaded file list */}
@@ -1039,13 +1043,12 @@ export default function Dashboard() {
 
               {/* Submit for review */}
               {!dataLoading && (() => {
-                const hasRequired = (docsByType["coi"]?.length ?? 0) > 0 && (docsByType["certificate_of_authority"]?.length ?? 0) > 0;
                 const status = company?.docsStatus ?? "not_submitted";
                 if (status === "submitted") {
                   return (
                     <div className="mt-4 rounded-lg border border-blue-800 bg-blue-950/20 p-3 text-sm text-blue-300 flex items-center gap-2">
                       <CheckCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>Submitted for review. We'll follow up by email. Upload a new file to make changes and re-submit.</span>
+                      <span>Submitted for review. The next email from us is your rental agreement to sign. To change a document, upload a new file and submit again.</span>
                     </div>
                   );
                 }
@@ -1061,20 +1064,20 @@ export default function Dashboard() {
                   <div className="mt-4">
                     <Button
                       className="w-full"
-                      disabled={!hasRequired || submitDocsMut.isPending}
+                      disabled={missing.length > 0 || submitDocsMut.isPending}
                       onClick={() => submitDocsMut.mutate()}
                     >
                       {submitDocsMut.isPending ? "Submitting…" : "Submit Documents for Review"}
                     </Button>
-                    {!hasRequired && (
+                    {missing.length > 0 && (
                       <p className="text-xs text-muted-foreground mt-2 text-center">
-                        Upload your Certificate of Insurance and Certificate of Authority to submit.
+                        Upload your {docList(missing)} to submit.
                       </p>
                     )}
                   </div>
                 );
               })()}
-            </div>
+            </div>}
 
             {/* All other uploaded docs */}
             {docs.filter(d => !DOC_TYPES.some(t => t.key === d.type)).length > 0 && (
@@ -1085,7 +1088,7 @@ export default function Dashboard() {
                     <div key={doc.id} className="flex items-center gap-2 text-sm">
                       <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs text-muted-foreground">{DOC_TYPE_LABELS[doc.type] ?? doc.type}</p>
+                        <p className="text-xs text-muted-foreground">{docLabel(doc.type)}</p>
                         <a href={doc.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-primary hover:underline truncate">
                           <ExternalLink className="w-3 h-3" />
                           <span className="truncate">{doc.fileName}</span>

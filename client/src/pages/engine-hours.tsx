@@ -16,12 +16,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { Gauge, Clock, CheckCircle, ArrowLeft } from "lucide-react";
 import type { EngineHourEntry, Rental } from "@shared/schema";
-import { formatTypeLabel } from "@/lib/trailer-utils";
+import { hasEngineHours } from "@shared/trailer-format";
 
-interface TrailerInfo { vin: string; type: string; engineHourRate: number | null; }
+interface TrailerInfo { name: string; vin: string; type: string; engineHourRate: number | null; }
 interface RentalWithTrailer { rental: Rental; trailer: TrailerInfo | null; }
 
 const submitSchema = z.object({
@@ -67,10 +67,6 @@ export default function EngineHoursPage() {
   const submitMut = useMutation({
     mutationFn: async (values: SubmitForm) => {
       const res = await apiRequest("POST", `/api/rentals/${rentalId}/engine-hours`, values);
-      if (!res.ok) {
-        const err = await res.json() as { message: string };
-        throw new Error(err.message);
-      }
       return res.json();
     },
     onSuccess: () => {
@@ -78,7 +74,7 @@ export default function EngineHoursPage() {
       form.reset({ currentReading: undefined as unknown as number, notes: "" });
       toast({ title: "Reading submitted!", description: "Your engine hour reading has been logged." });
     },
-    onError: (err: Error) => toast({ title: "Submission failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Submission failed", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   if (authLoading) {
@@ -91,8 +87,22 @@ export default function EngineHoursPage() {
 
   if (!user) { navigate(loginPath()); return null; }
 
-  const { rental, trailer } = data ?? {};
-  const rate = trailer?.engineHourRate;
+  const { trailer } = data ?? {};
+  const rate = trailer?.engineHourRate || null;
+
+  if (trailer && !hasEngineHours(trailer)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-background">
+        <Header />
+        <main className="flex-1 max-w-2xl mx-auto w-full px-4 py-16 text-center">
+          <h1 className="text-2xl font-black mb-2">No engine hours to log</h1>
+          <p className="text-muted-foreground mb-6">Your {trailer.name} has no reefer unit, so there is nothing to read.</p>
+          <Button variant="outline" onClick={() => navigate("/dashboard")}>Back to Dashboard</Button>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
 
   const watchedReading = form.watch("currentReading");
   const previewHoursUsed = (watchedReading != null && latest?.currentReading != null)
@@ -118,7 +128,7 @@ export default function EngineHoursPage() {
           <div>
             <h1 className="text-2xl font-black">Engine Hours</h1>
             <p className="text-sm text-muted-foreground">
-              {trailer ? `${formatTypeLabel(trailer.type)} — VIN ${trailer.vin}` : "Loading…"}
+              {trailer ? `${trailer.name}, VIN ${trailer.vin}` : "Loading…"}
             </p>
           </div>
         </div>

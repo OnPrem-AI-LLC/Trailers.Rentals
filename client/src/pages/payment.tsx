@@ -17,7 +17,6 @@ import {
   useStripe,
   useElements,
 } from "@stripe/react-stripe-js";
-import type { Rental } from "@shared/schema";
 import { RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
 import { firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
 import FirstPaymentLines from "@/components/first-payment-lines";
@@ -29,7 +28,16 @@ import FirstPaymentLines from "@/components/first-payment-lines";
 interface IntentData {
   clientSecret: string;
   amount: number;
+  monthlyRate: number;
+  servicePlanMonthly: number;
+}
+
+// GET /api/rentals/:id/payment-status
+interface PaymentStatus {
   trailerLabel: string;
+  engineHoursIncluded: boolean;
+  status: string;
+  depositPaid: boolean;
   monthlyRate: number;
   servicePlanMonthly: number;
 }
@@ -82,12 +90,12 @@ function RenewalConsentBox({
   );
 }
 
-function PaymentSummary({ rental }: { rental: PricedRental }) {
+function PaymentSummary({ rental, hoursIncluded }: { rental: PricedRental; hoursIncluded: boolean }) {
   return (
     <div className="bg-secondary/40 border border-border rounded-xl p-4 space-y-3">
       <FirstPaymentLines rental={rental} totalLabel="Total due today" />
       <p className="text-xs text-muted-foreground">
-        Only the security deposit is refundable, on return of the trailer in satisfactory condition. No mileage fees.
+        Only the security deposit is refundable, on return of the trailer in satisfactory condition. No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
       </p>
     </div>
   );
@@ -126,12 +134,14 @@ function TrustLine() {
 // until then the same layout is shown with the card slot explained and the
 // Pay button disabled.
 function PreConsentForm({
+  hoursIncluded,
   monthlyRate,
   servicePlanMonthly,
   agreed,
   onAgreedChange,
   preparing,
 }: {
+  hoursIncluded: boolean;
   monthlyRate: number;
   servicePlanMonthly: number;
   agreed: boolean;
@@ -141,7 +151,7 @@ function PreConsentForm({
   const priced = { monthlyRate, servicePlanMonthly };
   return (
     <form onSubmit={e => e.preventDefault()} className="space-y-6">
-      <PaymentSummary rental={priced} />
+      <PaymentSummary rental={priced} hoursIncluded={hoursIncluded} />
 
       <div className="bg-background border border-border rounded-xl p-4">
         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Card Details</p>
@@ -166,12 +176,14 @@ function PreConsentForm({
 
 function CheckoutForm({
   rentalId,
+  hoursIncluded,
   intentData,
   agreed,
   onAgreedChange,
   onDone,
 }: {
   rentalId: string;
+  hoursIncluded: boolean;
   intentData: IntentData;
   agreed: boolean;
   onAgreedChange: (agreed: boolean) => void;
@@ -226,7 +238,7 @@ function CheckoutForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <PaymentSummary rental={intentData} />
+      <PaymentSummary rental={intentData} hoursIncluded={hoursIncluded} />
 
       {/* Stripe card element */}
       <div className="bg-background border border-border rounded-xl p-4">
@@ -294,12 +306,12 @@ export default function PaymentPage() {
   });
 
   // Load rental info
-  const { data: rental } = useQuery<Rental>({
+  const { data: rental } = useQuery<PaymentStatus>({
     queryKey: ["/api/rentals", rentalId, "payment-status"],
     queryFn: async () => {
       const res = await fetch(`/api/rentals/${rentalId}/payment-status`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load rental");
-      return res.json() as Promise<Rental>;
+      return res.json() as Promise<PaymentStatus>;
     },
     enabled: !!user && !!rentalId,
   });
@@ -323,7 +335,7 @@ export default function PaymentPage() {
       return;
     }
     if (rental && rental.status !== "pending_payment") {
-      setIntentError(`Rental is not awaiting payment (status: ${rental.status})`);
+      setIntentError(`This rental is not waiting for its first payment. Your dashboard shows the next step.`);
       return;
     }
     if (!rental) return; // wait until rental data loads before creating PI
@@ -419,7 +431,7 @@ export default function PaymentPage() {
                 <span className="text-sm font-bold uppercase tracking-wider text-primary">First Payment</span>
               </div>
               <h1 className="text-3xl font-black tracking-tight">
-                {intentData ? intentData.trailerLabel : "Trailer Rental"}
+                {rental?.trailerLabel ?? "Trailer Rental"}
               </h1>
               <p className="text-muted-foreground text-sm mt-1">
                 First month's rent and a refundable deposit, due before pickup
@@ -461,6 +473,7 @@ export default function PaymentPage() {
               </div>
             ) : !intentData ? (
               <PreConsentForm
+                hoursIncluded={rental.engineHoursIncluded}
                 monthlyRate={monthlyRate}
                 servicePlanMonthly={servicePlanMonthly}
                 agreed={agreed}
@@ -487,6 +500,7 @@ export default function PaymentPage() {
               >
                 <CheckoutForm
                   rentalId={rentalId!}
+                  hoursIncluded={rental.engineHoursIncluded}
                   intentData={intentData}
                   agreed={agreed}
                   onAgreedChange={setAgreed}

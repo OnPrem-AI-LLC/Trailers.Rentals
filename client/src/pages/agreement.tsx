@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import type { Rental, Company } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
-import { SERVICE_PLAN, agreementPaymentTerms, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { SERVICE_PLAN, agreementPaymentTerms, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary, servicePlanWork } from "@shared/pricing";
+import { engineHoursIncluded, formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
 import { canBeSigned, needsNewSignature } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
@@ -28,6 +29,7 @@ interface TrailerInfo {
   make: string | null;
   model: string | null;
   year: string | null;
+  unitNumber: string | null;
   priceMonthly: number;
   engineHourRate?: number | null;
   description: string | null;
@@ -40,14 +42,6 @@ interface AgreementData {
 }
 
 type SignMode = "draw" | "type";
-
-const TRAILER_TYPE_LABELS: Record<string, string> = {
-  reefer: "Refrigerated (Reefer) Trailer",
-  dry_van: "Dry Van Trailer",
-  flatbed: "Flatbed Trailer",
-  chassis: "Chassis",
-  specialized: "Specialized Trailer",
-};
 
 // ── Canvas Signature Pad ─────────────────────────────────────────────────────
 function SignatureCanvas({ onChange }: { onChange: (dataUrl: string | null) => void }) {
@@ -286,7 +280,7 @@ export default function AgreementPage() {
   const awaitingPayment = (signed && rental.status === "pending_agreement") || (rental.status === "pending_payment" && !rental.depositPaid);
   const planCents = servicePlanCents(rental);
   const totalMonthly = monthlyTotalCents(rental);
-  const hoursIncluded = trailer?.type === "reefer" && !trailer.engineHourRate;
+  const hoursIncluded = engineHoursIncluded(trailer);
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 
   // Success / already signed state
@@ -363,7 +357,8 @@ export default function AgreementPage() {
             </div>
             <div>
               <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Equipment</p>
-              <p className="font-semibold text-sm capitalize">{trailer?.type?.replace(/_/g, " ") ?? "—"} · {trailer?.vin ?? "N/A"}</p>
+              <p className="font-semibold text-sm">{formatUnitLabel(trailer)}</p>
+              <p className="text-xs text-muted-foreground font-mono">VIN {trailer?.vin ?? "N/A"}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -385,7 +380,8 @@ export default function AgreementPage() {
             <div className="flex items-center justify-between flex-wrap gap-4">
               <div>
                 <p className="font-black text-lg tracking-tight">{COMPANY.name.toUpperCase()}</p>
-                <p className="text-sm text-muted-foreground">{COMPANY.fullAddress}</p>
+                <p className="text-sm text-muted-foreground">Mailing address: {COMPANY.fullAddress}</p>
+                <p className="text-sm text-muted-foreground">Pickup and return yard: {YARD.fullAddress}, {YARD.landmark}</p>
                 <p className="text-sm text-muted-foreground">{COMPANY.email}</p>
               </div>
               <div className="text-right">
@@ -405,8 +401,8 @@ export default function AgreementPage() {
               <div>
                 <p className="font-bold mb-1">LESSOR (Owner)</p>
                 <p>{COMPANY.name}</p>
-                <p className="text-muted-foreground">{COMPANY.address}</p>
-                <p className="text-muted-foreground">{COMPANY.city}, {COMPANY.state} {COMPANY.zip}</p>
+                <p className="text-muted-foreground">Mailing address: {COMPANY.fullAddress}</p>
+                <p className="text-muted-foreground">Yard: {YARD.fullAddress}, {YARD.landmark}</p>
               </div>
               <div>
                 <p className="font-bold mb-1">LESSEE (Renter)</p>
@@ -425,7 +421,7 @@ export default function AgreementPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Truck className="w-3 h-3" />Type</p>
-                <p className="font-semibold">{TRAILER_TYPE_LABELS[trailer?.type ?? ""] ?? trailer?.type ?? "N/A"}</p>
+                <p className="font-semibold">{trailer ? formatTypeLabel(trailer.type) : "N/A"}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Hash className="w-3 h-3" />VIN</p>
@@ -435,6 +431,12 @@ export default function AgreementPage() {
                 <div>
                   <p className="text-xs text-muted-foreground mb-1">Make / Model</p>
                   <p className="font-semibold">{trailer.make} {trailer.model ?? ""}</p>
+                </div>
+              )}
+              {trailer?.unitNumber && (
+                <div>
+                  <p className="text-xs text-muted-foreground mb-1">Unit</p>
+                  <p className="font-semibold">{trailer.unitNumber}</p>
                 </div>
               )}
               {trailer?.year && (
@@ -455,6 +457,7 @@ export default function AgreementPage() {
                 <div>
                   <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Wrench className="w-3 h-3" />{SERVICE_PLAN.name}</p>
                   <p className="font-semibold">{formatCents(planCents)}/month · {formatCents(totalMonthly)} total</p>
+                  <p className="text-xs text-muted-foreground">{servicePlanSummary(trailer?.type)}</p>
                 </div>
               )}
             </div>
@@ -494,7 +497,7 @@ export default function AgreementPage() {
             <div>
               <p className="font-semibold mb-1">5. CARE &amp; MAINTENANCE</p>
               {planCents > 0 ? (
-                <p>Under the {SERVICE_PLAN.name}, for the monthly fee stated above, Lessor provides regular maintenance for normal wear: tires, brakes and reefer engine oil changes. Lessee shall keep the equipment in good working order, perform daily pre-trip inspections, make no alterations without written consent, and notify Lessor of any damage or mechanical issue within 24 hours. Damage from accidents, road hazards or misuse is repaired at Lessee's cost.</p>
+                <p>Under the {SERVICE_PLAN.name}, for the monthly fee stated above, Lessor provides regular maintenance for normal wear: {servicePlanWork(trailer?.type)}. Lessee shall keep the equipment in good working order, perform daily pre-trip inspections, make no alterations without written consent, and notify Lessor of any damage or mechanical issue within 24 hours. Damage from accidents, road hazards or misuse is repaired at Lessee's cost.</p>
               ) : (
                 <p>Lessee shall maintain the equipment in good working order and shall not make alterations without written consent. Lessee is responsible for routine maintenance and shall promptly notify Lessor of any damage or mechanical issues within 24 hours.</p>
               )}
@@ -505,7 +508,7 @@ export default function AgreementPage() {
             </div>
             <div>
               <p className="font-semibold mb-1">7. RETURN OF EQUIPMENT</p>
-              <p>Upon termination, Lessee shall return equipment to Lessor's location in the same condition received, normal wear and tear excepted. Lessee is responsible for all repair costs beyond normal wear and tear.</p>
+              <p>Upon termination, Lessee shall return equipment to Lessor's yard at {YARD.fullAddress}, {YARD.landmark}, in the same condition received, normal wear and tear excepted. Lessee is responsible for all repair costs beyond normal wear and tear.</p>
             </div>
             <div>
               <p className="font-semibold mb-1">8. INDEMNIFICATION</p>
@@ -675,7 +678,7 @@ export default function AgreementPage() {
             {signMut.isPending ? (
               <><Loader2 className="w-5 h-5 animate-spin" /> Submitting Signature…</>
             ) : signMut.isSuccess ? (
-              <><CheckCircle className="w-5 h-5" /> Signed — Redirecting to Dashboard…</>
+              <><CheckCircle className="w-5 h-5" /> Signed</>
             ) : (
               <><CheckCircle className="w-5 h-5" /> Sign Agreement &amp; Submit</>
             )}
