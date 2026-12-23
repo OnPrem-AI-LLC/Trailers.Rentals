@@ -6,7 +6,7 @@
  * proof of consent. Change the wording and bump the version together: the
  * version is what gets stored.
  */
-export const RENEWAL_TERMS_VERSION = "2026-11-05";
+export const RENEWAL_TERMS_VERSION = "2026-12-22";
 
 /**
  * The cancellation policy, reconciled with the signed rental agreement
@@ -25,6 +25,51 @@ export const CANCELLATION_POLICY =
 /** Days of notice the agreement requires; the server uses the same number. */
 export const CANCELLATION_NOTICE_DAYS = 30;
 
+// ── When the monthly subscription first charges ────────────────────────────
+
+/** Days covered by the first payment, counted from the day it was made (rentals.start_date). */
+export const FIRST_PERIOD_DAYS = 30;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When the first payment runs out and the first monthly charge falls due. */
+export function firstRenewalAt(startDate: Date | string): Date {
+  return new Date(new Date(startDate).getTime() + FIRST_PERIOD_DAYS * DAY_MS);
+}
+
+/**
+ * The trial end for a subscription created through the API: the end of the
+ * period already paid for, or null (bill now) once that has passed. Depends
+ * on the start date alone while it is in the future, so concurrent callers
+ * send Stripe identical parameters.
+ */
+export function subscriptionTrialEnd(startDate: Date | string | null | undefined, now: Date = new Date()): Date | null {
+  if (!startDate) return null;
+  const end = firstRenewalAt(startDate);
+  // An hour of margin: Stripe rejects a trial_end that is not in the future.
+  return end.getTime() > now.getTime() + 60 * 60 * 1000 ? end : null;
+}
+
+export type CheckoutTrial =
+  | { kind: "until"; firstChargeAt: Date }
+  | { kind: "days"; days: number; firstChargeAt: Date }
+  | { kind: "none" };
+
+/**
+ * The same for Stripe Checkout, which refuses a trial_end less than 48 hours
+ * away. Inside that window the trial is whole days, rounded up: the renter
+ * may get part of a day free but is never charged twice for one day.
+ */
+export function checkoutTrial(startDate: Date | string | null | undefined, now: Date = new Date()): CheckoutTrial {
+  if (!startDate) return { kind: "none" };
+  const end = firstRenewalAt(startDate);
+  const left = end.getTime() - now.getTime();
+  if (left <= 0) return { kind: "none" };
+  if (left > 49 * 60 * 60 * 1000) return { kind: "until", firstChargeAt: end };
+  const days = Math.ceil(left / DAY_MS);
+  return { kind: "days", days, firstChargeAt: new Date(now.getTime() + days * DAY_MS) };
+}
+
 export function formatMonthly(monthlyRateCents: number): string {
   return `$${(monthlyRateCents / 100).toLocaleString("en-US")}`;
 }
@@ -37,7 +82,8 @@ export function renewalTerms(monthlyRateCents: number, servicePlanCents = 0): st
     ? ` (${formatMonthly(monthlyRateCents)} rent plus ${formatMonthly(servicePlanCents)} Service Plan)`
     : "";
   return (
-    `Monthly billing renews automatically on the same day each month at ${total}${breakdown} ` +
+    `Your first payment covers the first ${FIRST_PERIOD_DAYS} days. After that, monthly billing renews ` +
+    `automatically on the same day each month at ${total}${breakdown} ` +
     `until you cancel. ${CANCELLATION_POLICY}`
   );
 }

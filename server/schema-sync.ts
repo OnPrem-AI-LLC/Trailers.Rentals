@@ -14,6 +14,9 @@ const STATEMENTS = [
   // 2026-12-18: document submission-for-review lifecycle on companies.
   "ALTER TABLE companies ADD COLUMN IF NOT EXISTS docs_status text NOT NULL DEFAULT 'not_submitted'",
   "ALTER TABLE companies ADD COLUMN IF NOT EXISTS docs_submitted_at timestamp",
+  // 2026-12-22: what the first payment collected; the refund flag reads deposit_amount.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS deposit_amount integer",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS first_payment_amount integer",
 ];
 
 export async function ensureSchema(): Promise<void> {

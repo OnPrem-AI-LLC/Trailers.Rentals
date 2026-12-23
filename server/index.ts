@@ -10,7 +10,7 @@ import { setupVite, serveStatic, log } from "./vite";
 import { seedAdminUser } from "./seed-admin";
 import { runDataFixes } from "./data-fixes";
 import { ensureSchema } from "./schema-sync";
-import { WebhookHandlers } from "./webhookHandlers";
+import { WebhookHandlers, WebhookRequestError } from "./webhookHandlers";
 
 const PgSession = connectPgSimple(session);
 
@@ -61,7 +61,8 @@ app.post(
       return res.status(200).json({ received: true });
     } catch (err: any) {
       console.error("Stripe webhook error:", err.message);
-      return res.status(400).json({ error: "Webhook processing error" });
+      // 400: not a request from Stripe. 500: ours to fix, and Stripe retries it.
+      return res.status(err instanceof WebhookRequestError ? 400 : 500).json({ error: "Webhook processing error" });
     }
   }
 );

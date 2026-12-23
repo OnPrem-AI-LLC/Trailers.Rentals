@@ -22,8 +22,8 @@ import {
 } from "lucide-react";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
-import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
-import { SERVICE_PLAN, formatCents, servicePlanCents } from "@shared/pricing";
+import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, checkoutTrial, renewalTerms } from "@shared/renewal";
+import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 
 interface ApplicationTrailer {
@@ -453,6 +453,9 @@ function MonthlyBillingSetup({ rental }: { rental: DashboardRental }) {
   }
 
   const checkboxId = `renewal-consent-${rental.id}`;
+  // The same rule the server gives Stripe Checkout.
+  const trial = checkoutTrial(rental.startDate);
+  const total = formatCents(monthlyTotalCents(rental));
   return (
     <div className="mt-4 border border-border rounded-lg p-4 space-y-3">
       <div className="flex items-center gap-2">
@@ -463,6 +466,11 @@ function MonthlyBillingSetup({ rental }: { rental: DashboardRental }) {
       <div className="border border-border rounded-lg p-3 space-y-3 text-sm text-foreground">
         <p className="leading-relaxed">
           <span className="font-bold">Automatic monthly billing.</span> {renewalTerms(rental.monthlyRate, servicePlanCents(rental))}
+        </p>
+        <p className="font-semibold">
+          {trial.kind === "none"
+            ? `The days covered by your first payment have passed, so the first monthly charge of ${total} is made when you set up billing.`
+            : `Nothing is charged today. Your first monthly charge of ${total} is on ${formatEndDate(trial.firstChargeAt.toISOString())}.`}
         </p>
         <div className="flex items-start gap-2.5">
           <Checkbox id={checkboxId} checked={agreed} onCheckedChange={v => setAgreed(v === true)} className="mt-0.5" />
@@ -580,9 +588,31 @@ export default function Dashboard() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("payment") === "success") {
-      toast({ title: "Payment received!", description: "Your security deposit has been processed. Your rental is now active." });
-      qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      // The renter's bank sent them back here. Stripe adds the outcome to the
+      // address; the server checks the payment itself before activating.
+      const intentId = params.get("payment_intent");
+      const rentalId = params.get("rentalId");
+      const redirectStatus = params.get("redirect_status");
       window.history.replaceState({}, "", "/dashboard");
+      if (redirectStatus !== "failed" && (!intentId || !rentalId)) {
+        toast({ title: "Confirming your payment", description: "Your rental below updates once Stripe confirms it. Please do not pay again." });
+        qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      } else if (redirectStatus === "failed" || !intentId || !rentalId) {
+        toast({ title: "Payment not completed", description: "Your card was not charged. You can try again from your rental below.", variant: "destructive" });
+      } else {
+        (async () => {
+          try {
+            const res = await apiRequest("POST", "/api/stripe/payment-succeeded", { rentalId, paymentIntentId: intentId });
+            const { success } = (await res.json()) as { success: boolean };
+            toast(success
+              ? { title: "Payment received", description: "We received your first payment. Your rental is now active." }
+              : { title: "Payment received, rental not active", description: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund.", variant: "destructive" });
+          } catch (err) {
+            toast({ title: "Payment not confirmed yet", description: serverMessage(err, "Please check back shortly. Do not pay again until this page updates.") });
+          }
+          qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+        })();
+      }
     } else if (params.get("payment") === "cancelled") {
       toast({ title: "Payment cancelled", description: "Your payment was not completed.", variant: "destructive" });
       window.history.replaceState({}, "", "/dashboard");
@@ -697,7 +727,7 @@ export default function Dashboard() {
   if (!docsByType["certificate_of_authority"]?.length) pendingActions.push("Upload Certificate of Authority");
   rentals.forEach(r => {
     if (r.status === "pending_agreement") pendingActions.push("Sign rental agreement");
-    if (r.status === "pending_payment") pendingActions.push("Submit payment");
+    if (r.status === "pending_payment") pendingActions.push("Make your first payment");
   });
 
   return (
@@ -856,7 +886,7 @@ export default function Dashboard() {
                               className="bg-primary hover:bg-primary/90 text-white gap-2"
                               onClick={() => startDepositPayment(rental.id)}
                             >
-                              <CircleDollarSign className="w-4 h-4" /> Pay Security Deposit
+                              <CircleDollarSign className="w-4 h-4" /> Make First Payment
                             </Button>
                           )}
                           {(rental.status === "active" || rental.status === "active_in_use") && (

@@ -15,6 +15,8 @@ import type Stripe from 'stripe';
 import type { Rental } from '@shared/schema';
 import { storage } from './storage';
 import { getUncachableStripeClient } from './stripeClient';
+import { monthlyPriceItems } from './billing';
+import { subscriptionTrialEnd } from '@shared/renewal';
 
 export type AttachSource = 'webhook' | 'client_return' | 'stripe_lookup';
 
@@ -68,6 +70,47 @@ export async function findLiveSubscriptionForRental(
 ): Promise<Stripe.Subscription | null> {
   const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 });
   return list.data.find((s) => isLiveSubscription(s) && s.metadata?.rentalId === rentalId) ?? null;
+}
+
+/**
+ * Create the rental's monthly subscription and record it on the row. Used
+ * after the first payment and by the admin's retry. A subscription Stripe
+ * already has for this rental is adopted instead (an earlier attempt whose
+ * database write was lost, or one older than Stripe's idempotency window).
+ *
+ * The first charge falls 30 days after the first payment, counted from the
+ * stored start date and not from the clock, so concurrent callers send
+ * identical parameters under the shared idempotency key.
+ */
+export async function createMonthlySubscription(stripe: Stripe, rental: Rental, customerId: string): Promise<string> {
+  let subscriptionId = (await findLiveSubscriptionForRental(stripe, customerId, rental.id))?.id;
+  if (!subscriptionId) {
+    const items = await monthlyPriceItems(stripe, rental, { idempotent: true });
+    const trialEnd = subscriptionTrialEnd(rental.startDate);
+    const trialEndSec = trialEnd ? Math.floor(trialEnd.getTime() / 1000) : null;
+    const subscription = await stripe.subscriptions.create(
+      {
+        customer: customerId,
+        items,
+        metadata: { rentalId: rental.id, type: 'monthly_rental', renewalTermsVersion: rental.renewalTermsVersion ?? '' },
+        payment_settings: { payment_method_types: ['card'], save_default_payment_method: 'on_subscription' },
+        proration_behavior: 'none',
+        ...(trialEndSec ? { trial_end: trialEndSec } : {}),
+      },
+      { idempotencyKey: `sub_create_rental_${rental.id}_${rental.monthlyRate}_${rental.servicePlanMonthly}_${trialEndSec ?? 'now'}` },
+    );
+    subscriptionId = subscription.id;
+  }
+
+  // A fresh subscription has no pending cancellation; clear any stale schedule.
+  const row = await storage.attachSubscriptionIfUnset(rental.id, subscriptionId, {
+    subscriptionCancelRequestedAt: null,
+    subscriptionEndsAt: null,
+  });
+  if (!row) {
+    throw new Error(`Subscription ${subscriptionId} exists in Stripe but the rental already records another one; cancel the duplicate in the Stripe dashboard`);
+  }
+  return subscriptionId;
 }
 
 /**
@@ -248,6 +291,10 @@ export async function attachSubscriptionToRental(input: AttachInput): Promise<At
         ? [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username
         : company?.ownerName ?? company?.name ?? renterEmail;
       const { sendSubscriptionStartedEmail } = await import('./email-service');
+      // The date comes from Stripe, so the email and the charge cannot disagree.
+      const stripe = await getUncachableStripeClient();
+      const sub = await stripe.subscriptions.retrieve(subId);
+      const firstChargeAt = sub.status === 'trialing' && sub.trial_end ? new Date(sub.trial_end * 1000) : null;
       await sendSubscriptionStartedEmail({
         rentalId: rental.id,
         renterEmail,
@@ -258,6 +305,7 @@ export async function attachSubscriptionToRental(input: AttachInput): Promise<At
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: rental.servicePlanMonthly,
         renewalTermsVersion: termsVersion,
+        firstChargeAt,
       });
     } else {
       console.warn(`[subscription] rental ${rental.id}: no recipient for the subscription-started email`);

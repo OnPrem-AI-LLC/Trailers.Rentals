@@ -16,7 +16,8 @@ import {
 } from "lucide-react";
 import type { Rental, Company } from "@shared/schema";
 import { COMPANY, YARD } from "@shared/constants";
-import { SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { SERVICE_PLAN, firstPaymentLines, firstPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import FirstPaymentLines from "@/components/first-payment-lines";
 
 interface TrailerInfo {
   id: string;
@@ -224,8 +225,7 @@ export default function AgreementPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
       setSigned(true);
-      toast({ title: "Agreement signed!", description: "A confirmation email has been sent. Your next step is to pay the security deposit." });
-      setTimeout(() => navigate("/dashboard"), 3000);
+      toast({ title: "Agreement signed!", description: "A confirmation email has been sent. Your next step is your first payment." });
     },
     onError: (err: Error) => {
       toast({ title: "Error signing agreement", description: err.message, variant: "destructive" });
@@ -270,7 +270,8 @@ export default function AgreementPage() {
 
   const { rental, trailer, company } = data;
   const isAlreadySigned = rental.status !== "pending_agreement";
-  const depositAmount = rental.monthlyRate * 2;
+  const depositLine = firstPaymentLines(rental).find((l) => l.key === "deposit")!;
+  const awaitingPayment = signed || (rental.status === "pending_payment" && !rental.depositPaid);
   const planCents = servicePlanCents(rental);
   const totalMonthly = monthlyTotalCents(rental);
   const hoursIncluded = trailer?.type === "reefer" && !trailer.engineHourRate;
@@ -289,12 +290,22 @@ export default function AgreementPage() {
               ? "This agreement was previously signed."
               : `Signed by ${legalName || (rental.signedByName ?? "you")}.`}
           </p>
-          <p className="text-sm text-muted-foreground mb-8">
-            Our team will contact you to finalize the 2-month security deposit and activate your rental.
-          </p>
-          <Button className="bg-primary hover:bg-primary/90 text-white gap-2" onClick={() => navigate("/dashboard")}>
-            <Building2 className="w-4 h-4" /> Go to Dashboard
-          </Button>
+          {awaitingPayment && (
+            <div className="max-w-md mx-auto text-left bg-card border border-border rounded-xl p-5 my-6">
+              <p className="text-sm text-muted-foreground mb-4">Your first payment activates the rental. Only the security deposit is refundable.</p>
+              <FirstPaymentLines rental={rental} totalLabel="Total due before pickup" />
+            </div>
+          )}
+          <div className="flex flex-wrap justify-center gap-3 mt-6">
+            {awaitingPayment && (
+              <Button className="bg-primary hover:bg-primary/90 text-white gap-2" onClick={() => navigate(`/dashboard/payment/${rental.id}`)}>
+                <DollarSign className="w-4 h-4" /> Make First Payment
+              </Button>
+            )}
+            <Button variant={awaitingPayment ? "outline" : "default"} className="gap-2" onClick={() => navigate("/dashboard")}>
+              <Building2 className="w-4 h-4" /> Go to Dashboard
+            </Button>
+          </div>
         </div>
         <Footer />
       </div>
@@ -422,7 +433,7 @@ export default function AgreementPage() {
               </div>
               <div>
                 <p className="text-xs text-muted-foreground mb-1 flex items-center gap-1"><Shield className="w-3 h-3" />Security Deposit</p>
-                <p className="font-semibold">${(depositAmount / 100).toLocaleString()} (2 months)</p>
+                <p className="font-semibold">{formatCents(depositLine.cents)} (one month, refundable)</p>
               </div>
               {planCents > 0 && (
                 <div>
@@ -445,9 +456,7 @@ export default function AgreementPage() {
               <p>
                 Lessee agrees to pay <strong>${(rental.monthlyRate / 100).toLocaleString()}/month</strong>
                 {planCents > 0 && <> plus <strong>{formatCents(planCents)}/month</strong> for the optional {SERVICE_PLAN.name} (<strong>{formatCents(totalMonthly)}/month</strong> in total), billed together</>}.
-                A <strong>two-month security deposit of ${(depositAmount / 100).toLocaleString()}</strong>
-                {planCents > 0 && <> and the first month of the {SERVICE_PLAN.name} ({formatCents(planCents)})</>}
-                {planCents > 0 ? " are" : " is"} required prior to pickup; the deposit is fully refundable upon return in satisfactory condition. Payments 10+ days late are subject to a 5% late fee.
+                {" "}{firstPaymentTerms(rental)} Payments 10+ days late are subject to a 5% late fee.
               </p>
             </div>
             <div>

@@ -1,0 +1,47 @@
+/**
+ * Something about a rental's money that only a person can put right: a refund
+ * to make, a payment that arrived for a cancelled rental, a subscription
+ * Stripe would not cancel. Written to the audit log and emailed to the admin,
+ * once per `dedupeKey`, so a replayed webhook does not repeat it.
+ */
+
+import { storage } from "./storage";
+import { sendActionRequiredAdminEmail } from "./email-service";
+
+export async function raiseActionRequired(opts: {
+  rentalId: string;
+  actionType: string;
+  /** Short, for the email subject. */
+  title: string;
+  message: string;
+  dedupeKey: string;
+  metadata?: Record<string, unknown>;
+  userId?: string | null;
+  ipAddress?: string | null;
+}): Promise<void> {
+  const seen = await storage.hasAuditLog({
+    entityType: "rental",
+    entityId: opts.rentalId,
+    actionTypes: [opts.actionType],
+    metadata: { key: "dedupeKey", value: opts.dedupeKey },
+  });
+  if (seen) return;
+
+  // Deliberately not caught: a caller such as the webhook must retry rather
+  // than lose the only record that money needs attention.
+  await storage.createAuditLog({
+    userId: opts.userId ?? null,
+    actionType: opts.actionType,
+    entityType: "rental",
+    entityId: opts.rentalId,
+    description: `ACTION REQUIRED: ${opts.message}`,
+    metadata: JSON.stringify({ ...opts.metadata, dedupeKey: opts.dedupeKey }),
+    isAdminEntry: true,
+    ipAddress: opts.ipAddress ?? null,
+  });
+  try {
+    await sendActionRequiredAdminEmail({ rentalId: opts.rentalId, title: opts.title, message: opts.message });
+  } catch (err) {
+    console.error(`[action-required] email failed for rental ${opts.rentalId} (${opts.actionType}):`, err);
+  }
+}

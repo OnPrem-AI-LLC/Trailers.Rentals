@@ -4,7 +4,7 @@ import { db } from "./db";
 import { emailLogs, users, marketingSuppressions } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, formatMonthly, renewalTerms } from "@shared/renewal";
-import { SERVICE_PLAN } from "@shared/pricing";
+import { SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, type PricedRental } from "@shared/pricing";
 import { makeUnsubscribeToken } from "./unsubscribe";
 
 const FROM = "noreply@getonprem.com";
@@ -216,6 +216,24 @@ function planRowHtml(cents: number | null | undefined, pad = "6px"): string {
 
 function planText(cents: number | null | undefined): string {
   return cents ? `\n${SERVICE_PLAN.name}: ${formatMonthly(cents)}/month` : "";
+}
+
+// The first payment line by line, in the style of the table it sits in.
+function firstPaymentRowsHtml(r: PricedRental, totalLabel: string, pad = "6px"): string {
+  const row = (label: string, cents: number, bold = false) =>
+    `<tr><td style="padding: ${pad} 0; color: #64748b;">${esc(label)}</td><td style="padding: ${pad} 0;${bold ? " font-weight: bold;" : ""}">${formatCents(cents)}</td></tr>`;
+  return firstPaymentLines(r).map((l) => row(l.label, l.cents)).join("") + row(totalLabel, firstPaymentCents(r), true);
+}
+
+function firstPaymentText(r: PricedRental, totalLabel: string): string {
+  return [...firstPaymentLines(r).map((l) => `${l.label}: ${formatCents(l.cents)}`), `${totalLabel}: ${formatCents(firstPaymentCents(r))}`].join("\n");
+}
+
+const DEPOSIT_ONLY_REFUND = "Only the security deposit is refundable, on return of the trailer in satisfactory condition.";
+
+/** A billing date as the renter's dashboard shows it. */
+function billingDay(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone });
 }
 
 function renewalTermsHtml(monthlyRateCents: number, servicePlanCents: number, dashboardUrl: string): string {
@@ -462,8 +480,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
   const safeEmail = esc(data.renterEmail);
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
   const signedDate = data.signedAt.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-  const dashboardUrl = `${domain()}/dashboard`;
-
+  const paymentUrl = `${domain()}/dashboard/payment/${data.rentalId}`;
 
   // Email to renter
   const renterHtml = emailTemplate("Rental Agreement Signed", `
@@ -479,16 +496,18 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
         ${data.pickupDate ? `<tr><td style="padding: 6px 0; color: #64748b;">Requested Pickup</td><td style="padding: 6px 0; font-weight: bold;">${esc(data.pickupDate.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" }))}</td></tr>` : ""}
       </table>
     </div>
-    <p><strong>Next Steps:</strong> Our team will review your agreement and reach out regarding payment of the 2-month security deposit to activate your rental.</p>
-    <a href="${dashboardUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">
-      View Your Dashboard →
+    <p><strong>Next step:</strong> make your first payment online to activate your rental.</p>
+    <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 0 0 12px;">${firstPaymentRowsHtml(data, "Total due before pickup")}</table>
+    <p style="color: #64748b; font-size: 13px;">${DEPOSIT_ONLY_REFUND}</p>
+    <a href="${paymentUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">
+      Make Your First Payment →
     </a>
   `);
 
   // Email to admin
   const adminUrl = `${domain()}/admin/rentals/${data.rentalId}`;
   const adminHtml = emailTemplate("Agreement Signed — Action Required", `
-    <p><strong>${safeCompany}</strong> has signed their rental agreement and is awaiting payment setup.</p>
+    <p><strong>${safeCompany}</strong> has signed their rental agreement. They have been emailed a link to make their first payment of ${formatCents(firstPaymentCents(data))}.</p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 6px 0; color: #64748b;">Company</td><td style="padding: 6px 0; font-weight: bold;">${safeCompany}</td></tr>
@@ -511,14 +530,14 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
       from: FROM,
       subject: "Your Deluxe Logistics rental agreement is signed",
       html: renterHtml,
-      text: `Hi ${data.renterName},\n\nYour rental agreement has been signed. Summary:\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}\nSigned By: ${data.signedByName}\nDate: ${signedDate}\n\nDeluxe Logistics Inc.`,
+      text: `Hi ${data.renterName},\n\nYour rental agreement has been signed. Summary:\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nSigned By: ${data.signedByName}\nDate: ${signedDate}\n\nNext step: make your first payment online to activate your rental.\n\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nPay here: ${paymentUrl}\n\nDeluxe Logistics Inc.`,
     }, { template: "agreement_signed_renter", entityType: "rental", entityId: data.rentalId }),
     sendTracked({
       to: ADMIN_EMAIL,
       from: FROM,
       subject: `[ACTION NEEDED] Agreement signed — ${data.companyName} awaiting payment`,
       html: adminHtml,
-      text: `${data.companyName} has signed their rental agreement.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}\nSigned By: ${data.signedByName}\nDate: ${signedDate}${data.pickupDate ? `\nRequested Pickup: ${data.pickupDate.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}\n\nView: ${adminUrl}`,
+      text: `${data.companyName} has signed their rental agreement and has been emailed a link to make their first payment of ${formatCents(firstPaymentCents(data))}.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}\nSigned By: ${data.signedByName}\nDate: ${signedDate}${data.pickupDate ? `\nRequested Pickup: ${data.pickupDate.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}\n\nView: ${adminUrl}`,
     }, { template: "agreement_signed_admin", entityType: "rental", entityId: data.rentalId }),
   ]);
 }
@@ -544,7 +563,9 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
         <tr><td style="padding: 6px 0; color: #64748b;">No Mileage Fees</td><td style="padding: 6px 0; color: #22c55e; font-weight: bold;">Unlimited Miles</td></tr>
       </table>
     </div>
-    <p>Once you sign, you'll also select your preferred pickup date. After signing, your next step will be paying the 2-month security deposit to activate your rental.</p>
+    <p>You'll choose your preferred pickup date when you sign. After signing, your first payment activates the rental:</p>
+    <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 0 0 12px;">${firstPaymentRowsHtml(data, "Total due before pickup")}</table>
+    <p style="color: #64748b; font-size: 13px;">${DEPOSIT_ONLY_REFUND}</p>
     <a href="${signUrl}" style="display: inline-block; background: #e63946; color: white; padding: 14px 32px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 16px; margin-bottom: 16px;">
       Review &amp; Sign Agreement →
     </a>
@@ -561,7 +582,7 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
     from: FROM,
     subject: `Action Required: Sign your rental agreement — ${data.trailerType} (${data.trailerVin})`,
     html,
-    text: `Hi ${data.renterName},\n\nYour rental agreement for ${data.trailerType} VIN: ${data.trailerVin} is ready to sign.\n\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)} — No Mileage Fees\n\nSign here: ${signUrl}\n\nDeluxe Logistics Inc.`,
+    text: `Hi ${data.renterName},\n\nYour rental agreement for ${data.trailerType} VIN: ${data.trailerVin} is ready to sign.\n\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nNo mileage fees\n\nAfter signing, your first payment activates the rental:\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nSign here: ${signUrl}\n\nDeluxe Logistics Inc.`,
   }, { template: "agreement_request", entityType: "rental", entityId: data.rentalId });
 }
 
@@ -574,18 +595,20 @@ export async function sendDepositReceivedAdminEmail(data: {
   monthlyRate: number;
   servicePlanMonthly?: number | null; // cents per month for the optional Service Plan; 0 or null when not taken
   paymentIntentId?: string;
+  offlineMethod?: string; // how it was paid when an admin recorded it outside Stripe
 }): Promise<void> {
   const adminUrl = `${domain()}/admin/rentals/${data.rentalId}`;
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
 
 
-  const html = emailTemplate("Security Deposit Received", `
-    <p>A security deposit has been paid and the rental has been automatically activated.</p>
+  const html = emailTemplate("First Payment Received", `
+    <p>The first payment is in and the rental is active.</p>
     <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 16px 0;">
       <tr><td style="padding: 5px 0; color: #64748b;">Company</td><td style="padding: 5px 0; font-weight: bold;">${esc(data.companyName)}</td></tr>
       <tr><td style="padding: 5px 0; color: #64748b;">Trailer</td><td style="padding: 5px 0;">${esc(data.trailerType)} — VIN: ${esc(data.trailerVin)}</td></tr>
       <tr><td style="padding: 5px 0; color: #64748b;">Monthly Rate</td><td style="padding: 5px 0; color: #16a34a; font-weight: bold;">${monthlyStr}</td></tr>${planRowHtml(data.servicePlanMonthly, "5px")}
-      <tr><td style="padding: 5px 0; color: #64748b;">Deposit Paid</td><td style="padding: 5px 0; color: #16a34a;">$${((data.monthlyRate * 2) / 100).toLocaleString()} ✓</td></tr>
+      ${firstPaymentRowsHtml(data, "Total received", "5px")}
+      ${data.offlineMethod ? `<tr><td style="padding: 5px 0; color: #64748b;">Paid by</td><td style="padding: 5px 0;">${esc(data.offlineMethod)} (recorded by an admin)</td></tr>` : ""}
       ${data.paymentIntentId ? `<tr><td style="padding: 5px 0; color: #64748b;">Stripe PI</td><td style="padding: 5px 0; font-family: monospace; font-size: 12px;">${esc(data.paymentIntentId)}</td></tr>` : ""}
     </table>
     <a href="${adminUrl}" style="display: inline-block; background: #e63946; color: white; padding: 10px 22px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">
@@ -596,9 +619,9 @@ export async function sendDepositReceivedAdminEmail(data: {
   await sendTracked({
     to: ADMIN_EMAIL,
     from: FROM,
-    subject: `[Deposit Paid] ${data.companyName} — ${data.trailerType} rental now active`,
+    subject: `[First payment] ${data.companyName} — ${data.trailerType} rental now active`,
     html,
-    text: `Security deposit received.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly: ${monthlyStr}${planText(data.servicePlanMonthly)}\nDeposit: $${((data.monthlyRate * 2) / 100).toLocaleString()}\n\nView: ${adminUrl}`,
+    text: `First payment received.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly: ${monthlyStr}${planText(data.servicePlanMonthly)}\n${firstPaymentText(data, "Total received")}${data.offlineMethod ? `\nPaid by: ${data.offlineMethod} (recorded by an admin)` : ""}\n\nView: ${adminUrl}`,
   }, { template: "admin_deposit_notification", entityType: "rental", entityId: data.rentalId });
 }
 
@@ -612,9 +635,10 @@ export interface DepositConfirmedData {
   trailerType: string;
   monthlyRate: number; // cents
   servicePlanMonthly?: number | null; // cents per month for the optional Service Plan; 0 or null when not taken
-  // false when the deposit was taken without recorded renewal consent, so the
+  // false when the payment was taken without recorded renewal consent, so the
   // renter still has to start monthly billing from the dashboard
-  subscriptionStarted?: boolean;
+  subscriptionStarted: boolean;
+  nextChargeAt: Date | null; // end of the days the first payment covers; null when they have passed
 }
 
 export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Promise<void> {
@@ -625,25 +649,31 @@ export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Pro
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
   const totalStr = formatMonthly(data.monthlyRate + (data.servicePlanMonthly ?? 0));
   const dashboardUrl = `${domain()}/dashboard`;
-  const subscriptionStarted = data.subscriptionStarted !== false;
+  const next = data.nextChargeAt ? billingDay(data.nextChargeAt) : null;
+  const covered = next ? `Your first payment covers the rental until ${next}.` : "The days covered by your first payment have passed.";
+  const billingLine = data.subscriptionStarted
+    ? next
+      ? `Your first monthly charge of ${totalStr} is on ${next}, then on the same day each month`
+      : `Monthly billing of ${totalStr} has started and repeats on the same day each month`
+    : `Monthly billing is not set up yet: start it from your dashboard before pickup. ${covered}`;
 
   const html = emailTemplate("Your Rental is Now Active!", `
     <p>Hi ${safeName},</p>
-    <p>Great news — your security deposit has been confirmed and your rental is now <strong style="color: #16a34a;">active</strong>.</p>
+    <p>We received your first payment and your rental is now <strong style="color: #16a34a;">active</strong>.</p>
     <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 6px 0; color: #64748b;">Company</td><td style="padding: 6px 0; font-weight: bold;">${safeCompany}</td></tr>
         <tr><td style="padding: 6px 0; color: #64748b;">Trailer</td><td style="padding: 6px 0;">${safeType} — VIN: ${safeVin}</td></tr>
         <tr><td style="padding: 6px 0; color: #64748b;">Monthly Rate</td><td style="padding: 6px 0; font-weight: bold; color: #16a34a;">${monthlyStr}</td></tr>${planRowHtml(data.servicePlanMonthly, "6px")}
         <tr><td style="padding: 6px 0; color: #64748b;">Status</td><td style="padding: 6px 0; font-weight: bold; color: #16a34a;">Active ✓</td></tr>
+        ${firstPaymentRowsHtml(data, "Total paid")}
       </table>
     </div>
+    <p style="color: #64748b; font-size: 13px;">${DEPOSIT_ONLY_REFUND}</p>
     <p><strong>What's next:</strong></p>
     <ul style="color: #374151; font-size: 14px; padding-left: 20px; line-height: 2;">
       <li>Coordinate pickup timing with our team</li>
-      ${subscriptionStarted
-        ? `<li>Your first monthly charge of ${totalStr} is due 30 days from today, then on the same day each month</li>`
-        : `<li>Monthly billing is not set up yet: start it from your dashboard before pickup</li>`}
+      <li>${billingLine}</li>
       <li>Track your rental status and documents in your dashboard</li>
     </ul>
     ${renewalTermsHtml(data.monthlyRate, data.servicePlanMonthly ?? 0, dashboardUrl)}
@@ -657,7 +687,7 @@ export async function sendDepositConfirmedEmail(data: DepositConfirmedData): Pro
     from: FROM,
     subject: `Your Deluxe Logistics rental is now active — ${data.trailerType} (${data.trailerVin})`,
     html,
-    text: `Hi ${data.renterName},\n\nYour security deposit has been confirmed and your rental is now active!\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\n${subscriptionStarted ? "Your first monthly charge is due 30 days from today, then on the same day each month." : "Monthly billing is not set up yet: start it from your dashboard before pickup."}\n\n${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashboardUrl)}\n\nLog in to your dashboard: ${dashboardUrl}\n\nDeluxe Logistics Inc.`,
+    text: `Hi ${data.renterName},\n\nWe received your first payment and your rental is now active.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\n${firstPaymentText(data, "Total paid")}\n${DEPOSIT_ONLY_REFUND}\n\n${billingLine}\n\n${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashboardUrl)}\n\nLog in to your dashboard: ${dashboardUrl}\n\nDeluxe Logistics Inc.`,
   }, { template: "deposit_confirmed", entityType: "rental", entityId: data.rentalId });
 }
 
@@ -719,7 +749,7 @@ export async function sendSubscriptionCancelRequestedEmails(data: SubscriptionCa
       <tr><td style="padding: 5px 0; color: #64748b;">Monthly Rate</td><td style="padding: 5px 0;">${monthlyStr}</td></tr>${planRowHtml(data.servicePlanMonthly, "5px")}
       <tr><td style="padding: 5px 0; color: #64748b;">Billing Ends</td><td style="padding: 5px 0; font-weight: bold; color: #ea580c;">${endStr}</td></tr>
     </table>
-    <p style="color: #374151; font-size: 14px;">Arrange the return for ${endStr} and process the deposit refund after inspection.</p>
+    <p style="color: #374151; font-size: 14px;">Arrange the return for ${endStr} and refund the security deposit (the deposit only, not the first month's rent) after inspection.</p>
     <a href="${adminUrl}" style="display: inline-block; background: #e63946; color: white; padding: 10px 22px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">
       View Rental →
     </a>
@@ -757,6 +787,7 @@ export interface SubscriptionStartedData {
   monthlyRate: number; // cents
   servicePlanMonthly?: number | null; // cents per month for the optional Service Plan; 0 or null when not taken
   renewalTermsVersion: string | null;
+  firstChargeAt: Date | null; // null when billing started with a charge today
 }
 
 export async function sendSubscriptionStartedEmail(data: SubscriptionStartedData): Promise<void> {
@@ -767,10 +798,15 @@ export async function sendSubscriptionStartedEmail(data: SubscriptionStartedData
   const monthlyStr = `${formatMonthly(data.monthlyRate)}/month`;
   const dashboardUrl = `${domain()}/dashboard`;
   const versionNote = data.renewalTermsVersion ? ` You agreed to terms version ${esc(data.renewalTermsVersion)}.` : "";
+  const total = formatMonthly(data.monthlyRate + (data.servicePlanMonthly ?? 0));
+  const chargeLine = data.firstChargeAt
+    ? `Your first monthly charge of ${total} is on ${billingDay(data.firstChargeAt)}. Your first payment covers the rental until then.`
+    : `Your first monthly charge of ${total} is made today, then on the same day each month.`;
 
   const html = emailTemplate("Monthly Billing Started", `
     <p>Hi ${safeName},</p>
     <p>Monthly billing for your trailer rental is now set up. This email is your copy of the terms you agreed to.${versionNote}</p>
+    <p><strong>${chargeLine}</strong></p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 6px 0; color: #64748b;">Company</td><td style="padding: 6px 0; font-weight: bold;">${safeCompany}</td></tr>
@@ -790,7 +826,7 @@ export async function sendSubscriptionStartedEmail(data: SubscriptionStartedData
     from: FROM,
     subject: `Monthly billing started — ${data.trailerType} (${data.trailerVin})`,
     html,
-    text: `Hi ${data.renterName},\n\nMonthly billing for your trailer rental is now set up. This email is your copy of the terms you agreed to.${data.renewalTermsVersion ? ` Terms version ${data.renewalTermsVersion}.` : ""}\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\n${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashboardUrl)}\n\nCancellation policy: ${CANCELLATION_POLICY}\n\nDashboard: ${dashboardUrl}\n\n${COMPANY.name}`,
+    text: `Hi ${data.renterName},\n\nMonthly billing for your trailer rental is now set up. This email is your copy of the terms you agreed to.${data.renewalTermsVersion ? ` Terms version ${data.renewalTermsVersion}.` : ""}\n\n${chargeLine}\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\n${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashboardUrl)}\n\nCancellation policy: ${CANCELLATION_POLICY}\n\nDashboard: ${dashboardUrl}\n\n${COMPANY.name}`,
   }, { template: "subscription_started", entityType: "rental", entityId: data.rentalId });
 }
 
@@ -807,7 +843,7 @@ export async function sendSubscriptionBlockedNoConsentAdminEmail(data: {
   const monthlyStr = `${formatMonthly(data.monthlyRate)}/month`;
 
   const html = emailTemplate("Subscription Not Started: No Renewal Consent", `
-    <p>The deposit for this rental was confirmed, but the rental has no recorded consent to automatic monthly renewal, so no Stripe subscription was created. The rental is active without monthly billing.</p>
+    <p>The first payment for this rental was recorded, but the rental has no recorded consent to automatic monthly renewal, so no Stripe subscription was created. The rental is active without monthly billing.</p>
     <p>The renter can start monthly billing from their dashboard (that path records consent first). Do not create the subscription by hand until consent is on file.</p>
     <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 16px 0;">
       <tr><td style="padding: 5px 0; color: #64748b;">Company</td><td style="padding: 5px 0; font-weight: bold;">${esc(data.companyName)}</td></tr>
@@ -822,10 +858,30 @@ export async function sendSubscriptionBlockedNoConsentAdminEmail(data: {
   await sendTracked({
     to: ADMIN_EMAIL,
     from: FROM,
-    subject: `[Action] ${data.companyName} — deposit paid, no renewal consent, subscription not started`,
+    subject: `[Action] ${data.companyName} — first payment in, no renewal consent, subscription not started`,
     html,
-    text: `Deposit confirmed but no renewal consent is recorded, so no subscription was created.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\nThe renter can start monthly billing from their dashboard.\n\nView: ${adminUrl}`,
+    text: `First payment recorded but no renewal consent is recorded, so no subscription was created.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nMonthly: ${monthlyStr}${planText(data.servicePlanMonthly)}\n\nThe renter can start monthly billing from their dashboard.\n\nView: ${adminUrl}`,
   }, { template: "admin_subscription_blocked_no_consent", entityType: "rental", entityId: data.rentalId });
+}
+
+// ── Admin: something about a rental's money needs a person ──────────────────
+export async function sendActionRequiredAdminEmail(data: { rentalId: string; title: string; message: string }): Promise<void> {
+  const adminUrl = `${domain()}/admin/rentals/${data.rentalId}`;
+  const ref = data.rentalId.slice(-8).toUpperCase();
+  const html = emailTemplate("Action Required", `
+    <p><strong>Rental #${esc(ref)}: ${esc(data.title)}</strong></p>
+    <p>${esc(data.message)}</p>
+    <a href="${adminUrl}" style="display: inline-block; background: #e63946; color: white; padding: 10px 22px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">
+      View Rental →
+    </a>
+  `, "#f59e0b");
+  await sendTracked({
+    to: ADMIN_EMAIL,
+    from: FROM,
+    subject: `[Action] Rental #${ref}: ${data.title}`,
+    html,
+    text: `Rental #${ref}: ${data.title}\n\n${data.message}\n\nView: ${adminUrl}`,
+  }, { template: "admin_action_required", entityType: "rental", entityId: data.rentalId });
 }
 
 // ── Admin: a second live subscription was created for a rental ──────────────
@@ -886,7 +942,7 @@ export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Pr
 
   const html = emailTemplate("Monthly Invoice", `
     <p>Hi ${safeName},</p>
-    <p>Your monthly rental invoice for <strong>${period}</strong> is ready.</p>
+    <p>Your monthly rental invoice for <strong>${period}</strong> is ready. Your card on file will be charged automatically, so there is nothing you need to do.</p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 4px 0; color: #64748b;">Company</td><td style="padding: 4px 0; font-weight: bold;">${safeCompany}</td></tr>
@@ -897,7 +953,7 @@ export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Pr
         </tr>
       </table>
     </div>
-    ${data.invoiceUrl ? `<a href="${esc(data.invoiceUrl)}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">View &amp; Pay Invoice →</a>` : ""}
+    ${data.invoiceUrl ? `<a href="${esc(data.invoiceUrl)}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">View Invoice →</a>` : ""}
     <p style="color: #64748b; font-size: 13px;">You can also view your payment history in your <a href="${dashUrl}" style="color: #e63946;">dashboard</a>.</p>
     ${renewalTermsHtml(data.monthlyRate, data.servicePlanMonthly ?? 0, dashUrl)}
   `, "#f59e0b");
@@ -908,7 +964,7 @@ export async function sendMonthlyInvoiceEmail(data: MonthlyInvoiceEmailData): Pr
     from: FROM,
     subject: `Invoice for ${rawPeriod} — ${data.trailerType} rental (${data.trailerVin})`,
     html,
-    text: `Hi ${data.renterName},\n\nYour monthly rental invoice for ${rawPeriod} is ready.\n\nAmount: ${amountStr}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\n\n${data.invoiceUrl ? `Pay here: ${data.invoiceUrl}\n\n` : ''}${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashUrl)}\n\nQuestions? ${COMPANY.email}\n\n${COMPANY.name}`,
+    text: `Hi ${data.renterName},\n\nYour monthly rental invoice for ${rawPeriod} is ready. Your card on file will be charged automatically, so there is nothing you need to do.\n\nAmount: ${amountStr}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\n\n${data.invoiceUrl ? `View invoice: ${data.invoiceUrl}\n\n` : ''}${renewalTermsText(data.monthlyRate, data.servicePlanMonthly ?? 0, dashUrl)}\n\nQuestions? ${COMPANY.email}\n\n${COMPANY.name}`,
   }, { template: "monthly_invoice", entityType: data.rentalId ? "rental" : undefined, entityId: data.rentalId });
 }
 

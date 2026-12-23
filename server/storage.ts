@@ -123,6 +123,12 @@ export interface IStorage {
 
   // Audit Logs
   createAuditLog(log: InsertAuditLog): Promise<AuditLog>;
+  /**
+   * Whether an entry already exists for this entity. `metadata` matches one
+   * string field of the stored JSON, which is how Stripe events and one-time
+   * alerts are recognised when they are delivered again.
+   */
+  hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value: string } }): Promise<boolean>;
   getAuditLogs(entityType?: string, entityId?: string): Promise<AuditLog[]>;
   getAuditLogsFiltered(opts: { entityType?: string; entityId?: string; actionType?: string; userId?: string; from?: Date; to?: Date; search?: string; limit?: number; offset?: number }): Promise<{ logs: AuditLog[]; total: number }>;
 
@@ -481,6 +487,22 @@ export class DatabaseStorage implements IStorage {
   async createAuditLog(log: InsertAuditLog): Promise<AuditLog> {
     const [row] = await db.insert(auditLogs).values(log).returning();
     return row;
+  }
+
+  async hasAuditLog(opts: { entityType: string; entityId: string; actionTypes?: string[]; metadata?: { key: string; value: string } }): Promise<boolean> {
+    const rows = await db
+      .select({ actionType: auditLogs.actionType, metadata: auditLogs.metadata })
+      .from(auditLogs)
+      .where(and(eq(auditLogs.entityType, opts.entityType), eq(auditLogs.entityId, opts.entityId)));
+    return rows.some((row) => {
+      if (opts.actionTypes && !opts.actionTypes.includes(row.actionType)) return false;
+      if (!opts.metadata) return true;
+      try {
+        return (JSON.parse(row.metadata ?? "{}") as Record<string, unknown>)[opts.metadata.key] === opts.metadata.value;
+      } catch {
+        return false;
+      }
+    });
   }
 
   async getAuditLogs(entityType?: string, entityId?: string): Promise<AuditLog[]> {

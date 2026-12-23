@@ -78,9 +78,9 @@ export default function AdminRentals() {
             <div className="text-sm font-semibold">${(r.monthlyRate / 100).toLocaleString()}<span className="text-xs text-muted-foreground font-normal">/mo</span></div>
             <div className="flex items-center gap-1 justify-end mt-1">
               {r.depositPaid ? (
-                <span className="text-xs text-green-400 flex items-center gap-0.5"><CheckCircle className="w-3 h-3" /> Deposit paid</span>
+                <span className="text-xs text-green-400 flex items-center gap-0.5"><CheckCircle className="w-3 h-3" /> First payment in</span>
               ) : (
-                <span className="text-xs text-muted-foreground flex items-center gap-0.5"><CreditCard className="w-3 h-3" /> No deposit</span>
+                <span className="text-xs text-muted-foreground flex items-center gap-0.5"><CreditCard className="w-3 h-3" /> Not paid</span>
               )}
             </div>
           </div>

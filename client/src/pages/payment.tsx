@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { ShieldCheck, Lock, ChevronLeft, CheckCircle, Truck, AlertTriangle } from "lucide-react";
 import { loadStripe } from "@stripe/stripe-js";
@@ -19,22 +18,35 @@ import {
 } from "@stripe/react-stripe-js";
 import type { Rental } from "@shared/schema";
 import { RENEWAL_TERMS_VERSION, renewalTerms } from "@shared/renewal";
-import { SERVICE_PLAN } from "@shared/pricing";
+import { firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
+import FirstPaymentLines from "@/components/first-payment-lines";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
+// What the server says the renter is paying. monthlyRate and
+// servicePlanMonthly are the figures `amount` was computed from.
 interface IntentData {
   clientSecret: string;
   amount: number;
   trailerLabel: string;
   monthlyRate: number;
-  servicePlanMonthly?: number;
+  servicePlanMonthly: number;
 }
+
+// The payment went through on an earlier visit; nothing is left to pay.
+interface AlreadyPaid {
+  alreadyPaid: true;
+  outcome: string;
+}
+
+const ACCEPTED_OUTCOMES = ["activated", "recorded", "already_paid"];
+
+type PaymentResult = "active" | "activating" | "processing" | "refund";
 
 // ── Shared pieces of the checkout layout ────────────────────────────────────
 
-// Paying the deposit is what enrols the renter in automatic monthly billing
-// (the server starts the subscription when the deposit settles), so the
+// The first payment is what enrols the renter in automatic monthly billing
+// (the server starts the subscription when it settles), so the
 // renewal terms and the consent checkbox sit directly above the Pay button,
 // at normal size and colour, and the button stays disabled until ticked.
 function RenewalConsentBox({
@@ -69,35 +81,18 @@ function RenewalConsentBox({
   );
 }
 
-function DepositSummary({ monthly, servicePlan = 0, depositTotal }: { monthly: number; servicePlan?: number; depositTotal: number }) {
+function PaymentSummary({ rental }: { rental: PricedRental }) {
   return (
-    <div className="bg-secondary/40 border border-border rounded-xl p-4 space-y-2 text-sm">
-      <div className="flex justify-between">
-        <span className="text-muted-foreground">First month's rent</span>
-        <span>${(monthly / 100).toLocaleString()}</span>
-      </div>
-      {servicePlan > 0 && (
-        <div className="flex justify-between">
-          <span className="text-muted-foreground">{SERVICE_PLAN.name}, first month</span>
-          <span>${(servicePlan / 100).toLocaleString()}</span>
-        </div>
-      )}
-      <div className="flex justify-between">
-        <span className="text-muted-foreground">Security deposit (1 month)</span>
-        <span>${(monthly / 100).toLocaleString()}</span>
-      </div>
-      <div className="border-t border-border my-2 pt-2 flex justify-between font-bold">
-        <span>Total due today</span>
-        <span className="text-primary">${(depositTotal / 100).toLocaleString()}</span>
-      </div>
+    <div className="bg-secondary/40 border border-border rounded-xl p-4 space-y-3">
+      <FirstPaymentLines rental={rental} totalLabel="Total due today" />
       <p className="text-xs text-muted-foreground">
-        Security deposit is fully refundable at lease end. No mileage fees. Reefer hours included. No hidden charges.
+        Only the security deposit is refundable, on return of the trailer in satisfactory condition. No mileage fees.
       </p>
     </div>
   );
 }
 
-function PayButton({ depositTotal, disabled, processing }: { depositTotal: number; disabled: boolean; processing?: boolean }) {
+function PayButton({ total, disabled, processing }: { total: number; disabled: boolean; processing?: boolean }) {
   return (
     <Button
       type="submit"
@@ -106,7 +101,7 @@ function PayButton({ depositTotal, disabled, processing }: { depositTotal: numbe
       disabled={disabled}
     >
       <Lock className="w-4 h-4" />
-      {processing ? "Processing payment…" : `Pay $${(depositTotal / 100).toLocaleString()} securely`}
+      {processing ? "Processing payment…" : `Pay ${formatCents(total)} securely`}
     </Button>
   );
 }
@@ -128,7 +123,7 @@ function TrustLine() {
 // The PaymentIntent cannot be created until the renter has agreed to the
 // renewal terms, and Stripe's PaymentElement cannot mount without one, so
 // until then the same layout is shown with the card slot explained and the
-// Pay button disabled. The server computes the deposit as two months' rent.
+// Pay button disabled.
 function PreConsentForm({
   monthlyRate,
   servicePlanMonthly,
@@ -142,10 +137,10 @@ function PreConsentForm({
   onAgreedChange: (agreed: boolean) => void;
   preparing: boolean;
 }) {
-  const depositTotal = monthlyRate * 2 + servicePlanMonthly;
+  const priced = { monthlyRate, servicePlanMonthly };
   return (
     <form onSubmit={e => e.preventDefault()} className="space-y-6">
-      <DepositSummary monthly={monthlyRate} servicePlan={servicePlanMonthly} depositTotal={depositTotal} />
+      <PaymentSummary rental={priced} />
 
       <div className="bg-background border border-border rounded-xl p-4">
         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Card Details</p>
@@ -160,7 +155,7 @@ function PreConsentForm({
 
       <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
 
-      <PayButton depositTotal={depositTotal} disabled />
+      <PayButton total={firstPaymentCents(priced)} disabled />
       <TrustLine />
     </form>
   );
@@ -173,17 +168,16 @@ function CheckoutForm({
   intentData,
   agreed,
   onAgreedChange,
-  onSuccess,
+  onDone,
 }: {
   rentalId: string;
   intentData: IntentData;
   agreed: boolean;
   onAgreedChange: (agreed: boolean) => void;
-  onSuccess: () => void;
+  onDone: (result: PaymentResult) => void;
 }) {
   const stripe = useStripe();
   const elements = useElements();
-  const { toast } = useToast();
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -196,7 +190,7 @@ function CheckoutForm({
     // Confirm the payment using Stripe.js
     const { error, paymentIntent } = await stripe.confirmPayment({
       elements,
-      confirmParams: { return_url: window.location.origin + "/dashboard?payment=success" },
+      confirmParams: { return_url: `${window.location.origin}/dashboard?payment=success&rentalId=${encodeURIComponent(rentalId)}` },
       redirect: "if_required",
     });
 
@@ -213,32 +207,25 @@ function CheckoutForm({
           rentalId,
           paymentIntentId: paymentIntent.id,
         });
-        if (!res.ok) {
-          const data = await res.json() as { message: string };
-          throw new Error(data.message);
-        }
-        onSuccess();
-      } catch (err: unknown) {
-        // Payment succeeded in Stripe, but activation call failed — show partial success
-        toast({
-          title: "Payment received!",
-          description: "Your deposit was processed. Contact us if your rental doesn't activate shortly.",
-        });
-        onSuccess();
+        const { success } = await res.json() as { success: boolean };
+        onDone(success ? "active" : "refund");
+      } catch {
+        // Paid in Stripe, but our server could not be told; its webhook will be
+        onDone("activating");
       }
+    } else if (paymentIntent?.status === "processing") {
+      onDone("processing");
     } else {
       setErrorMsg("Payment could not be completed. Please try again.");
       setIsProcessing(false);
     }
   };
 
-  const depositTotal = intentData.amount;
-  const monthly = intentData.monthlyRate;
-  const plan = intentData.servicePlanMonthly ?? 0;
+  const { monthlyRate, servicePlanMonthly } = intentData;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <DepositSummary monthly={monthly} servicePlan={plan} depositTotal={depositTotal} />
+      <PaymentSummary rental={intentData} />
 
       {/* Stripe card element */}
       <div className="bg-background border border-border rounded-xl p-4">
@@ -257,10 +244,10 @@ function CheckoutForm({
         </div>
       )}
 
-      <RenewalConsentBox monthlyRate={monthly} servicePlanMonthly={plan} agreed={agreed} onAgreedChange={onAgreedChange} />
+      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
 
       <PayButton
-        depositTotal={depositTotal}
+        total={intentData.amount}
         disabled={isProcessing || !stripe || !elements || !agreed}
         processing={isProcessing}
       />
@@ -275,12 +262,11 @@ export default function PaymentPage() {
   const { rentalId } = useParams<{ rentalId: string }>();
   const { user, isLoading: authLoading } = useAuth();
   const [, navigate] = useLocation();
-  const { toast } = useToast();
   const queryClient = useQueryClient();
   const [stripePromise, setStripePromise] = useState<ReturnType<typeof loadStripe> | null>(null);
   const [intentData, setIntentData] = useState<IntentData | null>(null);
   const [intentError, setIntentError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [result, setResult] = useState<PaymentResult | null>(null);
   // Consent to the automatic renewal terms. Lives here because it gates the
   // PaymentIntent request and is also the Pay button's enable condition.
   const [agreed, setAgreed] = useState(false);
@@ -332,7 +318,7 @@ export default function PaymentPage() {
     if (!stripePromise || !rentalId || !user) return;
     if (intentData) return; // already have a live PaymentIntent, don't create another
     if (rental && rental.depositPaid) {
-      setSuccess(true);
+      setResult("active");
       return;
     }
     if (rental && rental.status !== "pending_payment") {
@@ -356,8 +342,9 @@ export default function PaymentPage() {
           renewalConsent: true,
           renewalTermsVersion: RENEWAL_TERMS_VERSION,
         });
-        const data = await res.json() as IntentData;
-        setIntentData(data);
+        const data = await res.json() as IntentData | AlreadyPaid;
+        if ("alreadyPaid" in data) handleDone(ACCEPTED_OUTCOMES.includes(data.outcome) ? "active" : "refund");
+        else setIntentData(data);
       } catch (err) {
         // apiRequest throws on every non-2xx; the server's own message
         // ("Renewal terms changed; reload and review them", "Deposit already
@@ -369,15 +356,20 @@ export default function PaymentPage() {
     })();
   }, [stripePromise, rentalId, user, rental, intentData, agreed]);
 
-  function handleSuccess() {
-    setSuccess(true);
+  function handleDone(outcome: PaymentResult) {
+    setResult(outcome);
     // The dashboard caches under this key with staleTime Infinity; without the
-    // invalidation it would still show "Pay Security Deposit" after paying.
+    // invalidation it would still ask for the first payment after paying.
     queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
     queryClient.invalidateQueries({ queryKey: ["/api/rentals"] });
-    toast({ title: "Payment successful!", description: "Your security deposit has been received and your rental is now active." });
-    setTimeout(() => navigate("/dashboard"), 3000);
   }
+
+  const RESULT_COPY: Record<PaymentResult, { title: string; body: string }> = {
+    active: { title: "Payment received", body: "We received your first payment and your rental is now active. A confirmation email is on its way." },
+    activating: { title: "Payment received", body: "We received your first payment. Your rental will show as active shortly. Please do not pay again; contact us if it has not changed within an hour." },
+    processing: { title: "Payment processing", body: "Your bank is still processing this payment. We will email you when it clears. Please do not pay again." },
+    refund: { title: "Payment received, rental not active", body: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund." },
+  };
 
   if (authLoading || !user) {
     return (
@@ -403,13 +395,13 @@ export default function PaymentPage() {
         </button>
 
         {/* Success state */}
-        {success ? (
+        {result ? (
           <div className="text-center py-12">
-            <CheckCircle className="w-16 h-16 text-green-400 mx-auto mb-4" />
-            <h1 className="text-2xl font-black mb-2">Payment Received!</h1>
-            <p className="text-muted-foreground mb-6">
-              Your security deposit has been processed and your rental is now active. You'll receive a confirmation email shortly.
-            </p>
+            {result === "refund"
+              ? <AlertTriangle className="w-16 h-16 text-yellow-400 mx-auto mb-4" />
+              : <CheckCircle className="w-16 h-16 text-green-400 mx-auto mb-4" />}
+            <h1 className="text-2xl font-black mb-2">{RESULT_COPY[result].title}</h1>
+            <p className="text-muted-foreground mb-6">{RESULT_COPY[result].body}</p>
             <Button
               className="bg-primary hover:bg-primary/90 text-white"
               onClick={() => navigate("/dashboard")}
@@ -423,13 +415,13 @@ export default function PaymentPage() {
             <div className="mb-8">
               <div className="flex items-center gap-2 mb-2">
                 <Truck className="w-5 h-5 text-primary" />
-                <span className="text-sm font-bold uppercase tracking-wider text-primary">Security Deposit</span>
+                <span className="text-sm font-bold uppercase tracking-wider text-primary">First Payment</span>
               </div>
               <h1 className="text-3xl font-black tracking-tight">
                 {intentData ? intentData.trailerLabel : "Trailer Rental"}
               </h1>
               <p className="text-muted-foreground text-sm mt-1">
-                2-month security deposit required to activate your rental
+                First month's rent and a refundable deposit, due before pickup
               </p>
             </div>
 
@@ -438,7 +430,7 @@ export default function PaymentPage() {
               {[
                 { icon: ShieldCheck, text: "No mileage fees" },
                 { icon: Lock, text: "Secure payment" },
-                { icon: CheckCircle, text: "Fully refundable deposit" },
+                { icon: CheckCircle, text: "Refundable one-month deposit" },
               ].map(({ icon: Icon, text }) => (
                 <div key={text} className="flex items-center gap-1.5 text-xs text-muted-foreground bg-secondary/40 border border-border rounded-lg px-3 py-2">
                   <Icon className="w-3 h-3 text-primary flex-shrink-0" />
@@ -497,7 +489,7 @@ export default function PaymentPage() {
                   intentData={intentData}
                   agreed={agreed}
                   onAgreedChange={setAgreed}
-                  onSuccess={handleSuccess}
+                  onDone={handleDone}
                 />
               </Elements>
             )}

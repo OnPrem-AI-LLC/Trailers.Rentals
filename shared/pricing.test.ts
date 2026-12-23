@@ -1,0 +1,54 @@
+// npx tsx --test shared/pricing.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
+import { checkoutTrial, firstRenewalAt, subscriptionTrialEnd } from "./renewal";
+
+const DAY = 24 * 60 * 60 * 1000;
+const withPlan = { monthlyRate: 139000, servicePlanMonthly: 25000 };
+const noPlan = { monthlyRate: 179000, servicePlanMonthly: 0 };
+
+test("the first payment is rent + one month deposit + plan", () => {
+  assert.deepEqual(firstPaymentBreakdown(withPlan), { rentCents: 139000, depositCents: 139000, planCents: 25000, totalCents: 303000 });
+  assert.equal(firstPaymentCents(noPlan), 358000);
+  assert.equal(firstPaymentCents({ monthlyRate: 179000, servicePlanMonthly: null }), 358000);
+});
+
+test("lines add up to the total and the plan line appears only when taken", () => {
+  for (const r of [withPlan, noPlan]) {
+    assert.equal(firstPaymentLines(r).reduce((n, l) => n + l.cents, 0), firstPaymentCents(r));
+  }
+  assert.deepEqual(firstPaymentLines(withPlan).map((l) => l.key), ["rent", "deposit", "plan"]);
+  assert.deepEqual(firstPaymentLines(noPlan).map((l) => l.key), ["rent", "deposit"]);
+});
+
+test("the Stripe description and agreement clause carry every amount", () => {
+  assert.equal(
+    firstPaymentDescription(withPlan, "2014 Wabash Dry Van"),
+    "First payment, 2014 Wabash Dry Van: First month's rent $1,390 + Refundable security deposit (one month) $1,390 + Service Plan, first month $250 = $3,030",
+  );
+  assert.match(firstPaymentTerms(withPlan), /\$1,390 \(one month's rent\) and the first month of the Service Plan, \$250, for a total of \$3,030\. Monthly billing of \$1,640/);
+  assert.match(firstPaymentTerms(noPlan), /rent of \$1,790 and a refundable security deposit of \$1,790 \(one month's rent\), for a total of \$3,580/);
+});
+
+test("API subscriptions start 30 days after the first payment, or now once that has passed", () => {
+  const start = new Date("2026-12-22T15:00:00Z");
+  assert.equal(firstRenewalAt(start).toISOString(), "2027-01-21T15:00:00.000Z");
+  assert.equal(subscriptionTrialEnd(start, new Date(start.getTime() + 5 * DAY))?.toISOString(), "2027-01-21T15:00:00.000Z");
+  assert.equal(subscriptionTrialEnd(start, new Date(start.getTime() + 31 * DAY)), null);
+  assert.equal(subscriptionTrialEnd(null), null);
+});
+
+test("Checkout respects Stripe's 48-hour minimum without charging a covered day", () => {
+  const start = new Date("2026-12-22T15:00:00Z");
+  const end = firstRenewalAt(start).getTime();
+  const at = (msLeft: number) => checkoutTrial(start, new Date(end - msLeft));
+  assert.deepEqual(at(10 * DAY), { kind: "until", firstChargeAt: new Date(end) });
+  for (const hours of [1, 23, 25, 47, 49]) {
+    const t = at(hours * 60 * 60 * 1000);
+    assert.equal(t.kind, "days");
+    if (t.kind === "days") assert.ok(t.firstChargeAt.getTime() >= end, `${hours}h left`);
+  }
+  assert.deepEqual(at(0), { kind: "none" });
+  assert.deepEqual(checkoutTrial(null), { kind: "none" });
+});

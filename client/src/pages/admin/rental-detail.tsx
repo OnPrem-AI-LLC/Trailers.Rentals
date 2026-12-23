@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { Input } from "@/components/ui/input";
 import {
   Truck, Building2, ChevronLeft, FileText, ExternalLink, CheckCircle,
@@ -20,7 +20,9 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { formatTypeLabel } from "@/lib/trailer-utils";
 import type { Rental, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
-import { SERVICE_PLAN, formatCents, monthlyTotalCents } from "@shared/pricing";
+import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
+import { COMPANY } from "@shared/constants";
+import FirstPaymentLines from "@/components/first-payment-lines";
 
 interface TrailerInfo {
   id: string;
@@ -74,6 +76,9 @@ export default function AdminRentalDetail() {
   const qc = useQueryClient();
 
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
+  const [activationReason, setActivationReason] = useState("");
+  const [showOfflineForm, setShowOfflineForm] = useState(false);
+  const [offline, setOffline] = useState({ method: "", reference: "", reason: "" });
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceDesc, setInvoiceDesc] = useState("");
@@ -117,26 +122,25 @@ export default function AdminRentalDetail() {
       qc.invalidateQueries({ queryKey: ["/api/admin/rentals", rentalId] });
       qc.invalidateQueries({ queryKey: ["/api/admin/rentals"] });
       setPendingStatus(null);
+      setActivationReason("");
       toast({ title: "Rental updated" });
     },
-    onError: (err: Error) => toast({ title: "Update failed", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Update failed", description: serverMessage(err, "The rental was not changed."), variant: "destructive" }),
   });
 
   const confirmDepositMut = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/stripe/confirm-deposit", { rentalId });
-      if (!res.ok) {
-        const err = await res.json() as { message: string };
-        throw new Error(err.message);
-      }
+    mutationFn: async (offlinePayment?: { method: string; reference?: string; reason: string }) => {
+      const res = await apiRequest("POST", "/api/stripe/confirm-deposit", { rentalId, ...(offlinePayment ? { offline: offlinePayment } : {}) });
       return res.json();
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/admin/rentals", rentalId] });
       qc.invalidateQueries({ queryKey: ["/api/admin/rentals"] });
-      toast({ title: "Deposit confirmed", description: "Rental is now active." });
+      setShowOfflineForm(false);
+      setOffline({ method: "", reference: "", reason: "" });
+      toast({ title: "First payment recorded", description: "The rental is active." });
     },
-    onError: (err: Error) => toast({ title: "Failed to confirm deposit", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Payment not recorded", description: serverMessage(err, "The rental was not changed."), variant: "destructive" }),
   });
 
   const createInvoiceMut = useMutation({
@@ -399,10 +403,6 @@ export default function AdminRentalDetail() {
                     <div className="text-xs text-muted-foreground mb-0.5">Monthly Rate</div>
                     <div className="font-bold text-lg">${(rental.monthlyRate / 100).toLocaleString()}<span className="text-sm font-normal text-muted-foreground">/mo</span></div>
                   </div>
-                  <div>
-                    <div className="text-xs text-muted-foreground mb-0.5">2-Month Deposit</div>
-                    <div className="font-bold text-lg">${(rental.monthlyRate * 2 / 100).toLocaleString()}</div>
-                  </div>
                   {(rental.servicePlanMonthly ?? 0) > 0 && (
                     <div>
                       <div className="text-xs text-muted-foreground mb-0.5">{SERVICE_PLAN.name}</div>
@@ -410,7 +410,7 @@ export default function AdminRentalDetail() {
                     </div>
                   )}
                   <div>
-                    <div className="text-xs text-muted-foreground mb-0.5">Deposit Status</div>
+                    <div className="text-xs text-muted-foreground mb-0.5">First Payment</div>
                     {rental.depositPaid ? (
                       <div className="flex items-center gap-1 text-green-400 font-semibold"><CheckCircle className="w-4 h-4" /> Paid</div>
                     ) : (
@@ -425,6 +425,23 @@ export default function AdminRentalDetail() {
                       <div className="text-muted-foreground text-xs">Not set up</div>
                     )}
                   </div>
+                </div>
+
+                <div className="mt-4 pt-4 border-t border-border">
+                  {!rental.depositPaid ? (
+                    <FirstPaymentLines rental={rental} totalLabel="First payment due" />
+                  ) : (
+                    // What was collected, not what today's rate would give
+                    <div className="space-y-1 text-sm">
+                      {rental.firstPaymentAmount != null && (
+                        <div className="flex justify-between"><span className="text-muted-foreground">First payment collected</span><span>{formatCents(rental.firstPaymentAmount)}</span></div>
+                      )}
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Refundable security deposit</span>
+                        <span>{rental.depositAmount != null ? formatCents(rental.depositAmount) : "Not recorded; see the signed agreement"}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Agreement link */}
@@ -819,6 +836,8 @@ export default function AdminRentalDetail() {
                     const info = STATUS_STYLES[st];
                     const isCurrent = rental.status === st;
                     const isPending = pendingStatus === st;
+                    // Going active before the money is in needs a reason, asked for below
+                    const needsReason = st === "active" && rental.status === "pending_payment" && !rental.depositPaid;
                     return (
                       <button
                         key={st}
@@ -829,7 +848,7 @@ export default function AdminRentalDetail() {
                         }`}
                         onClick={() => {
                           if (!isCurrent) {
-                            if (isPending) {
+                            if (isPending && !needsReason) {
                               updateMut.mutate({ status: st });
                             } else {
                               setPendingStatus(st);
@@ -839,13 +858,38 @@ export default function AdminRentalDetail() {
                         disabled={updateMut.isPending}
                       >
                         {info.label}
-                        {isPending && !isCurrent && (
+                        {isPending && !isCurrent && !needsReason && (
                           <span className="ml-2 text-primary font-bold">← Click again to confirm</span>
                         )}
                         {isCurrent && <span className="ml-2 opacity-60">current</span>}
                       </button>
                     );
                   })}
+                  {pendingStatus === "active" && rental.status === "pending_payment" && !rental.depositPaid && (
+                    <div className="space-y-2 p-3 bg-orange-950/30 border border-orange-900 rounded-lg">
+                      <p className="text-xs text-orange-300">
+                        The first payment of {formatCents(firstPaymentCents(rental))} has not been received. If the renter paid by check or wire, use
+                        "Record offline payment" below instead. A rental activated here cannot be billed through the site until its first payment is recorded.
+                      </p>
+                      <Textarea
+                        aria-label="Reason for activating without payment"
+                        placeholder="Reason for activating without payment"
+                        value={activationReason}
+                        onChange={(e) => setActivationReason(e.target.value)}
+                        rows={2}
+                        maxLength={500}
+                        className="text-sm"
+                      />
+                      <Button
+                        size="sm"
+                        className="w-full"
+                        disabled={updateMut.isPending || activationReason.trim().length < 3}
+                        onClick={() => updateMut.mutate({ status: "active", activationReason: activationReason.trim() })}
+                      >
+                        Activate without payment
+                      </Button>
+                    </div>
+                  )}
                   {pendingStatus && (
                     <button
                       className="w-full text-xs text-muted-foreground hover:text-foreground py-1"
@@ -861,33 +905,64 @@ export default function AdminRentalDetail() {
               <div className="bg-card border border-border rounded-xl p-5">
                 <h2 className="font-bold text-sm uppercase tracking-wider mb-4">Payment Controls</h2>
                 <div className="space-y-3">
-                  {!rental.depositPaid ? (
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-3">
-                        If the renter paid outside Stripe or via check, manually confirm their deposit to activate the rental.
+                  {rental.depositPaid ? (
+                    <div className="flex items-center gap-2 text-green-400 text-sm">
+                      <CheckCircle className="w-4 h-4" />
+                      First payment recorded
+                    </div>
+                  ) : ["pending_payment", "active", "active_in_use"].includes(rental.status) ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted-foreground">
+                        Card payments are recorded automatically. If one is missing, check Stripe. Record a check, wire or cash payment by hand.
                       </p>
                       <Button
                         size="sm"
                         className="w-full bg-green-700 hover:bg-green-600 text-white gap-2"
                         disabled={confirmDepositMut.isPending}
-                        onClick={() => confirmDepositMut.mutate()}
+                        onClick={() => confirmDepositMut.mutate(undefined)}
                       >
                         <CreditCard className="w-4 h-4" />
-                        {confirmDepositMut.isPending ? "Confirming…" : "Confirm Deposit Paid"}
+                        {confirmDepositMut.isPending ? "Checking…" : "Check Stripe for payment"}
                       </Button>
+                      {!showOfflineForm ? (
+                        <Button size="sm" variant="outline" className="w-full" onClick={() => setShowOfflineForm(true)}>
+                          Record offline payment
+                        </Button>
+                      ) : (
+                        <div className="space-y-2 p-3 bg-secondary/30 border border-border rounded-lg">
+                          <p className="text-xs text-muted-foreground">
+                            Confirms you received the full {formatCents(firstPaymentCents(rental))} outside Stripe. The renter's card payment page is closed, and they start monthly billing from their dashboard.
+                          </p>
+                          <Input aria-label="Payment method" placeholder="Method (check, wire, cash)" maxLength={60} className="h-8 text-sm"
+                            value={offline.method} onChange={(e) => setOffline((o) => ({ ...o, method: e.target.value }))} />
+                          <Input aria-label="Payment reference" placeholder="Reference (optional, e.g. check number)" maxLength={120} className="h-8 text-sm"
+                            value={offline.reference} onChange={(e) => setOffline((o) => ({ ...o, reference: e.target.value }))} />
+                          <Input aria-label="Reason" placeholder="Reason it was not paid online" maxLength={500} className="h-8 text-sm"
+                            value={offline.reason} onChange={(e) => setOffline((o) => ({ ...o, reason: e.target.value }))} />
+                          <div className="flex gap-2">
+                            <Button
+                              size="sm"
+                              className="flex-1"
+                              disabled={confirmDepositMut.isPending || offline.method.trim().length < 2 || offline.reason.trim().length < 3}
+                              onClick={() => confirmDepositMut.mutate({
+                                method: offline.method.trim(),
+                                reason: offline.reason.trim(),
+                                ...(offline.reference.trim() ? { reference: offline.reference.trim() } : {}),
+                              })}
+                            >
+                              Record payment
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setShowOfflineForm(false)}>Cancel</Button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 text-green-400 text-sm">
-                      <CheckCircle className="w-4 h-4" />
-                      Deposit confirmed
-                    </div>
-                  )}
-
-                  {rental.status === "pending_payment" && (
-                    <div className="flex items-start gap-2 p-3 bg-orange-950/30 border border-orange-900 rounded-lg text-xs text-orange-300">
-                      <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                      Awaiting renter to pay deposit via Stripe Checkout or manual confirmation above.
-                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {rental.status === "pending_agreement"
+                        ? "The first payment can be made once the renter signs the agreement."
+                        : "No first payment was recorded for this rental."}
+                    </p>
                   )}
 
                   {rental.stripeCustomerId && (
@@ -921,7 +996,7 @@ export default function AdminRentalDetail() {
                           <div className="text-xs text-muted-foreground mb-0.5">Next Billing Date</div>
                           <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                             <Calendar className="w-3.5 h-3.5 text-primary" />
-                            {new Date(invoiceData.nextBillingDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
+                            {new Date(invoiceData.nextBillingDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: COMPANY.timeZone })}
                           </div>
                         </div>
                       )}

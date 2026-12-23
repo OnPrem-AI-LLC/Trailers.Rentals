@@ -18,7 +18,7 @@ import {
   type RentalApplication,
   type Rental,
 } from "@shared/schema";
-import { RENEWAL_TERMS_VERSION, CANCELLATION_NOTICE_DAYS, renewalSummary } from "@shared/renewal";
+import { RENEWAL_TERMS_VERSION, CANCELLATION_NOTICE_DAYS, renewalSummary, checkoutTrial } from "@shared/renewal";
 import { requireAuth, requireAdmin, requireRenter } from "./auth";
 import { verifyUnsubscribeToken, renderUnsubscribePage } from "./unsubscribe";
 import {
@@ -29,6 +29,7 @@ import {
   isLiveSubscription,
   markSubscriptionEnded,
   cancelSubscriptionNow,
+  createMonthlySubscription,
 } from "./subscription-service";
 import { uploadToCloudinary, uploadDocumentToCloudinary, uploadRawToCloudinary, isCloudinaryConfigured } from "./cloudinary";
 import {
@@ -48,9 +49,15 @@ import {
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
 import { COMPANY } from "@shared/constants";
-import { SERVICE_PLAN, formatCents, monthlyTotalCents, firstPaymentCents, servicePlanCents } from "@shared/pricing";
+import {
+  SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents,
+  firstPaymentBreakdown, firstPaymentCents, firstPaymentLines, firstPaymentTerms,
+} from "@shared/pricing";
 import { formatTrailerName } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
+import { finalizeDepositPayment } from "./deposit-service";
+import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent } from "./first-payment";
+import { flagDepositRefund, stopBillingOnClose } from "./rental-closeout";
 import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { z } from "zod";
@@ -1902,7 +1909,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const signedAt = new Date();
       const signedAtStr = signedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
       const monthlyRateStr = `$${(rental.monthlyRate / 100).toLocaleString()}`;
-      const depositStr = `$${((rental.monthlyRate * 2) / 100).toLocaleString()}`;
       const planCents = servicePlanCents(rental);
       const planStr = formatCents(planCents);
       const totalStr = formatCents(monthlyTotalCents(rental));
@@ -1947,7 +1953,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   <tr><td>Monthly Rental Rate</td><td>${he(monthlyRateStr)}/month</td></tr>
   ${planCents > 0 ? `<tr><td>${he(SERVICE_PLAN.name)} (optional, selected)</td><td>${he(planStr)}/month — ${he(SERVICE_PLAN.summary)}</td></tr>
   <tr><td>Total Monthly</td><td>${he(totalStr)}/month</td></tr>` : ""}
-  <tr><td>Security Deposit</td><td>${he(depositStr)} (2 months — fully refundable)${planCents > 0 ? `, plus the first month of the ${he(SERVICE_PLAN.name)} (${he(planStr)}) due with it` : ""}</td></tr>
+  ${firstPaymentLines(rental).map((l) => `<tr><td>${he(l.label)}</td><td>${he(formatCents(l.cents))}</td></tr>`).join("\n  ")}
+  <tr><td>Total Due Before Pickup</td><td>${he(formatCents(firstPaymentCents(rental)))}</td></tr>
   <tr><td>Mileage</td><td>UNLIMITED — No mileage fees</td></tr>
   ${trailer?.type === "reefer" ? `<tr><td>Reefer Engine Hours</td><td>${trailer.engineHourRate ? `$${(trailer.engineHourRate / 100).toFixed(2)} per hour, billed monthly` : "INCLUDED — no hour allowance, no hour charges"}</td></tr>` : ""}
   <tr><td>Requested Pickup Date &amp; Time</td><td>${he(new Date(pickupDate).toLocaleString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</td></tr>
@@ -1966,7 +1973,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
 <h2>Terms &amp; Conditions Summary</h2>
 <ol style="font-size:13px;line-height:1.7;">
-  <li><strong>Payment Terms:</strong> Monthly rental fee of ${monthlyRateStr}${planCents > 0 ? ` plus the ${he(SERVICE_PLAN.name)} fee of ${planStr} (${totalStr} in total)` : ""} due on the same calendar day each month. A 2-month refundable security deposit of ${depositStr}${planCents > 0 ? ` and the first month of the ${he(SERVICE_PLAN.name)} (${planStr}) are` : " is"} required before pickup.</li>
+  <li><strong>Payment Terms:</strong> Monthly rental fee of ${monthlyRateStr}${planCents > 0 ? ` plus the ${he(SERVICE_PLAN.name)} fee of ${planStr} (${totalStr} in total)` : ""}. ${he(firstPaymentTerms(rental))}</li>
   <li><strong>No Mileage Restrictions:</strong> This agreement includes unlimited mileage — no per-mile charges whatsoever.</li>
   <li><strong>No Hidden Fees:</strong> Only the monthly rate${planCents > 0 ? `, the ${he(SERVICE_PLAN.name)} fee` : ""} and the refundable deposit. No setup, origination, administrative or mileage fees${hoursIncluded ? ", and no reefer engine-hour charges" : ""}.</li>
   <li><strong>Term:</strong> Month-to-month with 30 days written notice required to terminate.</li>
@@ -2231,13 +2238,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
         pickupDate: z.string().nullable().optional(),
-        monthlyRate: z.number().positive().optional(),
+        monthlyRate: z.number().int().positive().optional(),
+        rateReason: z.string().trim().min(3).max(500).optional(),
         servicePlanMonthly: z.number().int().min(0).max(1000000).optional(),
-        depositPaid: z.boolean().optional(),
-        agreementSignedAt: z.string().nullable().optional(),
-        stripeSubscriptionId: z.string().nullable().optional(),
-      });
-      const body = updateSchema.parse(req.body);
+        activationReason: z.string().trim().min(3).max(500).optional(),
+        // Payment, signature and subscription are recorded only by the flows
+        // that verify them, so this endpoint refuses those fields.
+      }).strict();
+      const { rateReason, activationReason, ...body } = updateSchema.parse(req.body);
+      if (Object.keys(body).length === 0) return res.status(400).json({ message: "Nothing to change" });
       const existingRental = await storage.getRental(req.params.id);
       if (!existingRental) return res.status(404).json({ message: "Rental not found" });
 
@@ -2255,23 +2264,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!allowed.includes(body.status)) {
           return res.status(400).json({ message: `Cannot transition from '${existingRental.status}' to '${body.status}'` });
         }
+        if (body.status === "pending_payment" && !existingRental.agreementSignedAt) {
+          return res.status(400).json({ message: "The renter has not signed the agreement yet. Signing moves the rental to pending payment by itself." });
+        }
       }
+
+      const listPrice = body.monthlyRate !== undefined && body.monthlyRate !== existingRental.monthlyRate
+        ? (await storage.getTrailer(existingRental.trailerId))?.priceMonthly ?? null
+        : null;
+      if (listPrice !== null && body.monthlyRate !== listPrice && !rateReason) {
+        return res.status(400).json({ message: `The rate differs from this trailer's list price of ${formatCents(listPrice)}. Give a reason.` });
+      }
+
+      const activating = body.status === "active" && existingRental.status === "pending_payment";
+      const activatingUnpaid = activating && !existingRental.depositPaid;
+      if (activatingUnpaid && !activationReason) {
+        return res.status(400).json({ message: "The first payment has not been received. Give a reason to activate this rental without it." });
+      }
+
+      // A closed rental must not stay payable: close the open card payment
+      // first, and stop if the renter's money is already in or on its way.
+      if ((body.status === "cancelled" || body.status === "completed") && !existingRental.depositPaid && existingRental.stripeDepositIntentId) {
+        try {
+          const settled = await closeIntent(await getUncachableStripeClient(), existingRental.stripeDepositIntentId);
+          if (settled) {
+            return res.status(409).json({
+              message: settled.status === "succeeded"
+                ? "The renter has already paid in Stripe. Use \"Check Stripe for payment\" to record it before you close this rental."
+                : "The renter's payment is processing in Stripe. Wait for it to finish before you close this rental.",
+            });
+          }
+        } catch (stripeErr) {
+          console.error(`[admin] could not close payment ${existingRental.stripeDepositIntentId}:`, stripeErr);
+          return res.status(502).json({ message: "Stripe could not close the renter's open payment, so the rental was not changed. Try again." });
+        }
+      }
+
       const payload: UpdateRental = {
         ...(body.status !== undefined ? { status: body.status } : {}),
         ...(body.monthlyRate !== undefined ? { monthlyRate: body.monthlyRate } : {}),
         ...(body.servicePlanMonthly !== undefined ? { servicePlanMonthly: body.servicePlanMonthly } : {}),
-        ...(body.depositPaid !== undefined ? { depositPaid: body.depositPaid } : {}),
-        // A new or removed subscription id invalidates any stored cancel schedule
-        ...(body.stripeSubscriptionId !== undefined
-          ? { stripeSubscriptionId: body.stripeSubscriptionId, subscriptionCancelRequestedAt: null, subscriptionEndsAt: null }
-          : {}),
+        // What a payment would have set: the start of the rental and its QR tokens.
+        ...(activating ? {
+          startDate: existingRental.startDate ?? new Date(),
+          pickupToken: existingRental.pickupToken ?? randomBytes(32).toString("hex"),
+          returnToken: existingRental.returnToken ?? randomBytes(32).toString("hex"),
+        } : {}),
         ...(body.startDate !== undefined ? { startDate: body.startDate ? new Date(body.startDate) : null } : {}),
         ...(body.endDate !== undefined ? { endDate: body.endDate ? new Date(body.endDate) : null } : {}),
         ...(body.pickupDate !== undefined ? { pickupDate: body.pickupDate ? new Date(body.pickupDate) : null } : {}),
-        ...(body.agreementSignedAt !== undefined ? { agreementSignedAt: body.agreementSignedAt ? new Date(body.agreementSignedAt) : null } : {}),
       };
       const rental = await storage.updateRental(req.params.id, payload);
       if (!rental) return res.status(404).json({ message: "Rental not found" });
+
+      if (activating) await storage.updateTrailer(existingRental.trailerId, { status: "rented" });
+      if (activatingUnpaid) {
+        await logAuditEvent({
+          req,
+          userId: req.session.userId!,
+          actionType: "rental_activated_without_deposit",
+          entityType: "rental",
+          entityId: rental.id,
+          description: `Admin activated the rental before its first payment of ${formatCents(firstPaymentCents(rental))} was received. Reason: ${activationReason}`,
+          metadata: { activationReason, amountOutstanding: firstPaymentCents(rental) },
+          isAdminEntry: true,
+        });
+      }
 
       // Side effects for terminal status transitions
       if (body.status === "completed" || body.status === "cancelled") {
@@ -2281,27 +2339,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           (e: unknown) => console.error(`[admin] Failed to update trailer status:`, e)
         );
 
-        // Cancel Stripe subscription if active (and revoke the consent that covered it)
-        if (existingRental.stripeSubscriptionId) {
-          try {
-            await cancelSubscriptionNow(existingRental, { how: `admin set rental ${body.status}`, userId: req.session.userId!, isAdminEntry: true, ipAddress: req.ip });
-          } catch (subErr) {
-            console.error(`[admin] Failed to cancel subscription ${existingRental.stripeSubscriptionId}:`, subErr);
-          }
-        }
-
-        // Flag deposit refund if rental was completed and deposit was paid
-        if (body.status === "completed" && existingRental.depositPaid) {
-          await logAuditEvent({
-            req,
-            userId: null,
-            actionType: "deposit_refund_needed",
-            entityType: "rental",
-            entityId: rental.id,
-            description: `ACTION REQUIRED: Security deposit refund needed for completed rental. Process via Stripe dashboard.`,
-            isAdminEntry: true,
-          });
-        }
+        // Stop monthly billing (and revoke the consent that covered it), then
+        // flag the deposit, and only the deposit, for refund.
+        const actor = { userId: req.session.userId!, isAdminEntry: true, ipAddress: req.ip };
+        await stopBillingOnClose(existingRental, `admin set rental ${body.status}`, actor);
+        await flagDepositRefund(existingRental, actor);
       }
 
       const changedFields = Object.keys(body);
@@ -2317,8 +2359,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "rental_updated_by_admin",
         entityType: "rental",
         entityId: rental.id,
-        description: `Admin updated rental fields: ${changedFields.join(", ")}`,
-        metadata: { fields: changedFields, before: rentalBefore, after: rentalAfter },
+        description: `Admin updated rental fields: ${changedFields.join(", ")}`
+          + (body.status ? ` (status: ${existingRental.status} to ${body.status})` : "")
+          + (rateReason ? `. Reason for the rate: ${rateReason}` : ""),
+        metadata: { fields: changedFields, before: rentalBefore, after: rentalAfter, ...(rateReason ? { rateReason, listPrice } : {}) },
         isAdminEntry: true,
       });
       return res.json(rental);
@@ -2393,6 +2437,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (rental.stripeSubscriptionId) {
         return res.status(400).json({ message: "Subscription already exists" });
       }
+      if (!rental.depositPaid || !["active", "active_in_use"].includes(rental.status)) {
+        return res.status(409).json({ message: "Monthly billing starts only on an active rental whose first payment is recorded." });
+      }
       // Never enroll a renter who has not agreed to the renewal terms. The
       // dashboard's "Set Up Monthly Billing" path records consent and creates
       // the subscription through Checkout; this retry is only for rentals
@@ -2404,39 +2451,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const stripe = await getUncachableStripeClient();
-      // Idempotency keys prevent duplicate prices/subscription on concurrent admin
-      // retries; the Service Plan, when taken, is its own line.
-      const items = await monthlyPriceItems(stripe, rental, { idempotent: true });
-
-      // Calculate trial_end based on rental start date: first month is already covered by deposit.
-      // If rental started more than 30 days ago, begin billing immediately (no trial).
-      const startedAt = rental.startDate ? new Date(rental.startDate).getTime() : Date.now();
-      const daysSinceStart = (Date.now() - startedAt) / (1000 * 60 * 60 * 24);
-      const remainingTrialDays = Math.max(0, 30 - Math.floor(daysSinceStart));
-      const trialEnd = remainingTrialDays > 0
-        ? Math.floor(Date.now() / 1000) + remainingTrialDays * 24 * 60 * 60
-        : undefined;
-
-      const subscription = await stripe.subscriptions.create(
-        {
-          customer: rental.stripeCustomerId,
-          items,
-          metadata: { rentalId: rental.id, type: "monthly_rental", renewalTermsVersion: rental.renewalTermsVersion ?? "" },
-          payment_settings: {
-            payment_method_types: ["card"],
-            save_default_payment_method: "on_subscription",
-          },
-          proration_behavior: "none",
-          ...(trialEnd ? { trial_end: trialEnd } : {}),
-        } as Parameters<typeof stripe.subscriptions.create>[0],
-        { idempotencyKey: `sub_create_rental_${rental.id}` },
-      );
-
-      await storage.updateRental(rental.id, {
-        stripeSubscriptionId: subscription.id,
-        subscriptionCancelRequestedAt: null,
-        subscriptionEndsAt: null,
-      });
+      // Bill the card that made the first payment, unless the customer already
+      // has a default (they may have changed cards since).
+      const customer = await stripe.customers.retrieve(rental.stripeCustomerId);
+      if (!customer.deleted && !customer.invoice_settings?.default_payment_method) {
+        const intent = await findIntent(stripe, rental.stripeDepositIntentId);
+        const card = intent?.status === "succeeded" ? paymentFromIntent(intent).paymentMethodId : undefined;
+        if (card) await stripe.customers.update(rental.stripeCustomerId, { invoice_settings: { default_payment_method: card } });
+      }
+      const subscriptionId = await createMonthlySubscription(stripe, rental, rental.stripeCustomerId);
 
       await logAuditEvent({
         req,
@@ -2444,11 +2467,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "subscription_created_by_admin",
         entityType: "rental",
         entityId: rental.id,
-        description: `Admin manually created monthly subscription ${subscription.id} (retry)`,
+        description: `Admin manually created monthly subscription ${subscriptionId} (retry)`,
         isAdminEntry: true,
       });
 
-      return res.json({ success: true, subscriptionId: subscription.id });
+      return res.json({ success: true, subscriptionId });
     } catch (err: unknown) {
       console.error("Admin create-subscription error:", err);
       return res.status(500).json({ message: err instanceof Error ? err.message : "Failed to create subscription" });
@@ -2622,9 +2645,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Create PaymentIntent for deposit (Stripe Elements flow). This is the real
-  // billing path: finalizeDepositPayment auto-creates the monthly subscription
-  // after the deposit succeeds, so the renewal consent is collected here.
+  // Open the first payment: first month's rent, one-month deposit and the
+  // first month of the Service Plan (Stripe Elements flow). finalizeDepositPayment
+  // creates the monthly subscription once it succeeds, so the renewal consent
+  // is collected here.
   const depositIntentSchema = z.object({
     rentalId: z.string(),
     // Explicit consent to automatic renewal (ROSCA / state auto-renewal laws).
@@ -2652,7 +2676,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Rental is not awaiting payment" });
       }
       if (rental.depositPaid) {
-        return res.status(400).json({ message: "Deposit already paid" });
+        return res.status(400).json({ message: "The first payment has already been made" });
       }
       if (!rental.monthlyRate || rental.monthlyRate <= 0) {
         return res.status(400).json({ message: "Monthly rate not set on this rental. Contact admin." });
@@ -2675,63 +2699,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
           email: user.username,
           name: company?.name ?? `${user.firstName} ${user.lastName}`,
           metadata: { rentalId, companyId: rental.companyId, userId: user.id },
-        });
+        }, { idempotencyKey: `customer_rental_${rentalId}_${user.id}` });
         customerId = customer.id;
         await storage.updateRental(rentalId, { stripeCustomerId: customerId });
       }
 
-      // Two months' rent, plus the first month of the Service Plan when the rental carries one.
-      const planCents = servicePlanCents(rental);
-      const depositAmount = firstPaymentCents(rental);
       const trailer = await storage.getTrailer(rental.trailerId);
-      const trailerLabel = trailer ? `${trailer.year ?? ""} ${trailer.make ?? ""} ${trailer.type}`.trim() : "Trailer";
+      const trailerLabel = trailer ? formatTrailerName(trailer) : "Trailer";
+      const payment = await openFirstPayment(stripe, rental, { customerId, trailerName: trailerLabel });
 
-      // Reuse existing open PaymentIntent to prevent duplicate charges on page reload/retry
-      const REUSABLE_STATUSES = ["requires_payment_method", "requires_confirmation", "requires_action"];
-      let paymentIntent: Awaited<ReturnType<typeof stripe.paymentIntents.create>>;
-      if (rental.stripeDepositIntentId) {
-        try {
-          // Retrieve and cast to Stripe.PaymentIntent (single narrowing cast from Response<PaymentIntent>)
-          const existing = await stripe.paymentIntents.retrieve(rental.stripeDepositIntentId) as Stripe.PaymentIntent;
-          if (REUSABLE_STATUSES.includes(existing.status) && existing.amount === depositAmount) {
-            paymentIntent = existing as typeof paymentIntent;
-          } else {
-            // PI is either consumed, wrong amount, or not reusable — create new one
-            throw new Error(`PI not reusable (status: ${existing.status}, amount match: ${existing.amount === depositAmount})`);
-          }
-        } catch {
-          // Existing PI is cancelled/consumed — fall through to create new one
-          paymentIntent = await stripe.paymentIntents.create({
-            amount: depositAmount,
-            currency: "usd",
-            customer: customerId,
-            description: `2-month security deposit — ${trailerLabel} ($${(rental.monthlyRate / 100).toFixed(2)}/mo × 2)${planCents > 0 ? ` + ${SERVICE_PLAN.name} first month ($${(planCents / 100).toFixed(2)})` : ""}`,
-            metadata: { rentalId, type: "deposit", companyId: rental.companyId },
-            setup_future_usage: "off_session",
-            automatic_payment_methods: { enabled: true },
-          });
-          await storage.updateRental(rentalId, { stripeDepositIntentId: paymentIntent.id });
-        }
-      } else {
-        paymentIntent = await stripe.paymentIntents.create({
-          amount: depositAmount,
-          currency: "usd",
-          customer: customerId,
-          description: `2-month security deposit — ${trailerLabel} ($${(rental.monthlyRate / 100).toFixed(2)}/mo × 2)${planCents > 0 ? ` + ${SERVICE_PLAN.name} first month ($${(planCents / 100).toFixed(2)})` : ""}`,
-          metadata: { rentalId, type: "deposit", companyId: rental.companyId },
-          // Save payment method for off-session recurring billing (monthly subscription)
-          setup_future_usage: "off_session",
-          automatic_payment_methods: { enabled: true },
+      if (payment.state === "processing") {
+        return res.status(409).json({ message: "Your payment is processing. We will email you when it clears. Please do not pay again." });
+      }
+      if (payment.state === "succeeded") {
+        // Paid earlier, but the rental was never activated (the webhook and
+        // the return from the payment page both missed). Finish the job now.
+        const result = await finalizeDepositPayment({
+          rentalId,
+          ...paymentFromIntent(payment.intent),
+          triggeredBy: "client_callback",
+          userId: user.id,
+          ipAddress: req.ip,
         });
-        await storage.updateRental(rentalId, { stripeDepositIntentId: paymentIntent.id });
+        return res.json({ alreadyPaid: true, outcome: result.outcome, status: result.status });
+      }
+      if (payment.intent.id !== rental.stripeDepositIntentId) {
+        await storage.updateRental(rentalId, { stripeDepositIntentId: payment.intent.id });
       }
 
       return res.json({
-        clientSecret: paymentIntent.client_secret,
-        amount: depositAmount,
+        clientSecret: payment.intent.client_secret,
+        amount: payment.intent.amount,
         trailerLabel,
         monthlyRate: rental.monthlyRate,
-        servicePlanMonthly: planCents,
+        servicePlanMonthly: servicePlanCents(rental),
       });
     } catch (err: unknown) {
       // Surface the consent message itself so the payment page can show it
@@ -2763,114 +2764,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (intent.status !== "succeeded") {
         return res.status(400).json({ message: `Payment not yet completed (status: ${intent.status})` });
       }
-      if (intent.metadata?.rentalId !== rentalId) {
+      if (!isFirstPaymentFor(intent, rentalId)) {
         return res.status(400).json({ message: "Payment intent does not match this rental" });
       }
 
       // Use shared finalize service (idempotent — safe to call even if webhook already ran)
-      const { finalizeDepositPayment } = await import("./deposit-service");
       const result = await finalizeDepositPayment({
         rentalId,
-        paymentIntentId,
-        stripeCustomerId: typeof intent.customer === "string" ? intent.customer : undefined,
-        paymentMethodId: typeof intent.payment_method === "string" ? intent.payment_method : undefined,
+        ...paymentFromIntent(intent),
         triggeredBy: "client_callback",
         userId: user.id,
         ipAddress: req.ip,
       });
 
-      return res.json({ success: true, status: "active", ...result });
+      // The payment went through either way; the outcome says whether this
+      // rental could take it (a cancelled one cannot, and is refunded by hand).
+      const accepted = ["activated", "recorded", "already_paid"].includes(result.outcome);
+      return res.json({ success: accepted, ...result });
     } catch (err: unknown) {
       if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input" });
       console.error("Payment succeeded handler error:", err);
       return res.status(500).json({ message: "Internal server error" });
-    }
-  });
-
-  // Create deposit checkout session (2-month security deposit as one-time payment)
-  app.post("/api/stripe/create-deposit-session", requireRenter, async (req: Request, res: Response) => {
-    try {
-      const { rentalId } = z.object({ rentalId: z.string() }).parse(req.body);
-      const rental = await storage.getRental(rentalId);
-      if (!rental) return res.status(404).json({ message: "Rental not found" });
-
-      // Ensure this renter owns this rental
-      const user = await storage.getUser(req.session.userId!);
-      if (!user || user.companyId !== rental.companyId) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-      if (rental.status !== "pending_payment") {
-        return res.status(400).json({ message: "Rental is not awaiting payment" });
-      }
-      if (rental.depositPaid) {
-        return res.status(400).json({ message: "Deposit already paid" });
-      }
-      if (!rental.monthlyRate || rental.monthlyRate <= 0) {
-        return res.status(400).json({ message: "Monthly rate not set on this rental. Contact admin." });
-      }
-
-      const trailer = await storage.getTrailer(rental.trailerId);
-      const company = await storage.getCompany(rental.companyId);
-
-      const stripe = await getUncachableStripeClient();
-
-      // Create or get Stripe customer tied to this rental
-      let customerId = rental.stripeCustomerId;
-      if (!customerId) {
-        const customer = await stripe.customers.create({
-          email: user.username,
-          name: company?.name ?? user.firstName + " " + user.lastName,
-          metadata: { rentalId, companyId: rental.companyId, userId: user.id },
-        });
-        customerId = customer.id;
-        await storage.updateRental(rentalId, { stripeCustomerId: customerId });
-      }
-
-      const depositAmount = rental.monthlyRate * 2; // 2-month deposit in cents
-      const planCents = servicePlanCents(rental); // first month of the Service Plan, when taken
-      const trailerLabel = trailer ? `${trailer.year ?? ""} ${trailer.make ?? ""} ${trailer.type}`.trim() : "Trailer";
-      const baseUrl = getBaseUrl(req);
-
-      const session = await stripe.checkout.sessions.create({
-        customer: customerId,
-        payment_method_types: ["card"],
-        mode: "payment",
-        line_items: [
-          {
-            price_data: {
-              currency: "usd",
-              unit_amount: depositAmount,
-              product_data: {
-                name: `Security Deposit — ${trailerLabel}`,
-                description: `2-month refundable security deposit for trailer rental. Monthly rate: $${(rental.monthlyRate / 100).toFixed(2)}/mo`,
-              },
-            },
-            quantity: 1,
-          },
-          ...(planCents > 0
-            ? [{
-                price_data: {
-                  currency: "usd",
-                  unit_amount: planCents,
-                  product_data: { name: `${SERVICE_PLAN.name} — first month`, description: SERVICE_PLAN.summary },
-                },
-                quantity: 1,
-              }]
-            : []),
-        ],
-        metadata: { rentalId, type: "deposit" },
-        payment_intent_data: {
-          metadata: { rentalId, type: "deposit" },
-        },
-        success_url: `${baseUrl}/dashboard?payment=success&rentalId=${rentalId}`,
-        cancel_url: `${baseUrl}/dashboard?payment=cancelled`,
-      });
-
-      return res.json({ url: session.url, sessionId: session.id });
-    } catch (err: unknown) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input", errors: err.errors });
-      console.error("Stripe deposit session error:", err);
-      return res.status(500).json({ message: err instanceof Error ? err.message : "Failed to create payment session" });
     }
   });
 
@@ -2899,7 +2813,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Access denied" });
       }
       if (!rental.depositPaid) {
-        return res.status(400).json({ message: "Deposit must be paid first" });
+        return res.status(400).json({ message: "The first payment must be made first" });
       }
       if (rental.status !== "active" && rental.status !== "active_in_use") {
         return res.status(400).json({ message: "This rental is not active" });
@@ -2969,11 +2883,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // this one exists.
       await expireOpenCheckoutSessions(stripe, customerId, rentalId);
 
-      const trailerLabel = trailer ? `${trailer.year ?? ""} ${trailer.make ?? ""} ${trailer.type}`.trim() : "Trailer";
+      const trailerLabel = trailer ? formatTrailerName(trailer) : "Trailer";
       const baseUrl = getBaseUrl(req);
 
       // Recurring price(s) on the fly: rent, plus the Service Plan when the rental carries one
       const lineItems = await monthlyPriceItems(stripe, rental, { idempotent: false, rentName: `Monthly Rental — ${trailerLabel}` });
+
+      // The first payment already covers the first 30 days: charge from then
+      // on, or now when they have passed.
+      const trial = checkoutTrial(rental.startDate);
+      const firstCharge = trial.kind === "none"
+        ? "The first monthly charge is made today."
+        : `Your first payment covers the rental until then: the first monthly charge is on ${trial.firstChargeAt.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone })}.`;
 
       const session = await stripe.checkout.sessions.create({
         customer: customerId,
@@ -2990,6 +2911,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // created by deposit-service, so webhooks and Stripe searches treat
         // both alike; checkout.session.completed attaches it to the rental.
         subscription_data: {
+          ...(trial.kind === "until" ? { trial_end: Math.floor(trial.firstChargeAt.getTime() / 1000) } : {}),
+          ...(trial.kind === "days" ? { trial_period_days: trial.days } : {}),
           metadata: {
             rentalId,
             type: "monthly_rental",
@@ -2998,7 +2921,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           },
         },
         // Repeat the renewal terms next to Stripe's own pay button
-        custom_text: { submit: { message: renewalSummary(rental.monthlyRate, servicePlanCents(rental)) } },
+        custom_text: { submit: { message: `${firstCharge} ${renewalSummary(rental.monthlyRate, servicePlanCents(rental))}` } },
         // session_id lets the dashboard attach the subscription on return,
         // before the webhook lands, so the setup box does not reappear.
         success_url: `${baseUrl}/dashboard?subscription=success&rentalId=${rentalId}&session_id={CHECKOUT_SESSION_ID}`,
@@ -3067,27 +2990,87 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Mark deposit as paid (called after Stripe webhook or manual admin override)
-  // Side-effects: trailer → "rented", rental → "active", confirmation email sent
+  // Admin: record the first payment. Without `offline`, Stripe must confirm a
+  // succeeded payment for this rental and this amount; otherwise nothing
+  // changes. With `offline`, the admin records a check, wire or cash payment
+  // and says why, and the renter's open card payment is closed first so the
+  // same money cannot be taken twice.
+  const confirmDepositSchema = z.object({
+    rentalId: z.string(),
+    paymentIntentId: z.string().trim().min(1).max(200).optional(),
+    offline: z.object({
+      method: z.string().trim().min(2, "Say how it was paid").max(60),
+      reference: z.string().trim().max(120).optional(),
+      reason: z.string().trim().min(3, "A reason is required").max(500),
+    }).optional(),
+  });
+
   app.post("/api/stripe/confirm-deposit", requireAdmin, async (req: Request, res: Response) => {
     try {
-      const { rentalId } = z.object({ rentalId: z.string() }).parse(req.body);
+      const { rentalId, paymentIntentId, offline } = confirmDepositSchema.parse(req.body);
       const rental = await storage.getRental(rentalId);
       if (!rental) return res.status(404).json({ message: "Rental not found" });
+      if (rental.depositPaid) return res.status(409).json({ message: "The first payment is already recorded for this rental." });
+      if (!["pending_payment", "active", "active_in_use"].includes(rental.status)) {
+        return res.status(409).json({ message: `A payment cannot be recorded while the rental is ${rental.status.replace(/_/g, " ")}.` });
+      }
 
-      const { finalizeDepositPayment } = await import("./deposit-service");
-      const result = await finalizeDepositPayment({
-        rentalId,
-        triggeredBy: "admin_manual",
-        userId: req.session.userId!,
-        ipAddress: req.ip,
-      });
+      const by = { triggeredBy: "admin_manual" as const, userId: req.session.userId!, ipAddress: req.ip };
+      const expected = firstPaymentCents(rental);
+      const intentId = paymentIntentId ?? rental.stripeDepositIntentId;
+      let intent: Stripe.PaymentIntent | null = null;
 
+      if (offline) {
+        // Null once the open card payment is closed, or if there was none.
+        intent = rental.stripeDepositIntentId
+          ? await closeIntent(await getUncachableStripeClient(), rental.stripeDepositIntentId)
+          : null;
+        if (!intent) {
+          const result = await finalizeDepositPayment({
+            rentalId,
+            depositAmount: firstPaymentBreakdown(rental).depositCents,
+            firstPaymentAmount: expected,
+            offline,
+            ...by,
+          });
+          if (!["activated", "recorded"].includes(result.outcome)) {
+            return res.status(409).json({ message: "The rental changed while the payment was being recorded. Reload and check it." });
+          }
+          return res.json({ ...result, rentalId });
+        }
+        if (intent.status === "succeeded") {
+          return res.status(409).json({ message: "The renter has already paid by card in Stripe. Use \"Check Stripe for payment\" instead." });
+        }
+      } else {
+        intent = intentId ? await findIntent(await getUncachableStripeClient(), intentId) : null;
+      }
+
+      if (!intent) {
+        return res.status(409).json({
+          message: intentId
+            ? "Stripe has no payment with that id. The rental was not changed."
+            : "The renter has not started a payment in Stripe. The rental was not changed.",
+        });
+      }
+      if (intent.status !== "succeeded") {
+        return res.status(409).json({ message: `Stripe has not received this payment (status: ${intent.status.replace(/_/g, " ")}). The rental was not changed.` });
+      }
+      if (!isFirstPaymentFor(intent, rentalId)) {
+        return res.status(409).json({ message: "That Stripe payment is not the first payment for this rental. The rental was not changed." });
+      }
+      if (intent.amount_received < expected) {
+        return res.status(409).json({ message: `Stripe received ${formatCents(intent.amount_received)}, less than the ${formatCents(expected)} due. The rental was not changed.` });
+      }
+
+      const result = await finalizeDepositPayment({ rentalId, ...paymentFromIntent(intent), ...by });
+      if (!["activated", "recorded", "already_paid"].includes(result.outcome)) {
+        return res.status(409).json({ message: "The rental changed while the payment was being recorded. Reload and check it." });
+      }
       return res.json({ ...result, rentalId });
     } catch (err: unknown) {
-      if (err instanceof z.ZodError) return res.status(400).json({ message: "Invalid input" });
-      console.error(err);
-      return res.status(500).json({ message: "Internal server error" });
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });
+      console.error("confirm-deposit error:", err);
+      return res.status(500).json({ message: "Could not check this payment with Stripe. The rental was not changed." });
     }
   });
 
@@ -3140,18 +3123,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           : Promise.resolve({ data: [] as Stripe.Invoice[] }),
       ]);
 
-      // Compute next billing date from rental start date (monthly cycle).
-      // Avoids an extra Stripe API call and sidesteps SDK version type divergence.
+      // The next charge as Stripe has it. During the days covered by the first
+      // payment that is the end of the trial. Null when billing stops first.
       let nextBillingDate: string | null = null;
-      if (rental.stripeSubscriptionId && rental.startDate) {
-        const startMs = new Date(rental.startDate).getTime();
-        const now = Date.now();
-        // Average month ≈ 30.44 days; find how many complete months have elapsed
-        const avgMonthMs = 30.44 * 24 * 60 * 60 * 1000;
-        const monthsElapsed = Math.max(0, Math.floor((now - startMs) / avgMonthMs));
-        const nextBilling = new Date(rental.startDate);
-        nextBilling.setMonth(nextBilling.getMonth() + monthsElapsed + 1);
-        nextBillingDate = nextBilling.toISOString();
+      if (rental.stripeSubscriptionId) {
+        try {
+          const sub = await stripe.subscriptions.retrieve(rental.stripeSubscriptionId);
+          const periodEnd = sub.items.data[0]?.current_period_end ?? null;
+          const stopsFirst = sub.cancel_at_period_end || (sub.cancel_at !== null && periodEnd !== null && sub.cancel_at <= periodEnd);
+          if (periodEnd && isLiveSubscription(sub) && !stopsFirst) nextBillingDate = new Date(periodEnd * 1000).toISOString();
+        } catch (subErr) {
+          console.warn(`[invoices] could not read subscription ${rental.stripeSubscriptionId}:`, subErr instanceof Error ? subErr.message : subErr);
+        }
       }
 
       // Stripe dashboard links — admin-only to prevent leaking internal Stripe IDs to renters
@@ -3184,7 +3167,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const seenIds = new Set<string>();
       const rentalInvoices: Stripe.Invoice[] = [];
       for (const inv of [...metadataInvoices, ...subscriptionInvoices]) {
-        if (!seenIds.has(inv.id)) { seenIds.add(inv.id); rentalInvoices.push(inv); }
+        // The $0 invoice that opens a subscription charged nothing and is not shown.
+        if (inv.total !== 0 && !seenIds.has(inv.id)) { seenIds.add(inv.id); rentalInvoices.push(inv); }
       }
 
       return res.json({
@@ -3762,14 +3746,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Set trailer to maintenance — admin reactivates after processing
       await storage.updateTrailer(rental.trailerId, { status: "maintenance" });
 
-      // Cancel Stripe subscription if active (and revoke the consent that covered it)
-      if (rental.stripeSubscriptionId) {
-        try {
-          await cancelSubscriptionNow(rental, { how: "trailer returned", ipAddress: req.ip });
-        } catch (subErr) {
-          console.error(`[return] Failed to cancel subscription ${rental.stripeSubscriptionId}:`, subErr);
-        }
-      }
+      const actor = { userId: req.session.userId!, ipAddress: req.ip };
+      const billingStopped = await stopBillingOnClose(rental, "trailer returned", actor);
 
       await logAuditEvent({
         req,
@@ -3777,23 +3755,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "return_confirmed",
         entityType: "rental",
         entityId: rental.id,
-        description: `Return confirmed via QR code scan. Trailer set to maintenance. ${rental.stripeSubscriptionId ? "Subscription cancelled." : ""} Deposit refund requires admin action.`,
+        description: `Return confirmed via QR code scan. Trailer set to maintenance. ${rental.stripeSubscriptionId ? (billingStopped ? "Subscription cancelled." : "The subscription could NOT be cancelled.") : ""}${rental.depositPaid ? " The security deposit refund needs admin action." : ""}`,
         metadata: { method: "qr_scan", confirmedBy: user.username },
         isAdminEntry: false,
       });
 
-      // Flag deposit refund needed (only if deposit was actually paid)
-      if (rental.depositPaid) {
-        await logAuditEvent({
-          req,
-          userId: null,
-          actionType: "deposit_refund_needed",
-          entityType: "rental",
-          entityId: rental.id,
-          description: `ACTION REQUIRED: Security deposit refund needed for completed rental. Process via Stripe dashboard.`,
-          isAdminEntry: true,
-        });
-      }
+      await flagDepositRefund(rental, actor);
 
       // Send return confirmation emails (fire and forget)
       const trailer2 = await storage.getTrailer(rental.trailerId);

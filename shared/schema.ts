@@ -122,7 +122,12 @@ export const rentals = pgTable("rentals", {
   returnConfirmedAt: timestamp("return_confirmed_at"),
   monthlyRate: integer("monthly_rate").notNull(), // in cents, the trailer rent alone
   servicePlanMonthly: integer("service_plan_monthly").notNull().default(0), // cents per month for the optional Service Plan; 0 when not taken
-  depositPaid: boolean("deposit_paid").notNull().default(false),
+  depositPaid: boolean("deposit_paid").notNull().default(false), // the whole first payment was received
+  // What was actually collected, in cents. Refunds use deposit_amount, never the
+  // current rate. Null on a rental paid before 2026-12-22, whose signed
+  // agreement states its own (two-month) refundable deposit.
+  depositAmount: integer("deposit_amount"), // the refundable part
+  firstPaymentAmount: integer("first_payment_amount"), // rent + deposit + plan
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
   stripeDepositIntentId: text("stripe_deposit_intent_id"), // active deposit PaymentIntent (reused to prevent duplicates)

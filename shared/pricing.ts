@@ -119,16 +119,74 @@ export function monthlyTotalCents(r: PricedRental): number {
   return r.monthlyRate + servicePlanCents(r);
 }
 
-/** The security deposit: two months' rent. The plan is not part of it. */
-export function depositCents(r: PricedRental): number {
-  return r.monthlyRate * 2;
+// ── The first payment ──────────────────────────────────────────────────────
+// Due before pickup: the first month's rent, a refundable security deposit of
+// one month's rent, and the first month of the Service Plan when taken. It
+// covers the first FIRST_PERIOD_DAYS days (shared/renewal.ts); the monthly
+// subscription bills from then on. Every page, email, agreement and Stripe
+// description takes its lines from here.
+
+export interface FirstPaymentBreakdown {
+  rentCents: number;
+  /** The only refundable part. */
+  depositCents: number;
+  planCents: number;
+  totalCents: number;
 }
 
-/** Due before pickup: the deposit plus the first month of the plan, when taken. */
-export function firstPaymentCents(r: PricedRental): number {
-  return depositCents(r) + servicePlanCents(r);
+export function firstPaymentBreakdown(r: PricedRental): FirstPaymentBreakdown {
+  const rentCents = r.monthlyRate;
+  const depositCents = r.monthlyRate;
+  const planCents = servicePlanCents(r);
+  return { rentCents, depositCents, planCents, totalCents: rentCents + depositCents + planCents };
 }
+
+export function firstPaymentCents(r: PricedRental): number {
+  return firstPaymentBreakdown(r).totalCents;
+}
+
+export interface FirstPaymentLine {
+  key: "rent" | "deposit" | "plan";
+  label: string;
+  cents: number;
+}
+
+export function firstPaymentLines(r: PricedRental): FirstPaymentLine[] {
+  const b = firstPaymentBreakdown(r);
+  const lines: FirstPaymentLine[] = [
+    { key: "rent", label: "First month's rent", cents: b.rentCents },
+    { key: "deposit", label: "Refundable security deposit (one month)", cents: b.depositCents },
+  ];
+  if (b.planCents > 0) lines.push({ key: "plan", label: `${SERVICE_PLAN.name}, first month`, cents: b.planCents });
+  return lines;
+}
+
+/**
+ * One line for Stripe. A PaymentIntent has no line items, so its description
+ * is the only place the receipt can show the breakdown.
+ */
+export function firstPaymentDescription(r: PricedRental, trailerName: string): string {
+  const parts = firstPaymentLines(r).map((l) => `${l.label} ${formatCents(l.cents)}`);
+  return `First payment, ${trailerName}: ${parts.join(" + ")} = ${formatCents(firstPaymentCents(r))}`;
+}
+
+/** The payment clause of the rental agreement, for the signing page and the signed copy. */
+export function firstPaymentTerms(r: PricedRental): string {
+  const b = firstPaymentBreakdown(r);
+  const rentAndDeposit = `the first month's rent of ${formatCents(b.rentCents)}${b.planCents > 0 ? "," : " and"} a refundable security deposit of ${formatCents(b.depositCents)} (one month's rent)`;
+  const plan = b.planCents > 0 ? ` and the first month of the ${SERVICE_PLAN.name}, ${formatCents(b.planCents)}` : "";
+  return (
+    `Due before pickup: ${rentAndDeposit}${plan}, for a total of ${formatCents(b.totalCents)}. ` +
+    `Monthly billing of ${formatCents(monthlyTotalCents(r))} starts 30 days after that payment and repeats on the same day each month. ` +
+    `Only the security deposit is refundable, on return of the equipment in satisfactory condition.`
+  );
+}
+
+/** The rule in one sentence, for public copy that has no rental to price. */
+export const FIRST_PAYMENT_RULE =
+  "Due up front: the first month's rent plus a refundable security deposit of one month's rent.";
 
 export function formatCents(cents: number): string {
-  return `$${(cents / 100).toLocaleString("en-US")}`;
+  // Whole dollars stay short ($1,390); anything else keeps both digits ($1,390.50).
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }

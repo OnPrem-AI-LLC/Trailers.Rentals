@@ -1,0 +1,120 @@
+/**
+ * The Stripe PaymentIntent behind a rental's first payment: opening one,
+ * reading what it paid for, and closing it when it must not be paid any more.
+ */
+
+import type Stripe from "stripe";
+import type { Rental } from "@shared/schema";
+import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription } from "@shared/pricing";
+
+const PAYABLE_STATUSES: Stripe.PaymentIntent.Status[] = ["requires_payment_method", "requires_confirmation", "requires_action"];
+
+function isMissing(err: unknown): boolean {
+  return (err as { code?: string }).code === "resource_missing";
+}
+
+export async function findIntent(stripe: Stripe, id: string | null | undefined): Promise<Stripe.PaymentIntent | null> {
+  if (!id) return null;
+  try {
+    return await stripe.paymentIntents.retrieve(id);
+  } catch (err) {
+    if (isMissing(err)) return null;
+    throw err;
+  }
+}
+
+export function isFirstPaymentFor(intent: Stripe.PaymentIntent, rentalId: string): boolean {
+  return intent.metadata?.type === "deposit" && intent.metadata?.rentalId === rentalId;
+}
+
+/**
+ * Make an intent unpayable. Returns null once it is closed, or the intent
+ * itself when the money is already in ("succeeded") or on its way
+ * ("processing"), which the caller must deal with instead.
+ */
+export async function closeIntent(stripe: Stripe, id: string | null | undefined): Promise<Stripe.PaymentIntent | null> {
+  const intent = await findIntent(stripe, id);
+  if (!intent || intent.status === "canceled") return null;
+  if (intent.status === "succeeded" || intent.status === "processing") return intent;
+  try {
+    await stripe.paymentIntents.cancel(intent.id);
+    return null;
+  } catch (err) {
+    // The renter may have paid between the two calls.
+    const again = await findIntent(stripe, intent.id);
+    if (!again || again.status === "canceled") return null;
+    if (again.status === "succeeded" || again.status === "processing") return again;
+    throw err;
+  }
+}
+
+/** What finalizeDepositPayment needs to know about a payment Stripe confirmed. */
+export function paymentFromIntent(intent: Stripe.PaymentIntent) {
+  const deposit = Number(intent.metadata?.depositCents);
+  return {
+    paymentIntentId: intent.id,
+    stripeCustomerId: typeof intent.customer === "string" ? intent.customer : intent.customer?.id,
+    paymentMethodId: typeof intent.payment_method === "string" ? intent.payment_method : intent.payment_method?.id,
+    // An intent opened before the breakdown existed does not say how much of
+    // it is refundable. That stays unknown; the signed agreement decides.
+    depositAmount: Number.isInteger(deposit) && deposit > 0 ? deposit : null,
+    firstPaymentAmount: intent.amount_received,
+  };
+}
+
+export type OpenFirstPayment =
+  | { state: "open"; intent: Stripe.PaymentIntent }
+  | { state: "succeeded" | "processing"; intent: Stripe.PaymentIntent };
+
+/**
+ * The intent the renter should pay: the rental's open one when it still
+ * describes this rental exactly, otherwise a new one after the old one is
+ * closed. A payment that already succeeded or is processing is returned as
+ * such and never replaced, so a renter cannot be charged twice.
+ */
+export async function openFirstPayment(
+  stripe: Stripe,
+  rental: Rental,
+  opts: { customerId: string; trailerName: string },
+): Promise<OpenFirstPayment> {
+  const amount = firstPaymentCents(rental);
+  const b = firstPaymentBreakdown(rental);
+  const metadata: Record<string, string> = {
+    rentalId: rental.id,
+    type: "deposit", // the webhook recognises the first payment by this
+    companyId: rental.companyId,
+    trailerId: rental.trailerId,
+    rentCents: String(b.rentCents),
+    depositCents: String(b.depositCents),
+    planCents: String(b.planCents),
+  };
+
+  const existing = await findIntent(stripe, rental.stripeDepositIntentId);
+  if (existing) {
+    const current =
+      PAYABLE_STATUSES.includes(existing.status) &&
+      existing.amount === amount &&
+      Object.entries(metadata).every(([k, v]) => existing.metadata?.[k] === v);
+    if (current) return { state: "open", intent: existing };
+    const settled = await closeIntent(stripe, existing.id);
+    if (settled) return { state: settled.status === "succeeded" ? "succeeded" : "processing", intent: settled };
+  }
+
+  const intent = await stripe.paymentIntents.create(
+    {
+      amount,
+      currency: "usd",
+      customer: opts.customerId,
+      description: firstPaymentDescription(rental, opts.trailerName),
+      metadata,
+      // Saved for the monthly subscription, which bills this card.
+      setup_future_usage: "off_session",
+      // Cards only, like the subscription: a bank debit can take days to clear.
+      payment_method_types: ["card"],
+    },
+    // Two quick requests get the same intent. The key names everything the
+    // parameters depend on, and the intent being replaced.
+    { idempotencyKey: ["first_payment", rental.id, rental.trailerId, b.rentCents, b.planCents, opts.customerId, existing?.id ?? "none"].join("_") },
+  );
+  return { state: "open", intent };
+}
