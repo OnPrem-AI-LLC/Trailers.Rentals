@@ -3,7 +3,8 @@ import { finalizeDepositPayment } from './deposit-service';
 import { isFirstPaymentFor, paymentFromIntent } from './first-payment';
 import { storage } from './storage';
 import { sendMonthlyInvoiceEmail } from './email-service';
-import { attachSubscriptionToRental, consentAtFromMetadata, markSubscriptionEnded } from './subscription-service';
+import { attachSubscriptionToRental, consentAtFromMetadata, markSubscriptionEnded, scheduledEnd } from './subscription-service';
+import { finishScheduledCancellation } from './rental-service';
 import { COMPANY } from '@shared/constants';
 import { formatCents } from '@shared/pricing';
 import type { Rental } from '@shared/schema';
@@ -21,18 +22,6 @@ function getInvoiceSubscriptionId(inv: Stripe.Invoice): string | null {
 function idOf(ref: string | { id: string } | null | undefined): string | null {
   if (!ref) return null;
   return typeof ref === 'string' ? ref : ref.id;
-}
-
-/**
- * The date a subscription is scheduled to stop, read from Stripe's own object.
- * cancel_at covers both our 30-day-notice path (explicit cancel_at) and
- * cancel_at_period_end (Stripe fills cancel_at in); the item period end is
- * the fallback. Null means no cancellation is scheduled.
- */
-function scheduledEnd(sub: Stripe.Subscription): Date | null {
-  if (!sub.cancel_at && !sub.cancel_at_period_end) return null;
-  const sec = sub.cancel_at ?? sub.items.data[0]?.current_period_end ?? null;
-  return sec ? new Date(sec * 1000) : null;
 }
 
 /** The request itself is bad (signature or body): 400, and retrying cannot help. */
@@ -228,12 +217,17 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
       // renter-requested cancellation Stripe sends it at the scheduled end,
       // after the earlier .updated event that merely scheduled it.
       const sub = event.data.object;
-      const rental = await storage.getRentalBySubscriptionId(sub.id);
+      const recorded = await storage.getRentalBySubscriptionId(sub.id);
+      // A delivery that recorded the end and then failed is repeated, and by
+      // then the rental no longer names the subscription.
+      const named = !recorded && sub.metadata?.rentalId ? await storage.getRental(sub.metadata.rentalId) : undefined;
+      const rental = recorded ?? (named && !named.stripeSubscriptionId ? named : undefined);
       if (!rental) return;
       const endedAt = sub.ended_at ? new Date(sub.ended_at * 1000) : new Date();
       // Same end state as every app-initiated cancellation: id cleared,
       // actual end kept for the dashboard, renewal consent revoked.
       await markSubscriptionEnded(rental, { subscriptionId: sub.id, endedAt, how: 'webhook event' });
+      await finishScheduledCancellation(rental.id);
       return;
     }
 
@@ -276,6 +270,7 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
         await storage.updateRental(rental.id, {
           subscriptionCancelRequestedAt: null,
           subscriptionEndsAt: null,
+          cancelWhenBillingEnds: false,
         });
         scheduleNote = ' Pending cancellation was reversed; billing continues.';
       }

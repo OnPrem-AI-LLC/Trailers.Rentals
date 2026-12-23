@@ -1,0 +1,315 @@
+/** Admin endpoints for rentals, and for archiving and deleting applications. The rules are in rental-service.ts. */
+
+import type { Express, Request, Response } from "express";
+import { randomBytes } from "crypto";
+import { z } from "zod";
+import type { Rental, User } from "@shared/schema";
+import { firstPaymentCents, formatCents } from "@shared/pricing";
+import { STATUS_MOVES } from "@shared/rental-rules";
+import { requireAdmin } from "./auth";
+import { buildAdminQueue } from "./admin-queue";
+import { sendInviteEmail } from "./email-service";
+import { presentDocument, presentRental, presentTrailer } from "./private-files";
+import { flagDepositRefund, type Actor } from "./rental-closeout";
+import {
+  RefusedError, approveDocuments, cancelRental, cancelRentalAtPeriodEnd, createRentalForAdmin, deleteApplication, deleteRental,
+  editRental, isDeletable, sendAgreement, sendPaymentLink, setApplicationArchived, setRentalArchived, settleBeforeClose, settleDeposit,
+} from "./rental-service";
+import { logAuditEvent } from "./audit-service";
+import { storage, type UpdateRental } from "./storage";
+import { stripeDashboardUrl } from "./stripeClient";
+
+type AdminActor = Actor & { userId: string };
+
+function actorOf(req: Request): AdminActor {
+  return { userId: req.session.userId!, isAdminEntry: true, ipAddress: req.ip };
+}
+
+/** Turns what a handler throws into the answer, so each handler is only its own steps. */
+function handle(fn: (req: Request, res: Response) => Promise<unknown>) {
+  return async (req: Request, res: Response) => {
+    try {
+      await fn(req, res);
+    } catch (err: unknown) {
+      if (err instanceof RefusedError) return res.status(err.status).json({ message: err.message });
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input", errors: err.errors });
+      console.error(`[admin] ${req.method} ${req.path}:`, err);
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  };
+}
+
+async function requireRental(id: string): Promise<Rental> {
+  const rental = await storage.getRental(id);
+  if (!rental) throw new RefusedError(404, "Rental not found");
+  return rental;
+}
+
+/** Whether the company's renter can sign in yet, for the resend-invite button. */
+export function accountState(user: User | undefined) {
+  if (!user) return { state: "none" as const, inviteExpiresAt: null };
+  if (user.isActive) return { state: "active" as const, inviteExpiresAt: null };
+  return user.inviteToken
+    ? { state: "invited" as const, inviteExpiresAt: user.inviteExpiry?.toISOString() ?? null }
+    : { state: "deactivated" as const, inviteExpiresAt: null };
+}
+
+const cents = z.number().int().positive();
+const reason = z.string().trim().min(3, "Give a reason").max(500);
+const isoDate = z.string().datetime({ message: "Enter a valid date" }).transform((s) => new Date(s)).nullable();
+
+export function registerAdminRentalRoutes(app: Express): void {
+  app.get("/api/admin/queue", requireAdmin, handle(async (_req, res) => {
+    res.json(await buildAdminQueue());
+  }));
+
+  // ── List and detail ───────────────────────────────────────────────────────
+
+  // ?archived=only lists the archived ones, ?archived=all lists both
+  app.get("/api/admin/rentals", requireAdmin, handle(async (req, res) => {
+    const companyId = typeof req.query.companyId === "string" ? req.query.companyId : undefined;
+    const { archived } = req.query;
+    const rentals = (await storage.listRentals(companyId))
+      .filter((r) => archived === "all" || !!r.archivedAt === (archived === "only"));
+    res.json(await Promise.all(rentals.map(async (r) => {
+      const [company, trailer] = await Promise.all([
+        storage.getCompany(r.companyId).catch(() => null),
+        storage.getTrailer(r.trailerId).catch(() => null),
+      ]);
+      return {
+        ...presentRental(r),
+        companyName: company?.name ?? "Unknown",
+        companyEmail: company?.email ?? "",
+        trailerVin: trailer?.vin ?? "Unknown",
+        trailerType: trailer?.type ?? "Unknown",
+        trailerMake: trailer?.make ?? null,
+        trailerYear: trailer?.year ?? null,
+      };
+    })));
+  }));
+
+  app.get("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {
+    const rental = await requireRental(req.params.id);
+    const [company, trailer, docs, logs, deletable, renter] = await Promise.all([
+      storage.getCompany(rental.companyId).catch(() => null),
+      storage.getTrailer(rental.trailerId).catch(() => null),
+      storage.getDocuments(undefined, rental.id).catch(() => []),
+      storage.getAuditLogs("rental", rental.id).catch(() => []),
+      isDeletable(rental),
+      storage.getRenterOfCompany(rental.companyId),
+    ]);
+    const link = (kind: string, id: string | null) => id && stripeDashboardUrl(`${kind}/${id}`);
+    res.json({
+      rental: presentRental(rental),
+      company,
+      trailer: trailer && presentTrailer(trailer),
+      docs: docs.map(presentDocument),
+      auditLogs: logs,
+      deletable,
+      account: { ...accountState(renter), userId: renter?.id ?? null },
+      stripeLinks: {
+        customer: link("customers", rental.stripeCustomerId),
+        subscription: link("subscriptions", rental.stripeSubscriptionId),
+        payment: link("payments", rental.stripeDepositIntentId),
+      },
+    });
+  }));
+
+  // ── Create, edit, status ──────────────────────────────────────────────────
+
+  const terms = {
+    // Cents. Omitted: the trailer's list price. Any other rate needs a reason.
+    monthlyRate: cents.optional(),
+    rateReason: reason.optional(),
+    // Cents per month for the Service Plan. Omitted: follows the application's request.
+    servicePlanMonthly: z.number().int().min(0).max(1000000).optional(),
+  };
+
+  app.post("/api/admin/rentals", requireAdmin, handle(async (req, res) => {
+    const input = z.object({ applicationId: z.string().optional(), trailerId: z.string(), companyId: z.string(), ...terms }).parse(req.body);
+    res.status(201).json(presentRental(await createRentalForAdmin(input, actorOf(req))));
+  }));
+
+  const editSchema = z.object({
+    agreementVersion: z.number().int(),
+    trailerId: z.string().optional(),
+    monthlyRate: cents.optional(),
+    rateReason: reason.optional(),
+    servicePlan: z.boolean().optional(),
+    startDate: isoDate.optional(),
+    pickupDate: isoDate.optional(),
+    endDate: isoDate.optional(),
+    note: z.string().trim().min(1).max(2000).optional(),
+    prorate: z.boolean().optional(),
+  }).strict();
+
+  app.post("/api/admin/rentals/:id/edit", requireAdmin, handle(async (req, res) => {
+    const { rental, ...result } = await editRental(req.params.id, editSchema.parse(req.body), actorOf(req));
+    res.json({ rental: presentRental(rental), ...result });
+  }));
+
+  // Status only. Everything else about a rental is changed through /edit, and
+  // cancelling through /cancel, so each has one path.
+  const statusSchema = z.object({
+    status: z.enum(["active", "active_in_use", "completed"], {
+      errorMap: () => ({ message: "This status is not set by hand. Use Cancel to cancel a rental; signing and paying move it on by themselves." }),
+    }),
+    activationReason: reason.optional(),
+  }).strict();
+
+  app.patch("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {
+    const { status, activationReason } = statusSchema.parse(req.body);
+    const actor = actorOf(req);
+    const before = await requireRental(req.params.id);
+    if (!STATUS_MOVES[before.status]?.includes(status)) {
+      throw new RefusedError(400, `A rental that is ${before.status.replace(/_/g, " ")} cannot be set to ${status.replace(/_/g, " ")}.`);
+    }
+
+    const activating = before.status === "pending_payment";
+    const unpaid = activating && !before.depositPaid;
+    if (unpaid && !activationReason) {
+      throw new RefusedError(400, "The first payment has not been received. Give a reason to activate this rental without it.");
+    }
+    if (status === "completed") await settleBeforeClose(before, "admin set rental completed", actor);
+
+    const change: UpdateRental = {
+      status,
+      // What a payment would have set: the start of the rental and its QR tokens.
+      ...(activating ? {
+        startDate: before.startDate ?? new Date(),
+        pickupToken: before.pickupToken ?? randomBytes(32).toString("hex"),
+        returnToken: before.returnToken ?? randomBytes(32).toString("hex"),
+      } : {}),
+      // The pickup time is how the site knows who has the trailer, so moving a
+      // rental in or out of "in use" by hand sets or clears it.
+      ...(status === "active_in_use" && !before.pickupConfirmedAt ? { pickupConfirmedAt: new Date() } : {}),
+      ...(status === "active" && before.status === "active_in_use" ? { pickupConfirmedAt: null } : {}),
+      ...(status === "completed" ? { agreementResignRequestedAt: null, cancelWhenBillingEnds: false } : {}),
+    };
+    const rental = await storage.updateRentalIfStatus(before.id, before.status, change);
+    if (!rental) {
+      throw new RefusedError(409, `This rental changed while you were working on it, so its status was not changed.${status === "completed" && before.stripeSubscriptionId ? " Its monthly billing has already been stopped." : ""} Reload the page and try again.`);
+    }
+    if (activating) await storage.updateTrailer(rental.trailerId, { status: "rented" });
+    if (status === "completed") await storage.updateTrailer(rental.trailerId, { status: "maintenance" });
+
+    if (unpaid) {
+      await logAuditEvent({
+        req, userId: actor.userId, actionType: "rental_activated_without_deposit", entityType: "rental", entityId: rental.id,
+        description: `Admin activated the rental before its first payment of ${formatCents(firstPaymentCents(rental))} was received. Reason: ${activationReason}`,
+        metadata: { activationReason, amountOutstanding: firstPaymentCents(rental) },
+        isAdminEntry: true,
+      });
+    }
+    const fields = Object.keys(change).filter((f) => !f.endsWith("Token")) as (keyof UpdateRental)[];
+    const pick = (r: Rental) => Object.fromEntries(fields.map((f) => [f, r[f] ?? null]));
+    await logAuditEvent({
+      req, userId: actor.userId, actionType: "rental_updated_by_admin", entityType: "rental", entityId: rental.id,
+      description: `Admin changed the status from ${before.status} to ${status}`,
+      metadata: { fields, before: pick(before), after: pick(rental) },
+      isAdminEntry: true,
+    });
+    if (status === "completed") await flagDepositRefund(rental, actor);
+    res.json(presentRental(rental));
+  }));
+
+  // ── Cancel, delete, archive ───────────────────────────────────────────────
+
+  app.post("/api/admin/rentals/:id/cancel", requireAdmin, handle(async (req, res) => {
+    const { when, archive, ...opts } = z.object({
+      when: z.enum(["now", "period_end"]),
+      reason,
+      archive: z.boolean().optional(), // only with "now"
+    }).parse(req.body);
+    const { rental, ...result } = when === "now"
+      ? await cancelRental(req.params.id, { ...opts, archive }, actorOf(req))
+      : await cancelRentalAtPeriodEnd(req.params.id, opts, actorOf(req));
+    res.json({ rental: presentRental(rental), ...result });
+  }));
+
+  app.delete("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {
+    await deleteRental(req.params.id, actorOf(req));
+    res.json({ success: true });
+  }));
+
+  app.post("/api/admin/rentals/:id/archive", requireAdmin, handle(async (req, res) => {
+    res.json(presentRental(await setRentalArchived(req.params.id, true, actorOf(req))));
+  }));
+
+  app.post("/api/admin/rentals/:id/unarchive", requireAdmin, handle(async (req, res) => {
+    res.json(presentRental(await setRentalArchived(req.params.id, false, actorOf(req))));
+  }));
+
+  app.post("/api/admin/rentals/:id/settle-deposit", requireAdmin, handle(async (req, res) => {
+    const { note } = z.object({ note: z.string().trim().min(3, "Say what was done").max(500) }).parse(req.body);
+    res.json(presentRental(await settleDeposit(req.params.id, note, actorOf(req))));
+  }));
+
+  // ── Emails sent again ─────────────────────────────────────────────────────
+
+  const sendNow = (send: (rental: Rental, actor: Actor) => Promise<void>) => handle(async (req, res) => {
+    const rental = await requireRental(req.params.id);
+    try {
+      await send(rental, actorOf(req));
+    } catch (err) {
+      if (err instanceof RefusedError) throw err;
+      console.error(`[admin] email for rental ${rental.id} failed:`, err);
+      throw new RefusedError(502, "The email could not be sent. The reason is in the email log.");
+    }
+    res.json({ success: true });
+  });
+  app.post("/api/admin/rentals/:id/send-agreement", requireAdmin, sendNow(sendAgreement));
+  app.post("/api/admin/rentals/:id/send-payment-link", requireAdmin, sendNow(sendPaymentLink));
+
+  // A new link each time: it works for 48 hours and the old one stops working.
+  app.post("/api/admin/companies/:id/resend-invite", requireAdmin, handle(async (req, res) => {
+    const company = await storage.getCompany(req.params.id);
+    if (!company) throw new RefusedError(404, "Company not found");
+    const renter = await storage.getRenterOfCompany(company.id);
+    const { state } = accountState(renter);
+    if (!renter || state === "none") throw new RefusedError(409, "This company has no account to invite. Approve its application first.");
+    if (state === "active") throw new RefusedError(409, `${renter.username} already has an account and can sign in.`);
+    if (state === "deactivated") throw new RefusedError(409, `The account for ${renter.username} was deactivated. Reactivate it under Users.`);
+
+    const inviteToken = randomBytes(32).toString("hex");
+    await storage.updateUser(renter.id, { inviteToken, inviteExpiry: new Date(Date.now() + 48 * 60 * 60 * 1000) });
+    const application = (await storage.listRentalApplicationsByEmail(renter.username)).find((a) => a.companyId === company.id);
+    await logAuditEvent({
+      req, userId: req.session.userId!, actionType: "invite_resent", entityType: "company", entityId: company.id,
+      description: `New account invite sent to ${renter.username}`,
+      isAdminEntry: true,
+    });
+    try {
+      await sendInviteEmail(renter.username, company.ownerName, inviteToken, application?.id);
+    } catch (err) {
+      console.error(`[admin] invite email for company ${company.id} failed:`, err);
+      throw new RefusedError(502, "The email could not be sent. The reason is in the email log.");
+    }
+    res.json({ success: true, email: renter.username });
+  }));
+
+  // ── Applications ──────────────────────────────────────────────────────────
+
+  app.post("/api/admin/applications/:id/approve-documents", requireAdmin, handle(async (req, res) => {
+    const input = z.object({
+      docsSubmittedAt: z.string().datetime().transform((s) => new Date(s)),
+      trailerId: z.string().optional(),
+      ...terms,
+    }).parse(req.body);
+    const { rental, ...result } = await approveDocuments(req.params.id, input, actorOf(req));
+    res.json({ rental: presentRental(rental), ...result });
+  }));
+
+  app.delete("/api/admin/applications/:id", requireAdmin, handle(async (req, res) => {
+    await deleteApplication(req.params.id, actorOf(req));
+    res.json({ success: true });
+  }));
+
+  app.post("/api/admin/applications/:id/archive", requireAdmin, handle(async (req, res) => {
+    res.json(await setApplicationArchived(req.params.id, true, actorOf(req)));
+  }));
+
+  app.post("/api/admin/applications/:id/unarchive", requireAdmin, handle(async (req, res) => {
+    res.json(await setApplicationArchived(req.params.id, false, actorOf(req)));
+  }));
+}

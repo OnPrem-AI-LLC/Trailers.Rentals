@@ -182,6 +182,40 @@ export function firstPaymentTerms(r: PricedRental): string {
   );
 }
 
+/** A rental as its agreement prices it. Once the first payment is in, a changed agreement asks for no new one. */
+export interface AgreementPricing extends PricedRental {
+  depositPaid: boolean;
+  /** What was collected as deposit; null when it was not recorded. */
+  depositAmount?: number | null;
+}
+
+export function agreementPaymentRows(r: AgreementPricing): { label: string; value: string }[] {
+  if (!r.depositPaid) {
+    return [
+      ...firstPaymentLines(r).map((l) => ({ label: l.label, value: formatCents(l.cents) })),
+      { label: "Total due before pickup", value: formatCents(firstPaymentCents(r)) },
+    ];
+  }
+  return [
+    { label: "First payment", value: "Already received; nothing is due on signing" },
+    { label: "Refundable security deposit held", value: r.depositAmount != null ? formatCents(r.depositAmount) : "As stated in the earlier agreement" },
+  ];
+}
+
+/** The payment clause: firstPaymentTerms, or the terms of a change to a rental that is already running. */
+export function agreementPaymentTerms(r: AgreementPricing): string {
+  if (!r.depositPaid) return firstPaymentTerms(r);
+  const deposit = r.depositAmount != null
+    ? `The refundable security deposit of ${formatCents(r.depositAmount)} already held does not change.`
+    : "The refundable security deposit already held does not change and is as stated in the earlier agreement.";
+  return (
+    `The first payment has been received and nothing is due on signing. ${deposit} ` +
+    `Monthly billing of ${formatCents(monthlyTotalCents(r))} applies from the next monthly billing date and renews automatically on the same day each month until cancelled. ` +
+    `Only the security deposit is refundable, on return of the equipment in satisfactory condition. ` +
+    `This agreement replaces the earlier one for this rental.`
+  );
+}
+
 /** The rule in one sentence, for public copy that has no rental to price. */
 export const FIRST_PAYMENT_RULE =
   "Due up front: the first month's rent plus a refundable security deposit of one month's rent.";

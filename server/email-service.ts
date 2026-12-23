@@ -2,7 +2,7 @@ import { Resend } from "resend";
 import { eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { emailLogs, users, marketingSuppressions } from "@shared/schema";
-import { COMPANY } from "@shared/constants";
+import { COMPANY, YARD } from "@shared/constants";
 import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, formatMonthly, renewalTerms } from "@shared/renewal";
 import { SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, type PricedRental } from "@shared/pricing";
 import { makeUnsubscribeToken } from "./unsubscribe";
@@ -97,7 +97,7 @@ async function sendTracked(
 
   if (!isConfigured()) {
     console.log(`[email] Resend not configured — skipping ${opts.template}`);
-    logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "skipped" });
+    await logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "skipped" });
     return;
   }
 
@@ -121,7 +121,7 @@ async function sendTracked(
         if (!RETRYABLE_ERRORS.includes(error.name)) break;
         throw lastErr;
       }
-      logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "sent" });
+      await logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "sent" });
       return; // success
     } catch (err: unknown) {
       lastErr = err;
@@ -132,7 +132,7 @@ async function sendTracked(
     }
   }
   const errMsg = lastErr instanceof Error ? (lastErr as Error).message : String(lastErr);
-  logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "failed", error: errMsg });
+  await logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "failed", error: errMsg });
   throw lastErr;
 }
 
@@ -492,6 +492,8 @@ export interface AgreementData {
   signedAt: Date;
   signedByName: string;
   pickupDate?: Date;
+  /** The renter signed changed terms for a rental that is already active, so there is no payment step. */
+  amendment?: boolean;
 }
 
 export interface AgreementRequestData {
@@ -503,6 +505,8 @@ export interface AgreementRequestData {
   trailerType: string;
   monthlyRate: number; // cents
   servicePlanMonthly?: number | null; // cents per month for the optional Service Plan; 0 or null when not taken
+  /** The renter was sent or signed an earlier version that no longer applies. */
+  updated?: boolean;
 }
 
 export async function sendAgreementSignedEmails(data: AgreementData): Promise<void> {
@@ -515,6 +519,21 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
   const signedDate = data.signedAt.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: COMPANY.timeZone });
   const paymentUrl = `${domain()}/dashboard/payment/${data.rentalId}`;
+  const amended = "Your rental carries on as before. The new terms replace the earlier agreement.";
+  const nextStepHtml = data.amendment
+    ? `<p>${amended}</p>`
+    : `<p><strong>Next step:</strong> make your first payment online to activate your rental.</p>
+    <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 0 0 12px;">${firstPaymentRowsHtml(data, "Total due before pickup")}</table>
+    <p style="color: #64748b; font-size: 13px;">${DEPOSIT_ONLY_REFUND}</p>
+    <a href="${paymentUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">
+      Make Your First Payment →
+    </a>`;
+  const nextStepText = data.amendment
+    ? amended
+    : `Next step: make your first payment online to activate your rental.\n\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nPay here: ${paymentUrl}`;
+  const adminLine = data.amendment
+    ? "has signed the updated agreement for their active rental. No action is needed."
+    : `has signed their rental agreement. They have been emailed a link to make their first payment of ${formatCents(firstPaymentCents(data))}.`;
 
   // Email to renter
   const renterHtml = emailTemplate("Rental Agreement Signed", `
@@ -530,18 +549,13 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
         ${data.pickupDate ? `<tr><td style="padding: 6px 0; color: #64748b;">Requested Pickup</td><td style="padding: 6px 0; font-weight: bold;">${esc(data.pickupDate.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: COMPANY.timeZone }))}</td></tr>` : ""}
       </table>
     </div>
-    <p><strong>Next step:</strong> make your first payment online to activate your rental.</p>
-    <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 0 0 12px;">${firstPaymentRowsHtml(data, "Total due before pickup")}</table>
-    <p style="color: #64748b; font-size: 13px;">${DEPOSIT_ONLY_REFUND}</p>
-    <a href="${paymentUrl}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">
-      Make Your First Payment →
-    </a>
+    ${nextStepHtml}
   `);
 
   // Email to admin
   const adminUrl = `${domain()}/admin/rentals/${data.rentalId}`;
-  const adminHtml = emailTemplate("Agreement Signed — Action Required", `
-    <p><strong>${safeCompany}</strong> has signed their rental agreement. They have been emailed a link to make their first payment of ${formatCents(firstPaymentCents(data))}.</p>
+  const adminHtml = emailTemplate(data.amendment ? "Updated Agreement Signed" : "Agreement Signed — Action Required", `
+    <p><strong>${safeCompany}</strong> ${adminLine}</p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr><td style="padding: 6px 0; color: #64748b;">Company</td><td style="padding: 6px 0; font-weight: bold;">${safeCompany}</td></tr>
@@ -564,14 +578,14 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
       from: FROM,
       subject: "Your Deluxe Logistics rental agreement is signed",
       html: renterHtml,
-      text: `Hi ${data.renterName},\n\nYour rental agreement has been signed. Summary:\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nSigned By: ${data.signedByName}\nDate: ${signedDate}\n\nNext step: make your first payment online to activate your rental.\n\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nPay here: ${paymentUrl}\n\nDeluxe Logistics Inc.`,
+      text: `Hi ${data.renterName},\n\nYour rental agreement has been signed. Summary:\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nSigned By: ${data.signedByName}\nDate: ${signedDate}\n\n${nextStepText}\n\nDeluxe Logistics Inc.`,
     }, { template: "agreement_signed_renter", entityType: "rental", entityId: data.rentalId }),
     sendTracked({
       to: ADMIN_EMAIL,
       from: FROM,
-      subject: `[ACTION NEEDED] Agreement signed — ${data.companyName} awaiting payment`,
+      subject: data.amendment ? `Updated agreement signed: ${data.companyName}` : `[ACTION NEEDED] Agreement signed — ${data.companyName} awaiting payment`,
       html: adminHtml,
-      text: `${data.companyName} has signed their rental agreement and has been emailed a link to make their first payment of ${formatCents(firstPaymentCents(data))}.\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}\nSigned By: ${data.signedByName}\nDate: ${signedDate}${data.pickupDate ? `\nRequested Pickup: ${data.pickupDate.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}\n\nView: ${adminUrl}`,
+      text: `${data.companyName} ${adminLine}\n\nCompany: ${data.companyName}\nTrailer: ${data.trailerType} VIN: ${data.trailerVin}\nRate: ${monthlyStr}\nSigned By: ${data.signedByName}\nDate: ${signedDate}${data.pickupDate ? `\nRequested Pickup: ${data.pickupDate.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}` : ""}\n\nView: ${adminUrl}`,
     }, { template: "agreement_signed_admin", entityType: "rental", entityId: data.rentalId }),
   ]);
 }
@@ -584,10 +598,11 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
   const safeType = esc(data.trailerType);
   const monthlyStr = `$${(data.monthlyRate / 100).toLocaleString()}/month`;
   const signUrl = `${domain()}/dashboard/sign-agreement/${data.rentalId}`;
+  const updatedNote = "This is an updated agreement. It replaces the earlier version, which no longer applies.";
 
-
-  const html = emailTemplate("Your Rental Agreement is Ready to Sign", `
+  const html = emailTemplate(data.updated ? "Your Updated Rental Agreement is Ready to Sign" : "Your Rental Agreement is Ready to Sign", `
     <p>Hi ${safeName},</p>
+    ${data.updated ? `<p><strong>${updatedNote}</strong></p>` : ""}
     <p>Great news — your rental agreement for <strong>${safeType} (VIN: ${safeVin})</strong> is ready for your electronic signature.</p>
     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
@@ -614,10 +629,126 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
   await sendTracked({
     to: data.renterEmail,
     from: FROM,
-    subject: `Action Required: Sign your rental agreement — ${data.trailerType} (${data.trailerVin})`,
+    subject: `Action Required: Sign your ${data.updated ? "updated " : ""}rental agreement — ${data.trailerType} (${data.trailerVin})`,
     html,
-    text: `Hi ${data.renterName},\n\nYour rental agreement for ${data.trailerType} VIN: ${data.trailerVin} is ready to sign.\n\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nNo mileage fees\n\nAfter signing, your first payment activates the rental:\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nSign here: ${signUrl}\n\nDeluxe Logistics Inc.`,
+    text: `Hi ${data.renterName},\n\n${data.updated ? `${updatedNote}\n\n` : ""}Your rental agreement for ${data.trailerType} VIN: ${data.trailerVin} is ready to sign.\n\nMonthly Rate: ${monthlyStr}${planText(data.servicePlanMonthly)}\nNo mileage fees\n\nAfter signing, your first payment activates the rental:\n${firstPaymentText(data, "Total due before pickup")}\n${DEPOSIT_ONLY_REFUND}\n\nSign here: ${signUrl}\n\nDeluxe Logistics Inc.`,
   }, { template: "agreement_request", entityType: "rental", entityId: data.rentalId });
+}
+
+// ── 7b. Changes an admin makes to a rental ──────────────────────────────────
+interface RenterRentalEmail {
+  rentalId: string;
+  renterEmail: string;
+  renterName: string;
+  /** Year, make, type and unit number: what the renter would look for in the yard. */
+  trailerName: string;
+}
+
+// These four are plain letters: the same sentences make the HTML and the text
+// version, so neither can leave something out.
+async function sendRenterLetter(
+  to: RenterRentalEmail,
+  letter: { title: string; subject: string; template: string; paragraphs: string[]; rows?: [string, string][]; button?: { label: string; url: string } },
+): Promise<void> {
+  const { title, subject, template, paragraphs, rows = [], button } = letter;
+  const html = emailTemplate(title, `
+    <p>Hi ${esc(to.renterName)},</p>
+    ${paragraphs.map((p) => `<p>${esc(p)}</p>`).join("\n    ")}
+    ${rows.length ? `<table style="width: 100%; border-collapse: collapse; font-size: 14px; margin: 16px 0;">${rows.map(([k, v]) => `<tr><td style="padding: 6px 0; color: #64748b;">${esc(k)}</td><td style="padding: 6px 0; font-weight: bold;">${esc(v)}</td></tr>`).join("")}</table>` : ""}
+    ${button ? `<a href="${button.url}" style="display: inline-block; background: #e63946; color: white; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 15px; margin-bottom: 16px;">${esc(button.label)}</a>
+    <p style="color: #64748b; font-size: 13px;">Or copy and paste: <a href="${button.url}" style="color: #e63946;">${button.url}</a></p>` : ""}
+    <p>Questions? Write to ${COMPANY.email}.</p>
+  `);
+  const text = [
+    `Hi ${to.renterName},`,
+    ...paragraphs,
+    ...(rows.length ? [rows.map(([k, v]) => `${k}: ${v}`).join("\n")] : []),
+    ...(button ? [`${button.label}: ${button.url}`] : []),
+    `Questions? Write to ${COMPANY.email}.`,
+    COMPANY.name,
+  ].join("\n\n");
+  await sendTracked({ to: to.renterEmail, from: FROM, subject, html, text }, { template, entityType: "rental", entityId: to.rentalId });
+}
+
+/** An active rental's trailer, rate or Service Plan changed; the renter signs the new agreement. */
+export async function sendAgreementChangeEmail(data: RenterRentalEmail & {
+  trailerVin: string;
+  monthlyRate: number;
+  servicePlanMonthly: number;
+  /** What the change does to billing, when it was just made. */
+  billing?: { nextChargeAt: Date | null; prorated: boolean };
+}): Promise<void> {
+  const total = formatCents(data.monthlyRate + data.servicePlanMonthly);
+  const next = data.billing?.nextChargeAt ? billingDay(data.billing.nextChargeAt) : null;
+  await sendRenterLetter(data, {
+    title: "Your Rental Agreement Has Changed",
+    subject: "Action Required: Sign your updated rental agreement",
+    template: "agreement_change_request",
+    paragraphs: [
+      "The terms of your active rental have changed. Please review and sign the updated agreement. Your rental carries on in the meantime.",
+      `Monthly billing is ${total} from ${next ? `your next bill on ${next}` : "your next monthly bill"}.`
+        + (data.billing?.prorated ? " That bill also includes a charge or credit for the rest of the current month." : ""),
+      "If you did not expect this change, contact us before you sign.",
+    ],
+    rows: [
+      ["Trailer", data.trailerName],
+      ["VIN", data.trailerVin],
+      ["Monthly rate", `${formatCents(data.monthlyRate)}/month`],
+      ...(data.servicePlanMonthly > 0 ? [[SERVICE_PLAN.name, `${formatCents(data.servicePlanMonthly)}/month`] as [string, string]] : []),
+    ],
+    button: { label: "Review and Sign", url: `${domain()}/dashboard/sign-agreement/${data.rentalId}` },
+  });
+}
+
+export async function sendPaymentLinkEmail(data: RenterRentalEmail & { monthlyRate: number; servicePlanMonthly: number }): Promise<void> {
+  await sendRenterLetter(data, {
+    title: "Your First Payment",
+    subject: "Action Required: Make your first rental payment",
+    template: "payment_link",
+    paragraphs: [
+      `Your agreement for the ${data.trailerName} is signed. Your first payment activates the rental and is due before pickup.`,
+      DEPOSIT_ONLY_REFUND,
+    ],
+    rows: [
+      ...firstPaymentLines(data).map((l) => [l.label, formatCents(l.cents)] as [string, string]),
+      ["Total due before pickup", formatCents(firstPaymentCents(data))],
+    ],
+    button: { label: "Make Your First Payment", url: `${domain()}/dashboard/payment/${data.rentalId}` },
+  });
+}
+
+/** `deposit` is null when no first payment was made; its amount is null when it was not recorded. */
+export async function sendRentalCancelledEmail(data: RenterRentalEmail & {
+  billingStopped: boolean;
+  trailerOut: boolean;
+  deposit: { amount: number | null } | null;
+}): Promise<void> {
+  const deposit = data.deposit && (data.deposit.amount != null ? `your security deposit of ${formatCents(data.deposit.amount)}` : "your security deposit");
+  await sendRenterLetter(data, {
+    title: "Your Rental Has Been Cancelled",
+    subject: "Your Deluxe Logistics rental has been cancelled",
+    template: "rental_cancelled",
+    paragraphs: [
+      `Your rental of the ${data.trailerName} has been cancelled.`,
+      ...(data.billingStopped ? ["Monthly billing has stopped. You will not be charged again for this rental's monthly rent."] : []),
+      ...(data.trailerOut ? [`Please return the trailer to our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`] : []),
+      ...(deposit ? [`We will handle ${deposit} as described in your rental agreement${data.trailerOut ? ", once the trailer is back and inspected" : ""}. Rent already paid is not refundable.`] : []),
+    ],
+  });
+}
+
+export async function sendRentalEndingEmail(data: RenterRentalEmail & { endsAt: Date; trailerOut: boolean }): Promise<void> {
+  const day = billingDay(data.endsAt);
+  await sendRenterLetter(data, {
+    title: "Your Rental Is Ending",
+    subject: `Your Deluxe Logistics rental ends ${day}`,
+    template: "rental_ending",
+    paragraphs: [
+      `Your rental of the ${data.trailerName} ends on ${day}, the end of the period you have paid for. You will not be billed for another month.`,
+      ...(data.trailerOut ? [`Please return the trailer by that date to our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`] : []),
+      "Your security deposit is handled as described in your rental agreement.",
+    ],
+  });
 }
 
 // ── 8a. Admin notification when deposit received ──────────────────────────────

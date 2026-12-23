@@ -15,8 +15,10 @@ import type Stripe from 'stripe';
 import type { Rental } from '@shared/schema';
 import { storage } from './storage';
 import { getUncachableStripeClient } from './stripeClient';
-import { monthlyPriceItems } from './billing';
+import { monthlyPriceItems, type BillableRental } from './billing';
+import { raiseActionRequired } from './action-required';
 import { subscriptionTrialEnd } from '@shared/renewal';
+import { isClosed } from '@shared/rental-rules';
 
 export type AttachSource = 'webhook' | 'client_return' | 'stripe_lookup';
 
@@ -35,6 +37,7 @@ export interface AttachInput {
 export type AttachResult =
   | { outcome: 'attached' }
   | { outcome: 'already_attached' }
+  | { outcome: 'rental_closed' }
   | { outcome: 'duplicate_kept_existing'; existingSubscriptionId: string };
 
 /** Stripe statuses under which a subscription can still invoice the customer. */
@@ -70,6 +73,63 @@ export async function findLiveSubscriptionForRental(
 ): Promise<Stripe.Subscription | null> {
   const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 20 });
   return list.data.find((s) => isLiveSubscription(s) && s.metadata?.rentalId === rentalId) ?? null;
+}
+
+/**
+ * The date a subscription is scheduled to stop, read from Stripe's own object.
+ * cancel_at covers both our 30-day-notice path (explicit cancel_at) and
+ * cancel_at_period_end (Stripe fills cancel_at in); the item period end is
+ * the fallback. Null means no cancellation is scheduled.
+ */
+export function scheduledEnd(sub: Stripe.Subscription): Date | null {
+  if (!sub.cancel_at && !sub.cancel_at_period_end) return null;
+  const sec = sub.cancel_at ?? sub.items.data[0]?.current_period_end ?? null;
+  return sec ? new Date(sec * 1000) : null;
+}
+
+/** The recorded subscription as Stripe has it, or null once it has ended there. */
+export async function retrieveLiveSubscription(stripe: Stripe, id: string): Promise<Stripe.Subscription | null> {
+  try {
+    const sub = await stripe.subscriptions.retrieve(id);
+    return isLiveSubscription(sub) ? sub : null;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'resource_missing') return null;
+    throw err;
+  }
+}
+
+/**
+ * Bill this rental's rate and Service Plan from the next billing date. The
+ * billing day, any days already paid for and any scheduled end stay as they
+ * are. Only `prorate` adds a charge or credit for the current month. Returns
+ * when the next charge falls due, or null when billing stops before it.
+ */
+export async function changeSubscriptionPrices(
+  stripe: Stripe,
+  sub: Stripe.Subscription,
+  rental: BillableRental,
+  opts: { prorate: boolean },
+): Promise<Date | null> {
+  const isPlan = (item: Stripe.SubscriptionItem) => item.price.metadata?.type === 'service_plan';
+  const planItem = sub.items.data.find(isPlan);
+  const rentItems = sub.items.data.filter((item) => !isPlan(item));
+  if (rentItems.length !== 1) {
+    throw new Error(`Subscription ${sub.id} has ${rentItems.length} rent lines instead of one; change it in the Stripe dashboard`);
+  }
+
+  const [rentPrice, planPrice] = await monthlyPriceItems(stripe, rental, { idempotent: true });
+  const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: rentItems[0].id, ...rentPrice }];
+  if (planPrice) items.push({ ...(planItem ? { id: planItem.id } : {}), ...planPrice });
+  else if (planItem) items.push({ id: planItem.id, deleted: true });
+
+  const updated = await stripe.subscriptions.update(sub.id, {
+    items,
+    proration_behavior: opts.prorate ? 'create_prorations' : 'none',
+  });
+  const next = updated.items.data[0]?.current_period_end ?? null;
+  const end = scheduledEnd(updated);
+  if (!next || (end && end.getTime() <= next * 1000)) return null;
+  return new Date(next * 1000);
 }
 
 /**
@@ -204,6 +264,20 @@ export async function cancelSubscriptionNow(rental: Rental, opts: {
 export async function attachSubscriptionToRental(input: AttachInput): Promise<AttachResult> {
   const { rental, subscriptionId: subId, source } = input;
   if (rental.stripeSubscriptionId === subId) return { outcome: 'already_attached' };
+
+  // A Checkout page finished in the moment the rental was being closed.
+  if (isClosed(rental)) {
+    if (await retrieveLiveSubscription(await getUncachableStripeClient(), subId)) {
+      await raiseActionRequired({
+        rentalId: rental.id,
+        actionType: 'subscription_on_closed_rental',
+        title: 'monthly billing started on a closed rental',
+        message: `Stripe subscription ${subId} was set up for a rental that is ${rental.status}. It is not attached to the rental. Cancel it in the Stripe dashboard and refund any charge.`,
+        dedupeKey: subId,
+      });
+    }
+    return { outcome: 'rental_closed' };
+  }
 
   const termsVersion = input.renewalTermsVersion ?? rental.renewalTermsVersion ?? null;
   const data = {

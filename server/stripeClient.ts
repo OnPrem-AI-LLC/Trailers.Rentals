@@ -29,7 +29,8 @@ export async function getStripePublishableKey(): Promise<string> {
   return publishableKey;
 }
 
-export async function getStripeSecretKey(): Promise<string> {
-  if (!secretKey) throw new Error('STRIPE_SECRET_KEY is not set');
-  return secretKey;
+/** A page in the Stripe dashboard, e.g. "customers/cus_123", for the mode the server's key is in. */
+export function stripeDashboardUrl(path: string): string {
+  const live = /^(sk|rk)_live_/.test(secretKey ?? '');
+  return `https://dashboard.stripe.com${live ? '' : '/test'}/${path}`;
 }

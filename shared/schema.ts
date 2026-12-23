@@ -100,6 +100,7 @@ export const rentalApplications = pgTable("rental_applications", {
   adminToken: varchar("admin_token").unique(), // unused since 2026-12-22: the review link now needs an admin login
   renterToken: varchar("renter_token").unique(), // token used for renter response page
   ageConfirmedAt: timestamp("age_confirmed_at"), // applicant attested to being 18+ at submission
+  archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("idx_rental_applications_status").on(table.status),
@@ -145,6 +146,18 @@ export const rentals = pgTable("rentals", {
   // The rental is NOT ended when these are set; only when the period actually ends.
   subscriptionCancelRequestedAt: timestamp("subscription_cancel_requested_at"),
   subscriptionEndsAt: timestamp("subscription_ends_at"),
+  // Goes up when the trailer, rate or Service Plan changes. A signature names the
+  // version it was given for, so nobody signs terms they did not see.
+  agreementVersion: integer("agreement_version").notNull().default(1),
+  agreementSentAt: timestamp("agreement_sent_at"), // the renter was last emailed a link to sign
+  agreementResignRequestedAt: timestamp("agreement_resign_requested_at"), // an active rental's terms changed; cleared by the new signature
+  // Check-in photos and engine-hour readings from before this belong to the previous trailer.
+  trailerSwappedAt: timestamp("trailer_swapped_at"),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelReason: text("cancel_reason"), // internal
+  cancelWhenBillingEnds: boolean("cancel_when_billing_ends").notNull().default(false), // an admin chose to cancel at the end of the paid period
+  depositSettledAt: timestamp("deposit_settled_at"), // an admin recorded what happened to the deposit after the rental closed
+  archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   // Prevent double-booking: only one non-terminal rental per trailer
@@ -176,7 +189,7 @@ export const documents = pgTable("documents", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id"),
   rentalId: varchar("rental_id"),
-  type: text("type").notNull(), // "coi" | "certificate_of_authority" | "drivers_license" | "registration" | "agreement"
+  type: text("type").notNull(), // "coi" | "certificate_of_authority" | "drivers_license" | "registration" | "agreement" | "signature"; with a rental_id, the last two are superseded copies
   url: text("url").notNull(),
   fileName: text("file_name").notNull(),
   isAdminOnly: boolean("is_admin_only").notNull().default(false),
@@ -319,6 +332,7 @@ export const insertRentalApplicationSchema = createInsertSchema(rentalApplicatio
   saferData: true,
   adminToken: true,
   ageConfirmedAt: true,
+  archivedAt: true,
 }).extend({
   ageConfirmed: ageConfirmedSchema,
   servicePlan: z.boolean().optional().default(false),

@@ -4,9 +4,9 @@
 // and every change is logged with the unit numbers it touched so it can be
 // reversed by hand from the admin inventory page if needed.
 
-import { and, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, ne, or } from "drizzle-orm";
 import { db } from "./db";
-import { adminNotes, auditLogs, rentalApplications, trailers, trailerPhotos, users } from "@shared/schema";
+import { adminNotes, auditLogs, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
 import { migratePrivateFiles } from "./private-files-migration";
 import { REPRESENTATIVE_PHOTO_PATH } from "@shared/trailer-format";
@@ -269,6 +269,27 @@ async function sharedNotes() {
   return { shared: shared.length };
 }
 
+// ── 2026-12-22: which unsigned agreements were already emailed ─────────────
+//
+// Until now only the audit log knew. Editing a rental re-sends an agreement the
+// renter already has, so the rentals still waiting for a signature need it too.
+
+async function agreementsSent() {
+  const waiting = await db.select({ id: rentals.id }).from(rentals)
+    .where(and(eq(rentals.status, "pending_agreement"), isNull(rentals.agreementSentAt)));
+  const marked: string[] = [];
+  for (const { id } of waiting) {
+    const [sent] = await db.select({ at: auditLogs.createdAt }).from(auditLogs)
+      .where(and(eq(auditLogs.entityType, "rental"), eq(auditLogs.entityId, id), eq(auditLogs.actionType, "agreement_email_sent")))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1);
+    if (!sent) continue;
+    await db.update(rentals).set({ agreementSentAt: sent.at }).where(eq(rentals.id, id));
+    marked.push(id);
+  }
+  return { marked };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -279,6 +300,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-verified-emails", run: verifiedEmails },
   { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
   { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
+  { key: "datafix:2026-12-22-agreements-sent", run: agreementsSent },
   { key: "datafix:2026-12-22-private-files", run: migratePrivateFiles },
 ];
 

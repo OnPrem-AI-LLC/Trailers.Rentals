@@ -48,6 +48,47 @@ export async function closeIntent(stripe: Stripe, id: string | null | undefined)
   }
 }
 
+function isRefunded(intent: Stripe.PaymentIntent): boolean {
+  const charge = intent.latest_charge;
+  return !!charge && typeof charge !== "string" && charge.refunded;
+}
+
+/** Every first-payment intent Stripe has for this rental, not only the one on the row. */
+export async function listFirstPayments(stripe: Stripe, rental: Rental): Promise<Stripe.PaymentIntent[]> {
+  const found = new Map<string, Stripe.PaymentIntent>();
+  if (rental.stripeCustomerId) {
+    for await (const intent of stripe.paymentIntents.list({ customer: rental.stripeCustomerId, limit: 100, expand: ["data.latest_charge"] })) {
+      if (isFirstPaymentFor(intent, rental.id)) found.set(intent.id, intent);
+    }
+  }
+  const stored = rental.stripeDepositIntentId;
+  if (stored && !found.has(stored)) {
+    try {
+      found.set(stored, await stripe.paymentIntents.retrieve(stored, { expand: ["latest_charge"] }));
+    } catch (err) {
+      if (!isMissing(err)) throw err;
+    }
+  }
+  return Array.from(found.values());
+}
+
+/**
+ * Close every payment page the renter may still have open for an unpaid rental.
+ * Returns null when none can be paid any more, or the payment that is already
+ * in or on its way, which the caller must stop for. One that was refunded in
+ * full no longer counts.
+ */
+export async function closeOpenFirstPayments(stripe: Stripe, rental: Rental): Promise<Stripe.PaymentIntent | null> {
+  const intents = (await listFirstPayments(stripe, rental)).filter((i) => i.status !== "canceled" && !isRefunded(i));
+  const settled = intents.find((i) => i.status === "succeeded" || i.status === "processing");
+  if (settled) return settled;
+  for (const intent of intents) {
+    const late = await closeIntent(stripe, intent.id);
+    if (late) return late;
+  }
+  return null;
+}
+
 /** What finalizeDepositPayment needs to know about a payment Stripe confirmed. */
 export function paymentFromIntent(intent: Stripe.PaymentIntent) {
   const deposit = Number(intent.metadata?.depositCents);

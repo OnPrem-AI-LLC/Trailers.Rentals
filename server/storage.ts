@@ -47,7 +47,9 @@ import {
   marketingSuppressions,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, or, ne, gte, lte, sql, isNull } from "drizzle-orm";
+import { eq, desc, and, or, ne, gt, gte, lte, notInArray, sql, isNull } from "drizzle-orm";
+
+import { CLOSED_STATUSES } from "@shared/rental-rules";
 
 // Inferred insert types from Drizzle (include all columns, auto-gen fields are optional)
 type InsertRentalApplication = typeof rentalApplications.$inferInsert;
@@ -64,6 +66,8 @@ export interface IStorage {
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserByInviteToken(token: string): Promise<User | undefined>;
   listUsers(role?: string): Promise<User[]>;
+  /** The company's renter account; an active one before an invited one. */
+  getRenterOfCompany(companyId: string): Promise<User | undefined>;
   createUser(user: typeof users.$inferInsert): Promise<User>;
   updateUser(id: string, data: Partial<typeof users.$inferInsert>): Promise<User | undefined>;
 
@@ -83,6 +87,9 @@ export interface IStorage {
   getCompany(id: string): Promise<Company | undefined>;
   createCompany(company: InsertCompany): Promise<Company>;
   updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined>;
+  listCompaniesAwaitingReview(): Promise<Company[]>;
+  /** Mark documents reviewed only if they are still the set submitted at this moment. */
+  markDocsReviewedIf(id: string, submittedAt: Date): Promise<Company | undefined>;
 
   // Rental Applications
   createRentalApplication(app: InsertRentalApplication): Promise<RentalApplication>;
@@ -108,6 +115,11 @@ export interface IStorage {
   attachSubscriptionIfUnset(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
   /** Update only while the rental is still in this status. Undefined: it had moved on. */
   updateRentalIfStatus(id: string, status: string, data: UpdateRental): Promise<Rental | undefined>;
+  /** Update only while the rental is still in the status and on the agreement version the caller read. */
+  updateRentalIfCurrent(rental: Pick<Rental, "id" | "status" | "agreementVersion">, data: UpdateRental): Promise<Rental | undefined>;
+  listRentalsByApplication(applicationId: string): Promise<Rental[]>;
+  /** The rental that has this trailer promised or out, if any. */
+  getOpenRentalForTrailer(trailerId: string): Promise<Rental | undefined>;
   /** Update only while the rental still records this subscription id. */
   updateRentalIfSubscription(id: string, subscriptionId: string, data: UpdateRental): Promise<Rental | undefined>;
 
@@ -136,7 +148,8 @@ export interface IStorage {
   // Engine Hour Entries
   createEngineHourEntry(entry: typeof engineHourEntries.$inferInsert): Promise<EngineHourEntry>;
   getEngineHourEntries(rentalId: string): Promise<EngineHourEntry[]>;
-  getLatestEngineHourEntry(rentalId: string): Promise<EngineHourEntry | undefined>;
+  /** `since`: ignore readings from before a trailer swap. */
+  getLatestEngineHourEntry(rentalId: string, since?: Date | null): Promise<EngineHourEntry | undefined>;
   updateEngineHourEntry(id: string, data: Partial<typeof engineHourEntries.$inferInsert>): Promise<EngineHourEntry | undefined>;
 
   // Driver Applications
@@ -186,6 +199,11 @@ export interface IStorage {
   deleteJobListing(id: string): Promise<void>;
 }
 
+/** The WHERE of a change that must not land on a rental somebody else changed in the meantime. */
+export function isCurrent(rental: Pick<Rental, "id" | "status" | "agreementVersion">) {
+  return and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), eq(rentals.agreementVersion, rental.agreementVersion));
+}
+
 function normalizePhotoUrl(url: string): string {
   if (url && !url.startsWith('/') && !url.startsWith('http')) return '/' + url;
   return url;
@@ -218,6 +236,14 @@ export class DatabaseStorage implements IStorage {
       return db.select().from(users).where(eq(users.role, role)).orderBy(desc(users.createdAt));
     }
     return db.select().from(users).orderBy(desc(users.createdAt));
+  }
+
+  async getRenterOfCompany(companyId: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users)
+      .where(and(eq(users.companyId, companyId), eq(users.role, "renter")))
+      .orderBy(desc(users.isActive), desc(users.createdAt))
+      .limit(1);
+    return user ?? undefined;
   }
 
   async createUser(insertUser: InsertUserFull): Promise<User> {
@@ -308,6 +334,18 @@ export class DatabaseStorage implements IStorage {
 
   async updateCompany(id: string, data: Partial<InsertCompany>): Promise<Company | undefined> {
     const [company] = await db.update(companies).set(data).where(eq(companies.id, id)).returning();
+    return company ?? undefined;
+  }
+
+  async listCompaniesAwaitingReview(): Promise<Company[]> {
+    return db.select().from(companies).where(eq(companies.docsStatus, "submitted")).orderBy(companies.docsSubmittedAt);
+  }
+
+  async markDocsReviewedIf(id: string, submittedAt: Date): Promise<Company | undefined> {
+    const [company] = await db.update(companies)
+      .set({ docsStatus: "reviewed" })
+      .where(and(eq(companies.id, id), eq(companies.docsStatus, "submitted"), eq(companies.docsSubmittedAt, submittedAt)))
+      .returning();
     return company ?? undefined;
   }
 
@@ -419,6 +457,22 @@ export class DatabaseStorage implements IStorage {
       .set(data)
       .where(and(eq(rentals.id, id), eq(rentals.status, status)))
       .returning();
+    return row ?? undefined;
+  }
+
+  async updateRentalIfCurrent(rental: Pick<Rental, "id" | "status" | "agreementVersion">, data: UpdateRental): Promise<Rental | undefined> {
+    const [row] = await db.update(rentals).set(data).where(isCurrent(rental)).returning();
+    return row ?? undefined;
+  }
+
+  async listRentalsByApplication(applicationId: string): Promise<Rental[]> {
+    return db.select().from(rentals).where(eq(rentals.applicationId, applicationId)).orderBy(desc(rentals.createdAt));
+  }
+
+  async getOpenRentalForTrailer(trailerId: string): Promise<Rental | undefined> {
+    const [row] = await db.select().from(rentals)
+      .where(and(eq(rentals.trailerId, trailerId), notInArray(rentals.status, [...CLOSED_STATUSES])))
+      .limit(1);
     return row ?? undefined;
   }
 
@@ -578,11 +632,11 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(engineHourEntries.createdAt));
   }
 
-  async getLatestEngineHourEntry(rentalId: string): Promise<EngineHourEntry | undefined> {
+  async getLatestEngineHourEntry(rentalId: string, since?: Date | null): Promise<EngineHourEntry | undefined> {
     const [row] = await db
       .select()
       .from(engineHourEntries)
-      .where(eq(engineHourEntries.rentalId, rentalId))
+      .where(and(eq(engineHourEntries.rentalId, rentalId), since ? gt(engineHourEntries.createdAt, since) : undefined))
       .orderBy(desc(engineHourEntries.createdAt))
       .limit(1);
     return row ?? undefined;

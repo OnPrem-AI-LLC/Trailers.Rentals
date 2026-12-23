@@ -43,9 +43,10 @@ export function presentRental(rental: Rental): Rental {
 /**
  * The pickup and return codes are printed as QR codes at the yard. A renter who
  * had the return code could close the rental, and stop billing, from home.
+ * The cancellation reason is an internal note.
  */
 export function presentRentalToRenter(rental: Rental): Rental {
-  return { ...presentRental(rental), pickupToken: null, returnToken: null, stripeDepositIntentId: null };
+  return { ...presentRental(rental), pickupToken: null, returnToken: null, stripeDepositIntentId: null, cancelReason: null, archivedAt: null };
 }
 
 // ── The link itself ────────────────────────────────────────────────────────

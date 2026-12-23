@@ -23,6 +23,17 @@ const STATEMENTS = [
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_expiry timestamp",
   // 2026-12-22: admin notes are internal unless marked as shared with the renter.
   "ALTER TABLE admin_notes ADD COLUMN IF NOT EXISTS is_shared boolean NOT NULL DEFAULT false",
+  // 2026-12-22: editing, cancelling and archiving rentals from the admin panel.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS agreement_version integer NOT NULL DEFAULT 1",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS agreement_sent_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS agreement_resign_requested_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS trailer_swapped_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS cancelled_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS cancel_reason text",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS cancel_when_billing_ends boolean NOT NULL DEFAULT false",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS deposit_settled_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS archived_at timestamp",
+  "ALTER TABLE rental_applications ADD COLUMN IF NOT EXISTS archived_at timestamp",
 ];
 
 export async function ensureSchema(): Promise<void> {

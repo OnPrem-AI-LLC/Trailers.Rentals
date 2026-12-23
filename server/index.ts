@@ -176,11 +176,12 @@ async function runReturnReminders() {
         const company = rental.companyId ? await storage.getCompany(rental.companyId) : null;
         const trailer = await storage.getTrailer(rental.trailerId);
         const user = rental.userId ? await storage.getUser(rental.userId) : null;
-        if (!company || !trailer || !user) continue;
+        if (!company || !trailer) continue;
 
         await sendReturnReminderEmail({
-          renterEmail: user.username,
-          renterName: `${user.firstName} ${user.lastName}`.trim() || user.username,
+          // Rentals are not tied to one user, so this is normally the company's address
+          renterEmail: user?.username ?? company.email,
+          renterName: user ? `${user.firstName} ${user.lastName}`.trim() || user.username : company.ownerName,
           companyName: company.name,
           trailerVin: trailer.vin ?? '',
           trailerType: trailer.type,
