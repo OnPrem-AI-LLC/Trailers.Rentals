@@ -10,11 +10,12 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
-import { formatCents } from "@shared/pricing";
+import { SERVICE_PLAN, formatCents } from "@shared/pricing";
 import { refundDue } from "@shared/refund-rules";
-import { isLive, neverPickedUp, trailerIsOut } from "@shared/rental-rules";
+import { beforePickup, isLive, trailerIsOut } from "@shared/rental-rules";
 
 type When = "now" | "period_end";
+interface Refund { state: "sent" | "by_hand"; amount: number | null }
 
 export default function CancelRentalDialog({ rental, onClose }: { rental: Rental; onClose: () => void }) {
   const { toast } = useToast();
@@ -22,23 +23,35 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
   const [when, setWhen] = useState<When>("now");
   const [reason, setReason] = useState("");
   const [archive, setArchive] = useState(false);
-  const canWait = isLive(rental) && !!rental.stripeSubscriptionId;
+  const [refundFee, setRefundFee] = useState(false);
+  const early = beforePickup(rental);
+  const canWait = isLive(rental) && !!rental.stripeSubscriptionId && !early;
+  const refund = early && rental.depositPaid;
+  const due = refundDue(rental);
+  const fee = early && rental.reserveFeeAmount ? formatCents(rental.reserveFeeAmount) : null;
   const out = trailerIsOut(rental);
   const unheard = rental.status === "pending_agreement" && !rental.agreementSentAt;
 
   const cancel = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/admin/rentals/${rental.id}/cancel`, { when, reason: reason.trim(), ...(when === "now" ? { archive } : {}) });
-      return res.json() as Promise<{ emailSent: boolean | null; endsAt?: string }>;
+      const res = await apiRequest("POST", `/api/admin/rentals/${rental.id}/cancel`, { when, reason: reason.trim(), ...(when === "now" ? { archive, refundReserveFee: !!fee && refundFee } : {}) });
+      return res.json() as Promise<{ emailSent: boolean | null; endsAt?: string; refund?: Refund | null; reserveFeeRefund?: Refund | null }>;
     },
-    onSuccess: ({ emailSent, endsAt }) => {
-      for (const queryKey of [["/api/admin/rentals"], ["/api/admin/trailers"], ["/api/admin/email-logs"], ["/api/rentals", rental.id]]) qc.invalidateQueries({ queryKey });
+    onSuccess: ({ emailSent, endsAt, refund, reserveFeeRefund }) => {
+      const refunds = [refund, reserveFeeRefund].filter((r): r is Refund => !!r);
+      const byHand = refunds.some((r) => r.state === "by_hand");
+      const sent = refunds.reduce((n, r) => n + (r.state === "sent" ? r.amount ?? 0 : 0), 0);
+      for (const queryKey of [["/api/admin/rentals"], ["/api/admin/trailers"], ["/api/admin/email-logs"], ["/api/admin/queue"], ["/api/rentals", rental.id]]) qc.invalidateQueries({ queryKey });
       toast({
         title: endsAt
           ? `Rental ends ${new Date(endsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: COMPANY.timeZone })}`
           : "Rental cancelled",
-        description: emailSent === false ? "The email to the renter could not be sent. Contact them yourself." : emailSent ? "The renter was emailed." : undefined,
-        variant: emailSent === false ? "destructive" : undefined,
+        description: [
+          sent > 0 && `${formatCents(sent)} refunded in Stripe.`,
+          byHand && "A refund still has to be made. See the Payment section.",
+          emailSent === false ? "The email to the renter could not be sent. Contact them yourself." : emailSent && "The renter was emailed.",
+        ].filter(Boolean).join(" ") || undefined,
+        variant: emailSent === false || byHand ? "destructive" : undefined,
       });
       onClose();
     },
@@ -51,11 +64,13 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
   const effects = when === "now"
     ? [
         ...(rental.status === "pending_payment" ? ["The renter's payment page stops working."] : []),
-        ...(rental.stripeSubscriptionId ? ["Monthly billing stops at once. The current month is not refunded."] : []),
+        ...(rental.stripeSubscriptionId ? [early ? "Monthly billing stops at once." : "Monthly billing stops at once. The current month is not refunded."] : []),
         ...(isLive(rental) ? [out ? "The renter still has the trailer. It stays marked as rented until its return is confirmed." : "The trailer becomes available again."] : []),
-        ...(rental.depositPaid && neverPickedUp(rental) ? [`The trailer was not picked up, so the whole first payment${refundDue(rental) != null ? ` of ${formatCents(refundDue(rental)!)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`]
+        ...(refund ? [rental.stripeDepositIntentId
+            ? `The trailer was not picked up, so ${due != null ? formatCents(due) : "the whole first payment"} is refunded to the renter's card now: first month's rent, deposit and any ${SERVICE_PLAN.name}. This cannot be undone.`
+            : `The trailer was not picked up. The first payment was not made by card here, so refund ${due != null ? formatCents(due) : "it"} the way it was paid and record it on this page.`]
           : rental.depositPaid ? [`The security deposit${rental.depositAmount != null ? ` of ${formatCents(rental.depositAmount)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`] : []),
-        ...(rental.reserveFeeAmount && neverPickedUp(rental) ? [`The reserve fee of ${formatCents(rental.reserveFeeAmount)} is kept when the renter cancels. If you are the one cancelling, refund it in Stripe as well.`] : []),
+        ...(fee ? [refundFee ? `The ${fee} reserve fee is refunded too.` : `The ${fee} reserve fee is kept.`] : []),
         unheard ? "The renter was never sent this agreement, so they get no email." : "The renter is emailed.",
       ]
     : [
@@ -93,6 +108,12 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
             <Label htmlFor="cancel-reason">Reason (required, internal, not sent to the renter)</Label>
             <Textarea id="cancel-reason" rows={2} maxLength={500} className="mt-1.5 text-sm" value={reason} onChange={(e) => setReason(e.target.value)} />
           </div>
+          {fee && (
+            <div className="flex items-center gap-2">
+              <Checkbox id="cancel-refund-fee" checked={refundFee} onCheckedChange={(v) => setRefundFee(v === true)} />
+              <Label htmlFor="cancel-refund-fee" className="font-normal cursor-pointer">Refund the {fee} reserve fee as well, because we are the ones cancelling</Label>
+            </div>
+          )}
           {when === "now" && (
             <div className="flex items-center gap-2">
               <Checkbox id="cancel-archive" checked={archive} onCheckedChange={(v) => setArchive(v === true)} />
@@ -103,7 +124,7 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Keep Rental</Button>
           <Button variant="destructive" onClick={() => cancel.mutate()} disabled={cancel.isPending || reason.trim().length < 3}>
-            {cancel.isPending ? "Cancelling…" : when === "now" ? "Cancel Rental" : "Cancel at Period End"}
+            {cancel.isPending ? "Cancelling…" : when === "period_end" ? "Cancel at Period End" : !refund ? "Cancel Rental" : fee && !refundFee ? `Cancel and Refund All but ${fee}` : "Cancel and Refund in Full"}
           </Button>
         </DialogFooter>
       </DialogContent>

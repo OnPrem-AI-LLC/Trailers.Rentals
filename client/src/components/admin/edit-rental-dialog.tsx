@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental, Trailer } from "@shared/schema";
 import { SERVICE_PLAN, formatCents, monthlyTotalCents } from "@shared/pricing";
-import { hasPendingPrice, isClosed, isLive, raisesPrice, rateNeedsReason, termsEffect, termsToSign, trailerIsOut, type TermsEffect } from "@shared/rental-rules";
+import { hasPendingPrice, isClosed, isLive, neverPickedUp, raisesPrice, rateNeedsReason, termsEffect, termsToSign, trailerIsOut, type TermsEffect } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -200,8 +200,8 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
                 {dateField("startDate", "Start date",
                   rental.stripeSubscriptionId
                     ? "Fixed: monthly billing already runs from it."
-                    : rental.startDate ? "The first monthly charge falls 30 days after it." : "Set when the pickup is confirmed. The first monthly charge falls 30 days after it.",
-                  { disabled: !!rental.stripeSubscriptionId })}
+                    : neverPickedUp(rental) && !rental.startDate ? "Set when the pickup is confirmed. The first monthly charge falls 30 days after it." : "The first monthly charge falls 30 days after it.",
+                  { disabled: !!rental.stripeSubscriptionId || neverPickedUp(rental) })}
                 {dateField("pickupDate", "Pickup",
                   rental.status === "pending_agreement" ? "The renter confirms or changes it when signing." : "Your local time.", { withTime: true })}
                 {dateField("endDate", "Return date", "The renter is reminded 7 days and 1 day before. It does not stop billing; use Cancel Rental for that.")}

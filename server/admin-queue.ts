@@ -7,8 +7,10 @@
 import type { Company, Rental, RentalApplication, TrailerWithPhotos } from "@shared/schema";
 import { rentalReasons, type RentalReason } from "@shared/rental-queue";
 import { disputeNeedsAnswer } from "@shared/refund-rules";
+import { AWAITING_PICKUP_LABEL } from "@shared/rental-rules";
 import { hasNoRental } from "@shared/renter-progress";
 import { formatUnitLabel } from "@shared/trailer-format";
+import { lapseIfDue } from "./rental-service";
 import { storage } from "./storage";
 
 export interface QueueItem {
@@ -16,7 +18,7 @@ export interface QueueItem {
   label: string;
   detail: string;
   href: string;
-  /** ISO time it has been waiting since, or for `ending` the date it ends. */
+  /** ISO time it has been waiting since, or for `ending` and `reserved` the date it ends. */
   date: string | null;
 }
 
@@ -30,13 +32,15 @@ export interface QueueGroup {
 
 const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
   { key: "payment_overdue", title: "Payment overdue" },
+  { key: "cancel_requested", title: "Renter asked to cancel before pickup" },
   { key: "return_reported", title: "Renter says trailer is back: confirm at the yard" },
   { key: "notice", title: "Renter gave notice" },
   { key: "agreement_not_sent", title: "Agreement not sent yet" },
   { key: "unpaid", title: "Signed, first payment not made" },
-  { key: "reserve_ended", title: "Reservation ended, first payment not made" },
+  { key: "reserved", title: "Reserved, rest of the first payment not made" },
+  { key: "reserve_ended", title: "Reservation ended, still open" },
   { key: "active_unpaid", title: "Active, first payment not made" },
-  { key: "pickup", title: "Active, pickup not confirmed" },
+  { key: "pickup", title: AWAITING_PICKUP_LABEL },
   { key: "ending", title: "Rentals ending soon" },
   { key: "not_returned", title: "Cancelled, trailer not returned" },
   { key: "deposit", title: "Deposits to settle" },
@@ -47,9 +51,10 @@ const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
 export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
-  const [applications, waitingCompanies, rentals, trailers, adjustments] = await Promise.all([
+  const [applications, waitingCompanies, listed, trailers, adjustments] = await Promise.all([
     storage.listRentalApplications(), storage.listCompaniesAwaitingReview(), storage.listRentals(), storage.getTrailers(), storage.listRentalAdjustments(),
   ]);
+  const rentals = await Promise.all(listed.map((r) => lapseIfDue(r, now)));
   const trailerById = new Map(trailers.map((t) => [t.id, t]));
   const groups: QueueGroup[] = [
     { key: "applications", title: "New applications", dateLabel: "since", items: await applicationItems(applications, trailerById) },
@@ -75,7 +80,7 @@ export async function buildAdminQueue(now = new Date()): Promise<QueueGroup[]> {
   groups.push({ key: "disputes", title: "Disputed payments to answer in Stripe", dateLabel: "since", items: oldestFirst(disputes) });
   for (const { key, title } of RENTAL_GROUPS) {
     const items = rentals.flatMap((r) => rentalReasons(r, now).filter((x) => x.reason === key).map(({ date }) => rentalItem(r, date)));
-    groups.push({ key, title, dateLabel: key === "ending" ? "ends" : "since", items: oldestFirst(items) });
+    groups.push({ key, title, dateLabel: key === "ending" || key === "reserved" ? "ends" : "since", items: oldestFirst(items) });
   }
   return groups;
 }

@@ -4,8 +4,14 @@
  */
 
 import { COMPANY, YARD } from "./constants";
-import { LATE_FEE_RULE, SERVICE_PLAN, agreementPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents, servicePlanWork, type AgreementPricing } from "./pricing";
+import { LATE_FEE_RULE, REFUND_CLAUSE, RESERVE_CLAUSE, SERVICE_PLAN, agreementPaymentTerms, formatCents, monthlyTotalCents, servicePlanCents, servicePlanWork, type AgreementPricing } from "./pricing";
 import { engineHoursIncluded } from "./trailer-format";
+
+/**
+ * The wording below and in the payment terms of shared/pricing.ts. Printed on the
+ * signed copy and logged with the signature; change it together with the wording.
+ */
+export const AGREEMENT_TERMS_VERSION = "2026-12-23";
 
 export interface AgreementClause {
   title: string;
@@ -25,7 +31,7 @@ export function agreementClauses(
   return [
     {
       title: "Rental term",
-      text: "This Agreement is for a month-to-month trailer rental commencing on the pickup date. Either party may terminate with thirty (30) days written notice.",
+      text: "This Agreement is for a month-to-month trailer rental commencing on the pickup date. The first payment covers the first thirty (30) days from the pickup date. Either party may terminate with thirty (30) days written notice.",
     },
     {
       title: "Rental rate & payment",
@@ -33,6 +39,8 @@ export function agreementClauses(
         + (plan > 0 ? ` plus ${formatCents(plan)}/month for the optional ${SERVICE_PLAN.name} (${formatCents(monthlyTotalCents(rental))}/month in total), billed together` : "")
         + `. ${agreementPaymentTerms(rental)} ${LATE_FEE_RULE}`,
     },
+    { title: "Cancellation before pickup", text: REFUND_CLAUSE },
+    ...(rental.depositPaid ? [] : [{ title: "Reserving the equipment", text: RESERVE_CLAUSE }]),
     {
       title: "No mileage fees, no hidden fees",
       text: `There are NO mileage fees, NO per-mile charges, and NO hidden fees.${hours} The monthly rate stated above${plan > 0 ? ` together with the ${SERVICE_PLAN.name} fee` : ""} is the complete recurring charge.`,

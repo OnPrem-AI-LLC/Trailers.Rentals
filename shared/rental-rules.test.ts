@@ -2,10 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Rental } from "./schema";
-import { agreementPaymentRows, agreementPaymentTerms, firstPaymentTerms, monthlyTotalCents } from "./pricing";
+import { agreementPaymentRows, agreementPaymentTerms, firstPaymentTerms, monthlyTotalCents, reservedUntilFrom } from "./pricing";
 import { rentalReasons } from "./rental-queue";
 import {
-  canBeSigned, canReserve, doubleBookings, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
+  awaitingPickup, beforePickup, canBeSigned, canReserve, doubleBookings, holdHasLapsed, reserveReminderDue, reserveState, statusMoves, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
   termsEffect, termsToSign, trailerIsOut,
 } from "./rental-rules";
 
@@ -17,12 +17,14 @@ function rental(over: Partial<Rental>): Rental {
     status: "pending_agreement", createdAt: daysFromNow(-3), agreementSentAt: null, agreementSignedAt: null, agreementResignRequestedAt: null,
     startDate: null, endDate: null, pickupConfirmedAt: null, returnConfirmedAt: null, cancelledAt: null,
     returnReportedAt: null, noticeGivenAt: null, subscriptionCancelRequestedAt: null, cancelWhenBillingEnds: false, firstPaymentAt: null,
-    trailerSwappedAt: null, paymentOverdueSince: null, reserveFeeAmount: null, reservedUntil: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
+    trailerSwappedAt: null, pickedUpAt: null, cancelRequestedAt: null, paymentOverdueSince: null,
+    reserveFeeAmount: null, reservePaidAt: null, reservedUntil: null, reserveReminderSentAt: null, reserveLapsedAt: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
     depositPaid: false, depositSettledAt: null, stripeSubscriptionId: null, subscriptionEndsAt: null,
     ...over,
   } as Rental;
 }
-const active = (over: Partial<Rental> = {}) => rental({ status: "active", depositPaid: true, stripeSubscriptionId: "sub_test", startDate: daysFromNow(-10), ...over });
+// Picked up ten days ago and moved to another trailer since, so nothing about it waits.
+const active = (over: Partial<Rental> = {}) => rental({ status: "active", depositPaid: true, stripeSubscriptionId: "sub_test", startDate: daysFromNow(-10), pickedUpAt: daysFromNow(-10), ...over });
 const reasons = (r: Rental) => rentalReasons(r, NOW).map((x) => x.reason);
 
 test("what a change of terms does depends on the stage", () => {
@@ -101,7 +103,12 @@ test("a reported return and a notice wait on the admin until the return is confi
 });
 
 test("billing is not missing before the pickup; the pickup is", () => {
-  assert.deepEqual(reasons(active({ startDate: null, stripeSubscriptionId: null, firstPaymentAt: NOW })), ["pickup"]);
+  const waiting = active({ startDate: null, pickedUpAt: null, stripeSubscriptionId: null, firstPaymentAt: NOW });
+  assert.deepEqual(reasons(waiting), ["pickup"]);
+  assert.equal(awaitingPickup(waiting), true);
+  assert.equal(awaitingPickup({ ...waiting, depositPaid: false }), false, "not paid");
+  assert.equal(awaitingPickup({ ...waiting, status: "active_in_use" }), false);
+  assert.equal(awaitingPickup(active()), false, "a swapped trailer is not a first pickup");
 });
 
 test("an open rental holds its trailer from creation to close", () => {
@@ -136,11 +143,25 @@ test("a higher price waits for the signature and billing ignores it; a lower one
   assert.equal(monthlyTotalCents(termsToSign(active(now))), 139000);
 });
 
-test("before pickup everything goes back; a swapped trailer still counts as picked up", () => {
-  assert.equal(neverPickedUp(active({ startDate: null })), true);
-  assert.equal(neverPickedUp(active({ pickupConfirmedAt: NOW })), false);
-  assert.equal(neverPickedUp(active({ pickupConfirmedAt: null, trailerSwappedAt: NOW })), false);
-  assert.equal(neverPickedUp(active({ startDate: null, trailerSwappedAt: NOW })), true);
+test("once a trailer was picked up the rental stays picked up, whatever happens to the pickup time", () => {
+  const unused = active({ pickedUpAt: null, startDate: null });
+  assert.equal(neverPickedUp(unused), true);
+  assert.equal(neverPickedUp({ ...unused, pickupConfirmedAt: NOW }), false);
+  assert.equal(neverPickedUp({ ...unused, status: "active_in_use" }), false, "set by hand");
+  assert.equal(neverPickedUp(active({ pickupConfirmedAt: null, trailerSwappedAt: NOW })), false, "swapped after a pickup");
+  assert.equal(neverPickedUp({ ...unused, trailerSwappedAt: NOW, startDate: NOW }), true, "swapped before any pickup, also with an old start date");
+  assert.equal(beforePickup(unused), true);
+  assert.equal(beforePickup(rental({ status: "pending_payment" })), true);
+  assert.equal(beforePickup({ ...unused, status: "cancelled" }), false, "closed");
+  assert.equal(beforePickup(active()), false);
+});
+
+test("a rental that never left the yard is cancelled, not completed or returned", () => {
+  const unused = active({ pickedUpAt: null });
+  assert.deepEqual(statusMoves(unused), ["active_in_use"]);
+  assert.deepEqual(statusMoves(active()), ["active_in_use", "completed"]);
+  assert.deepEqual(statusMoves(active({ status: "active_in_use" })), ["active", "completed"]);
+  assert.equal(returnScan(true, unused), "refused");
 });
 
 test("a renter opens their own signed agreements but no other internal document", () => {
@@ -185,14 +206,47 @@ test("a rental activated without its first payment can still pay it, is on the l
 
 test("a trailer can be reserved once, between signing and paying", () => {
   assert.equal(canReserve(rental({ status: "pending_payment" })), true);
-  assert.equal(canReserve(rental({ status: "pending_payment", reserveFeeAmount: 10000 })), false);
+  assert.equal(canReserve(rental({ status: "pending_payment", reserveFeeAmount: 10000, reservePaidAt: NOW })), false);
+  assert.equal(canReserve(rental({ status: "pending_payment", reservePaidAt: NOW })), false, "not again after the fee was refunded");
   assert.equal(canReserve(rental({ status: "pending_agreement" })), false);
   assert.equal(canReserve(active({ depositPaid: false })), false);
 });
 
-test("a reserved rental is on the list only once its days have run out", () => {
-  const r = (until: Date) => rental({ status: "pending_payment", reserveFeeAmount: 10000, reservedUntil: until });
-  assert.deepEqual(reasons(r(daysFromNow(1))), []);
-  assert.deepEqual(reasons(r(daysFromNow(-1))), ["reserve_ended"]);
+const HOUR = 60 * 60 * 1000;
+const reservedAt = (hoursAgo: number, over: Partial<Rental> = {}) => {
+  const paidAt = new Date(NOW.getTime() - hoursAgo * HOUR);
+  return rental({ status: "pending_payment", reserveFeeAmount: 10000, reservePaidAt: paidAt, reservedUntil: reservedUntilFrom(paidAt), ...over });
+};
+
+test("a hold lasts 48 hours to the minute and then lapses", () => {
+  assert.equal(reserveState(reservedAt(47 + 59 / 60), NOW), "held");
+  assert.equal(holdHasLapsed(reservedAt(47 + 59 / 60), NOW), false);
+  assert.equal(reserveState(reservedAt(48), NOW), "ended");
+  assert.equal(holdHasLapsed(reservedAt(48), NOW), true);
+  assert.equal(holdHasLapsed(reservedAt(72, { reservedUntil: daysFromNow(1) }), NOW), false, "extended");
+});
+
+test("only an unpaid rental that could be paid lapses", () => {
+  assert.equal(reserveState(reservedAt(72, { status: "active", depositPaid: true }), NOW), "credited");
+  assert.equal(holdHasLapsed(reservedAt(72, { status: "active", depositPaid: true }), NOW), false, "paid");
+  assert.equal(holdHasLapsed(reservedAt(72, { status: "active" }), NOW), false, "an admin activated it unpaid");
+  assert.equal(holdHasLapsed(reservedAt(72, { status: "pending_agreement" }), NOW), false, "waiting to sign terms we changed");
+  assert.equal(holdHasLapsed(reservedAt(72, { reservedUntil: null }), NOW), false, "its first payment was refunded by hand");
+  assert.equal(holdHasLapsed(rental({ status: "pending_payment" }), NOW), false, "never reserved");
+  assert.equal(reserveState(reservedAt(72, { status: "cancelled", reserveLapsedAt: NOW }), NOW), "lapsed");
+});
+
+test("the reminder is due once, in the last 12 hours", () => {
+  assert.equal(reserveReminderDue(reservedAt(35), NOW), false);
+  assert.equal(reserveReminderDue(reservedAt(36), NOW), true);
+  assert.equal(reserveReminderDue(reservedAt(40, { reserveReminderSentAt: NOW }), NOW), false, "sent");
+  assert.equal(reserveReminderDue(reservedAt(48), NOW), false, "over");
+});
+
+test("a reservation and a request to cancel are on the list", () => {
+  assert.deepEqual(reasons(reservedAt(1)), ["reserved"]);
+  assert.deepEqual(reasons(reservedAt(49)), ["reserve_ended"]);
   assert.deepEqual(reasons(rental({ status: "pending_payment" })), ["unpaid"]);
+  assert.deepEqual(reasons(active({ startDate: null, pickedUpAt: null, stripeSubscriptionId: null, cancelRequestedAt: NOW })), ["cancel_requested", "pickup"]);
+  assert.deepEqual(reasons(rental({ status: "cancelled", cancelRequestedAt: NOW })), []);
 });

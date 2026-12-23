@@ -61,7 +61,7 @@ import {
 } from "./email-service";
 import { lookupByDot, lookupByMc } from "./safer";
 import { logAuditEvent } from "./audit-service";
-import { agreementClauses } from "@shared/agreement";
+import { AGREEMENT_TERMS_VERSION, agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
 import { DOC_MAX_BYTES, REQUIRED_DOCS, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
 import {
@@ -73,11 +73,11 @@ import { monthlyPriceItems } from "./billing";
 import { finalizeDepositPayment } from "./deposit-service";
 import { closeIntent, closeOpenFirstPayments, findIntent, isFirstPaymentFor, isReserveFeeFor, openFirstPayment, openReserveFee, paymentFromIntent, paymentProblem } from "./first-payment";
 import { accountState, registerAdminRentalRoutes } from "./admin-rental-routes";
-import { RefusedError, confirmReturn, pickupChange, recordNotice, recordSignature, reportReturn, startBillingAtPickup } from "./rental-service";
+import { RefusedError, confirmReturn, lapseIfDue, pickupChange, recordNotice, recordSignature, reportReturn, requestCancellation, startBillingAtPickup } from "./rental-service";
 import { clearIfSettled } from "./payment-overdue";
 import { closeReservePage, recordReserveFee } from "./reservation";
 import { signedAgreementHtml } from "./agreement-document";
-import { canBeSigned, canReserve, isListable, isLive, monthlyRevenueCents, needsNewSignature, owesFirstPayment, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
+import { beforePickup, canBeSigned, canReserve, holdHasLapsed, isListable, isLive, monthlyRevenueCents, needsNewSignature, owesFirstPayment, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
 import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { z } from "zod";
@@ -1559,7 +1559,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         storage.listRentalApplicationsByEmail(user.username),
       ]);
 
-      const rentals = await Promise.all(userRentals.map(async (r) => {
+      const rentals = await Promise.all(userRentals.map(async (stored) => {
+        const r = await lapseIfDue(stored);
         const trailer = await storage.getTrailer(r.trailerId).catch(() => undefined);
         return {
           ...presentRentalToRenter(r),
@@ -2196,7 +2197,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         entityType: "rental",
         entityId: req.params.rentalId,
         description: `${amendment ? "Changed rental agreement" : "Rental agreement"} (version ${rental.agreementVersion}) signed by ${signedByName}: ${formatCents(monthlyTotalCents(rental))}/mo${pickupStr ? `, pickup ${pickupStr}` : ""}`,
-        metadata: { agreementStored: !!agreementUrl, signatureStored: !!signatureUrl, pickupDate, agreementVersion, monthlyRate: rental.monthlyRate, servicePlanMonthly: rental.servicePlanMonthly, trailerId: rental.trailerId },
+        metadata: { termsVersion: AGREEMENT_TERMS_VERSION, agreementStored: !!agreementUrl, signatureStored: !!signatureUrl, pickupDate, agreementVersion, monthlyRate: rental.monthlyRate, servicePlanMonthly: rental.servicePlanMonthly, trailerId: rental.trailerId },
         isAdminEntry: false,
       });
 
@@ -2380,6 +2381,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ── Renter asks to cancel before the pickup ──────────────────────────
+  // Only a request: an admin cancels the rental, which also refunds it.
+  app.post("/api/rentals/:id/cancel-request", requireRenter, async (req: Request, res: Response) => {
+    try {
+      const { note } = z.object({ note: z.string().trim().max(500, "Please keep it under 500 characters").optional() }).parse(req.body);
+      const rental = await storage.getRental(req.params.id);
+      if (!rental) return res.status(404).json({ message: "Rental not found" });
+      const user = await storage.getUser(req.session.userId!);
+      if (!user || user.companyId !== rental.companyId) return res.status(403).json({ message: "Access denied" });
+      const { requestedAt, repeated } = await requestCancellation(rental, note || null, user, { userId: user.id, isAdminEntry: false, ipAddress: req.ip });
+      return res.json({ requestedAt: requestedAt.toISOString(), alreadyRequested: repeated });
+    } catch (err: unknown) {
+      if (err instanceof RefusedError) return res.status(err.status).json({ message: err.message });
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });
+      console.error("Cancel request error:", err);
+      return res.status(500).json({ message: "Your request could not be sent. Please try again or contact us." });
+    }
+  });
+
   // ── Renter cancels monthly billing (30 days notice, binding) ─────────
   // The signed agreement is month-to-month with 30 days written notice to
   // terminate, so an online request is immediate and binding and takes effect
@@ -2401,7 +2421,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!isLive(rental)) {
         return res.status(409).json({ message: "This rental is not active, so there is no notice to give." });
       }
-      // Nothing in Stripe to schedule: before pickup, or paid outside the site.
+      if (beforePickup(rental)) {
+        return res.status(409).json({ message: "You have not picked up the trailer, so no notice is needed. Ask us to cancel the rental from your dashboard." });
+      }
+      // Nothing in Stripe to schedule, for example because it was paid outside the site.
       if (!rental.stripeSubscriptionId) {
         const { endsAt, repeated } = await recordNotice(rental, user, { userId: user.id, isAdminEntry: false, ipAddress: req.ip });
         return res.json({ endsAt: endsAt.toISOString(), alreadyRequested: repeated });
@@ -2537,6 +2560,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     renewalTermsVersion: z.string(),
   });
 
+  const HOLD_OVER = `Your reservation has ended, so the rental can no longer be paid. Write to ${COMPANY.email} if you still want the trailer.`;
+
   app.post("/api/stripe/create-deposit-intent", requireRenter, async (req: Request, res: Response) => {
     try {
       const { rentalId, renewalTermsVersion } = depositIntentSchema.parse(req.body);
@@ -2550,6 +2575,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || user.companyId !== rental.companyId) {
         return res.status(403).json({ message: "Access denied" });
       }
+      rental = await lapseIfDue(rental);
+      if (rental.reserveLapsedAt || holdHasLapsed(rental)) return res.status(409).json({ message: HOLD_OVER });
       if (rental.depositPaid) {
         return res.status(400).json({ message: "The first payment has already been made" });
       }
@@ -2943,8 +2970,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (offline) {
         // Null once the open card payment is closed, or if there was none.
         await closeReservePage(rental);
-        intent = rental.stripeDepositIntentId
-          ? await closeIntent(await getUncachableStripeClient(), rental.stripeDepositIntentId)
+        intent = rental.stripeCustomerId || rental.stripeDepositIntentId
+          ? await closeOpenFirstPayments(await getUncachableStripeClient(), rental)
           : null;
         if (!intent) {
           const result = await finalizeDepositPayment({
@@ -2997,12 +3024,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get payment status for a rental (renter-facing)
   app.get("/api/rentals/:id/payment-status", requireRenter, async (req: Request, res: Response) => {
     try {
-      const rental = await storage.getRental(req.params.id);
-      if (!rental) return res.status(404).json({ message: "Rental not found" });
+      const stored = await storage.getRental(req.params.id);
+      if (!stored) return res.status(404).json({ message: "Rental not found" });
       const user = await storage.getUser(req.session.userId!);
-      if (!user || user.companyId !== rental.companyId) {
+      if (!user || user.companyId !== stored.companyId) {
         return res.status(403).json({ message: "Access denied" });
       }
+      const rental = await lapseIfDue(stored);
       const trailer = await storage.getTrailer(rental.trailerId);
       return res.json({
         trailerLabel: formatUnitLabel(trailer),
@@ -3011,7 +3039,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         status: rental.status,
         depositPaid: rental.depositPaid,
         reserveFeeAmount: rental.reserveFeeAmount,
+        reservePaidAt: rental.reservePaidAt,
         reservedUntil: rental.reservedUntil,
+        reserveLapsedAt: rental.reserveLapsedAt,
+        serverNow: new Date(), // the countdown does not trust the renter's clock
         stripeCustomerId: rental.stripeCustomerId,
         stripeSubscriptionId: rental.stripeSubscriptionId,
         monthlyRate: rental.monthlyRate,
@@ -3562,8 +3593,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         actionType: "pickup_confirmed",
         entityType: "rental",
         entityId: rental.id,
-        description: `Pickup confirmed via QR check-in with ${photos.length} pre-inspection photos`,
-        metadata: { method: "qr_scan", photoCount: photos.length, startDate: pickedUp.startDate },
+        description: `Pickup confirmed via QR check-in with ${photos.length} pre-inspection photos${pickedUp.depositPaid ? "" : ". The first payment had not been received"}`,
+        metadata: { method: "qr_scan", photoCount: photos.length, startDate: pickedUp.startDate, firstPaymentReceived: pickedUp.depositPaid },
         isAdminEntry: user.role === "admin",
       });
       const billing = await startBillingAtPickup(rental.id, { userId: user.id, isAdminEntry: user.role === "admin", ipAddress: req.ip });
@@ -3583,6 +3614,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           servicePlanMonthly: pickedUp.servicePlanMonthly,
           billingActive: billing.started,
           firstChargeAt: billing.firstChargeAt,
+          periodStarted: pickedUp.startDate?.getTime() === now.getTime(),
           registrationUrl: pickupTrailer?.registrationUrl ? `${getBaseUrl(req)}${fileLink("registration", pickupTrailer.id)}` : null,
         }).catch(console.error);
       }

@@ -1,7 +1,7 @@
 // What an admin may do to a rental at each stage. The server enforces these
 // rules and the admin pages use the same ones to decide what to offer.
 
-import { monthlyTotalCents, type PricedRental } from "./pricing";
+import { RESERVE_REMINDER_HOURS, monthlyTotalCents, type PricedRental } from "./pricing";
 import type { Rental, Trailer } from "./schema";
 
 export const LIVE_STATUSES: readonly string[] = ["active", "active_in_use"];
@@ -21,6 +21,11 @@ export const STATUS_MOVES: Record<string, readonly string[]> = {
   active_in_use: ["active", "completed"],
 };
 
+/** Those open to this rental. One that never left the yard is cancelled, not completed: everything paid goes back. */
+export function statusMoves(r: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">): readonly string[] {
+  return (STATUS_MOVES[r.status] ?? []).filter((to) => to !== "completed" || !neverPickedUp(r));
+}
+
 /** The renter has the trailer. A cancelled rental can still be waiting for its return. */
 export function trailerIsOut(r: Pick<Rental, "status" | "pickupConfirmedAt" | "returnConfirmedAt">): boolean {
   if (r.status === "completed" || r.returnConfirmedAt) return false;
@@ -31,8 +36,37 @@ export function trailerIsOut(r: Pick<Rental, "status" | "pickupConfirmedAt" | "r
 export const owesFirstPayment = (r: Pick<Rental, "status" | "depositPaid">) => !r.depositPaid && (r.status === "pending_payment" || isLive(r));
 
 /** The renter can hold the trailer with the reserve fee instead of paying in full: once, after signing. */
-export const canReserve = (r: Pick<Rental, "status" | "depositPaid" | "reserveFeeAmount">) =>
-  r.status === "pending_payment" && !r.depositPaid && r.reserveFeeAmount == null;
+export const canReserve = (r: Pick<Rental, "status" | "depositPaid" | "reservePaidAt">) =>
+  r.status === "pending_payment" && !r.depositPaid && !r.reservePaidAt;
+
+/**
+ *  held:     the rest of the first payment is due by reservedUntil
+ *  ended:    that time has passed and nothing has been done about it yet
+ *  lapsed:   it passed unpaid, which cancelled the rental
+ *  credited: the first payment came in and the fee was part of it
+ */
+export type ReserveState = "none" | "held" | "ended" | "lapsed" | "credited";
+
+type Reserved = Pick<Rental, "status" | "depositPaid" | "reserveFeeAmount" | "reservedUntil" | "reserveLapsedAt">;
+
+export function reserveState(r: Reserved, now: Date = new Date()): ReserveState {
+  if (r.reserveLapsedAt) return "lapsed";
+  if (r.reserveFeeAmount == null) return "none";
+  if (r.depositPaid) return "credited";
+  if (isClosed(r) || isLive(r) || !r.reservedUntil) return "none";
+  return new Date(r.reservedUntil) > now ? "held" : "ended";
+}
+
+/**
+ * The hold is over and the rental with it. Not while the renter waits to sign
+ * terms we changed: they cannot pay then, and signing starts the hold again.
+ */
+export const holdHasLapsed = (r: Reserved, now: Date = new Date()) => r.status === "pending_payment" && reserveState(r, now) === "ended";
+
+export function reserveReminderDue(r: Reserved & Pick<Rental, "reserveReminderSentAt">, now: Date): boolean {
+  return r.status === "pending_payment" && !r.reserveReminderSentAt && reserveState(r, now) === "held"
+    && r.reservedUntil!.getTime() - now.getTime() <= RESERVE_REMINDER_HOURS * 60 * 60 * 1000;
+}
 
 /** What active rentals bring in each month. The deposit is never revenue, and a rental whose first payment is outstanding pays nothing yet. */
 export function monthlyRevenueCents(rentals: Pick<Rental, "status" | "depositPaid" | "monthlyRate" | "servicePlanMonthly">[]): number {
@@ -107,7 +141,8 @@ export type ReturnScan = "confirm" | "report" | "already_reported" | "already_co
 /** What the return page may do. Only an admin confirms, and only that closes the rental; a renter's word is recorded. */
 export function returnScan(isAdmin: boolean, r: Pick<Rental, "status" | "pickupConfirmedAt" | "returnConfirmedAt" | "returnReportedAt">): ReturnScan {
   if (r.returnConfirmedAt) return "already_confirmed";
-  if (!isLive(r) && !trailerIsOut(r)) return "refused";
+  // Nothing can come back before a pickup. An unrecorded one is recorded first, or the rental is cancelled.
+  if (!trailerIsOut(r)) return "refused";
   if (isAdmin) return "confirm";
   return r.returnReportedAt ? "already_reported" : "report";
 }
@@ -115,10 +150,18 @@ export function returnScan(isAdmin: boolean, r: Pick<Rental, "status" | "pickupC
 /** When the renter gave notice, however it was recorded. */
 export const noticeAt = (r: Pick<Rental, "noticeGivenAt" | "subscriptionCancelRequestedAt">) => r.subscriptionCancelRequestedAt ?? r.noticeGivenAt;
 
-/** The renter never had a trailer on this rental. A swap clears the pickup of the earlier one, but the start date stays. */
-export function neverPickedUp(r: Pick<Rental, "pickupConfirmedAt" | "startDate" | "trailerSwappedAt">): boolean {
-  return !r.pickupConfirmedAt && !(r.startDate && r.trailerSwappedAt);
+/** The renter never had a trailer on this rental, so cancelling it refunds everything. */
+export function neverPickedUp(r: Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt">): boolean {
+  return !r.pickedUpAt && !r.pickupConfirmedAt && r.status !== "active_in_use";
 }
+
+/** Still open, and no trailer has left the yard: the renter may ask to cancel, and an admin refunds in full. */
+export const beforePickup = (r: Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt">) => !isClosed(r) && neverPickedUp(r);
+
+export const awaitingPickup = (r: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">) =>
+  r.status === "active" && r.depositPaid && neverPickedUp(r);
+
+export const AWAITING_PICKUP_LABEL = "Paid, awaiting pickup";
 
 /** Which of a company's documents its own renter may open: not the internal ones, except the agreements they signed. */
 export function renterMayOpen(doc: { isAdminOnly: boolean; type: string; rentalId: string | null }): boolean {

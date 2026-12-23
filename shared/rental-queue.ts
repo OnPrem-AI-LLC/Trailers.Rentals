@@ -2,10 +2,10 @@
 
 import type { Rental } from "./schema";
 import { noticeEndsAt } from "./renewal";
-import { isClosed, isLive, needsNewSignature, noticeAt, trailerIsOut } from "./rental-rules";
+import { awaitingPickup, isClosed, isLive, needsNewSignature, noticeAt, reserveState, trailerIsOut } from "./rental-rules";
 
 export type RentalReason =
-  | "payment_overdue" | "active_unpaid" | "return_reported" | "notice" | "agreement_not_sent" | "unpaid" | "reserve_ended" | "pickup" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
+  | "payment_overdue" | "active_unpaid" | "return_reported" | "notice" | "agreement_not_sent" | "unpaid" | "cancel_requested" | "reserved" | "reserve_ended" | "pickup" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
 
 export const ENDING_SOON_DAYS = 14;
 
@@ -27,11 +27,12 @@ export function rentalReasons(rental: Rental, now: Date): { reason: RentalReason
     return found;
   }
   if (rental.status === "pending_agreement" && !rental.agreementSentAt) found.push({ reason: "agreement_not_sent", date: rental.createdAt });
-  // Reserved: nothing to do until the reserved days have run out. Then it is paid, or an admin cancels it.
-  if (rental.status === "pending_payment" && !rental.depositPaid) {
-    if (!rental.reservedUntil) found.push({ reason: "unpaid", date: rental.agreementSignedAt });
-    else if (rental.reservedUntil <= now) found.push({ reason: "reserve_ended", date: rental.reservedUntil });
-  }
+  if (rental.cancelRequestedAt) found.push({ reason: "cancel_requested", date: rental.cancelRequestedAt });
+  // A hold that ran out cancels the rental by itself. One that stays here waits for Stripe, or for changed terms to be signed.
+  const hold = reserveState(rental, now);
+  if (hold === "held") found.push({ reason: "reserved", date: rental.reservedUntil });
+  else if (hold === "ended") found.push({ reason: "reserve_ended", date: rental.reservedUntil });
+  else if (rental.status === "pending_payment" && !rental.depositPaid) found.push({ reason: "unpaid", date: rental.agreementSignedAt });
   if (!isLive(rental)) return found;
   if (!rental.depositPaid) found.push({ reason: "active_unpaid", date: rental.agreementSignedAt ?? rental.createdAt });
 
@@ -42,7 +43,7 @@ export function rentalReasons(rental: Rental, now: Date): { reason: RentalReason
   // Also when the date has passed and the rental is still open.
   if (end && end.getTime() <= now.getTime() + ENDING_SOON_DAYS * 24 * 60 * 60 * 1000) found.push({ reason: "ending", date: end });
   // Monthly billing starts at pickup, so until then it is not missing. An unconfirmed pickup keeps it from starting.
-  if (!rental.startDate) found.push({ reason: "pickup", date: rental.firstPaymentAt ?? rental.agreementSignedAt });
-  else if (!rental.stripeSubscriptionId && !rental.subscriptionEndsAt) found.push({ reason: "no_billing", date: rental.startDate });
+  if (awaitingPickup(rental)) found.push({ reason: "pickup", date: rental.firstPaymentAt ?? rental.agreementSignedAt });
+  else if (rental.startDate && !rental.stripeSubscriptionId && !rental.subscriptionEndsAt) found.push({ reason: "no_billing", date: rental.startDate });
   return found;
 }

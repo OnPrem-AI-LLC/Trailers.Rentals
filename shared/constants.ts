@@ -40,6 +40,11 @@ export const COMPANY = {
 /** tel: link for COMPANY.phone; empty while there is no number on file. */
 export const PHONE_HREF = COMPANY.phone ? `tel:+1${COMPANY.phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "")}` : "";
 
+/** A moment as the yard's clock shows it, for a deadline somebody has to keep. */
+export function yardClock(d: Date | string): string {
+  return new Date(d).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: COMPANY.timeZone, timeZoneName: "short" });
+}
+
 export const YARD = {
   address: YARD_STREET,
   city: "Inwood",

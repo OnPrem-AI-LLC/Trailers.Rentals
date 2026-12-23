@@ -16,10 +16,11 @@ import {
   useStripe,
   useElements,
 } from "@stripe/react-stripe-js";
-import { FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION } from "@shared/renewal";
-import { REFUND_RULE, RESERVE_FEE_CENTS, RESERVE_HOLD_DAYS, firstPaymentDueCents, formatCents, type PricedRental } from "@shared/pricing";
+import { RENEWAL_TERMS_VERSION } from "@shared/renewal";
+import { RESERVE_FEE_CENTS, RESERVE_HOLD_DAYS, RESERVE_HOLD_HOURS, firstPaymentDueCents, formatCents, refundRule, type PricedRental } from "@shared/pricing";
 import { canReserve, owesFirstPayment } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
+import HoldNotice from "@/components/hold-notice";
 import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
 import { BackLink, Notice, PageTitle, Panel, RateLine } from "@/components/brand";
@@ -47,6 +48,10 @@ interface PaymentStatus {
   monthlyRate: number;
   servicePlanMonthly: number;
   reserveFeeAmount: number | null;
+  reservePaidAt: string | null;
+  reservedUntil: string | null;
+  reserveLapsedAt: string | null;
+  serverNow: string;
 }
 
 // The payment went through on an earlier visit; nothing is left to pay.
@@ -94,7 +99,7 @@ function RenewalConsentBox({ rental, ...consent }: { rental: PricedRental } & Co
   return (
     <Panel title="Monthly billing" className="[&>*+*]:mt-3">
       <RenewalTerms monthlyRate={rental.monthlyRate} servicePlanMonthly={rental.servicePlanMonthly ?? 0}>
-        Today you pay the first payment above. Monthly billing starts {FIRST_PERIOD_DAYS} days after pickup.
+        Today you pay the first payment above.
       </RenewalTerms>
       <ConsentTick id="deposit-renewal-consent" label="I agree to these automatic renewal terms" {...consent} />
     </Panel>
@@ -120,7 +125,7 @@ function PaymentSummary({ rental, hoursIncluded }: { rental: PricedRental; hours
     <Panel title="First payment">
       <FirstPaymentLines rental={rental} totalLabel="Total due today" />
       <p className="mt-3 text-[0.9375rem] text-muted-foreground">
-        {REFUND_RULE}{rental.reserveFeeAmount ? " The reserve fee you paid is not refunded if you cancel." : ""} No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
+        {refundRule(rental)} No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
       </p>
     </Panel>
   );
@@ -134,17 +139,17 @@ function ReserveSummary({ rental, ...consent }: { rental: PricedRental } & Conse
         <RateLine label={`Rest of your first payment, due within ${RESERVE_HOLD_DAYS} days`}>{formatCents(firstPaymentDueCents({ ...rental, reserveFeeAmount: RESERVE_FEE_CENTS }))}</RateLine>
       </dl>
       <p>
-        We hold the trailer for you for {RESERVE_HOLD_DAYS} days from now. The fee is taken off your first payment. After the {RESERVE_HOLD_DAYS} days we may rent the trailer to somebody else.
+        We hold the trailer for you for {RESERVE_HOLD_HOURS} hours from the moment you pay. The fee is taken off your first payment. If you do not pay the rest within the {RESERVE_HOLD_HOURS} hours, the hold ends, the rental is cancelled and the trailer is released.
       </p>
-      <ConsentTick id="reserve-fee-consent" label={`I understand that the ${formatCents(RESERVE_FEE_CENTS)} is not refunded if I cancel`} {...consent} />
+      <ConsentTick id="reserve-fee-consent" label={`I understand that the ${formatCents(RESERVE_FEE_CENTS)} is not refunded, whether I cancel or do not pay the rest in time`} {...consent} />
     </Panel>
   );
 }
 
 function ChooseWay({ rental, way, onChange, disabled }: { rental: PricedRental; way: Way; onChange: (way: Way) => void; disabled: boolean }) {
   const options: { value: Way; title: string; text: string }[] = [
-    { value: "full", title: `Pay in full: ${formatCents(firstPaymentDueCents(rental))}`, text: "Your rental is active right away. Refunded in full if you cancel before pickup." },
-    { value: "reserve", title: `Reserve for ${RESERVE_HOLD_DAYS} days: ${formatCents(RESERVE_FEE_CENTS)}`, text: "Taken off your first payment. Not refunded if you cancel." },
+    { value: "full", title: `Pay in full: ${formatCents(firstPaymentDueCents(rental))}`, text: "Your trailer is ready for pickup. Everything is refunded if you cancel before pickup." },
+    { value: "reserve", title: `Reserve for ${RESERVE_HOLD_DAYS} days: ${formatCents(RESERVE_FEE_CENTS)}`, text: `Taken off your first payment. Pay the rest within ${RESERVE_HOLD_HOURS} hours. Not refunded.` },
   ];
   return (
     <RadioGroup aria-label="How you want to start" value={way} onValueChange={v => onChange(v as Way)} disabled={disabled} className="mb-6 grid gap-3 sm:grid-cols-2">
@@ -365,6 +370,10 @@ export default function PaymentPage() {
       setResult("active");
       return;
     }
+    if (rental?.reserveLapsedAt) {
+      setIntentError("Your reservation has ended, so this rental was cancelled and the trailer was released. Contact us if you still want a trailer.");
+      return;
+    }
     if (rental && !owesFirstPayment(rental)) {
       setIntentError(`This rental is not waiting for its first payment. Your dashboard shows the next step.`);
       return;
@@ -407,8 +416,8 @@ export default function PaymentPage() {
   }
 
   const RESULT_COPY: Record<PaymentResult, { title: string; body: string }> = {
-    active: { title: "Payment received", body: "We received your first payment and your rental is now active. A confirmation email is on its way." },
-    reserved: { title: "Trailer reserved", body: `We received your reserve fee and hold the trailer for you for ${RESERVE_HOLD_DAYS} days. Pay the rest of your first payment from your dashboard by then. A confirmation email is on its way.` },
+    active: { title: "Payment received", body: "We received your first payment. The next step is to pick up your trailer; your 30 days start that day. A confirmation email is on its way." },
+    reserved: { title: "Trailer reserved", body: `We received your reserve fee and hold the trailer for you for ${RESERVE_HOLD_DAYS} days. Pay the rest of your first payment from your dashboard by then, or the rental is cancelled. A confirmation email with the exact time is on its way.` },
     activating: { title: "Payment received", body: "We received your payment. Your rental will be updated shortly. Please do not pay again; contact us if it has not changed within an hour." },
     processing: { title: "Payment processing", body: "Your bank is still processing this payment. We will email you when it clears. Please do not pay again." },
     refund: { title: "Payment received, rental not active", body: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund." },
@@ -494,7 +503,11 @@ export default function PaymentPage() {
             </div>
           ) : (
             <>
-              {canReserve(rental) && <ChooseWay rental={rental} way={way} onChange={choose} disabled={agreed && !intentData} />}
+              {rental.status === "pending_payment" && !rental.depositPaid && !!rental.reserveFeeAmount && rental.reservedUntil && (
+                <HoldNotice rental={rental} until={rental.reservedUntil} serverNow={rental.serverNow} className="mb-6"
+                  onEnd={() => queryClient.invalidateQueries({ queryKey: ["/api/rentals", rentalId, "payment-status"] })} />
+              )}
+              {canReserve({ ...rental, reservePaidAt: rental.reservePaidAt ? new Date(rental.reservePaidAt) : null }) && <ChooseWay rental={rental} way={way} onChange={choose} disabled={agreed && !intentData} />}
               {!intentData ? (
                 <PreConsentForm terms={terms} total={way === "reserve" ? RESERVE_FEE_CENTS : firstPaymentDueCents(rental)} preparing={agreed} />
               ) : (

@@ -2,7 +2,7 @@
 import { PHONE_HREF } from "./constants";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applicationStage, rentalOf, renterProgress, type ProgressApplication, type ProgressRental, type RenterState } from "./renter-progress";
+import { applicationStage, rentalOf, rentalStage, renterProgress, type ProgressApplication, type ProgressRental, type RenterState } from "./renter-progress";
 
 const app = (over: Partial<ProgressApplication> = {}): ProgressApplication => ({ id: "a1", status: "approved", createdAt: "2026-12-20T00:00:00Z", ...over });
 const rental = (over: Partial<ProgressRental> = {}): ProgressRental => ({
@@ -80,4 +80,22 @@ test("an overdue payment comes first and goes away when it is paid, also on a cl
 
 test("a rental activated without its first payment still asks for it", () => {
   assert.deepEqual(at(state({ rentals: [rental({ status: "active" })] }))[2], ["/dashboard/payment/r1"]);
+});
+
+test("a paid rental says it waits for pickup and when the 30 days start", () => {
+  const p = renterProgress(state({ rentals: [rental({ status: "active", depositPaid: true })] }));
+  assert.equal(p.step, 5);
+  assert.match(p.text, /waiting for pickup\. Your 30 days start the day you pick it up/);
+});
+
+test("a request to cancel leaves nothing for the renter to do", () => {
+  const asked = { cancelRequestedAt: "2026-12-22T00:00:00Z" };
+  assert.deepEqual(at(state({ rentals: [rental({ status: "active", depositPaid: true, ...asked })] })), [5, null, []]);
+  // After a pickup an old request means nothing.
+  assert.equal(at(state({ rentals: [rental({ status: "pending_payment", ...asked, pickedUpAt: "2026-12-22T00:00:00Z" })] }))[1], "/dashboard/payment/r1");
+});
+
+test("a lapsed reservation says what happened to the rental and the fee", () => {
+  const gone = rental({ status: "cancelled", reservedUntil: "2026-12-22T17:00:00Z", reserveLapsedAt: "2026-12-22T17:03:00Z" });
+  assert.match(rentalStage(gone).text, /ended on Tuesday, December 22 at 12:00 PM EST before the rest.*not refunded/);
 });

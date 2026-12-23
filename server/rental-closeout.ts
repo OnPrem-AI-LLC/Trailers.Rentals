@@ -77,7 +77,7 @@ export function depositRefundMessage(rental: Rental): string {
     : " No Stripe payment is on file for it; see the audit log for how it was paid.";
   if (neverPickedUp(rental)) {
     const due = refundDue(rental);
-    return `The trailer was never picked up, so refund the whole first payment${due != null ? ` of ${formatCents(due)}` : ""}.${rental.reserveFeeAmount ? ` That leaves out the reserve fee of ${formatCents(rental.reserveFeeAmount)}, which is kept when the renter cancels.` : ""}${payment}`;
+    return `The trailer was never picked up, so refund the whole first payment${due != null ? ` of ${formatCents(due)}` : ""}.${rental.reserveFeeAmount ? ` That leaves out the reserve fee of ${formatCents(rental.reserveFeeAmount)}, which is not refundable.` : ""}${payment}`;
   }
   if (rental.depositAmount == null) {
     return `Refund the security deposit. The refundable amount was not recorded for this rental; check the signed agreement.${payment}`;

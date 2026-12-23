@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import type { BadgeProps } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import HoldNotice from "@/components/hold-notice";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -27,10 +29,10 @@ import SignedAgreement from "@/components/signed-agreement";
 import UnitHeading from "@/components/unit-heading";
 import RenterProgressCard, { NextActionButton } from "@/components/renter-progress-card";
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
-import { COMPANY, PHONE_HREF } from "@shared/constants";
+import { COMPANY, PHONE_HREF, yardClock } from "@shared/constants";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, checkoutTrial, noticeEndsAt } from "@shared/renewal";
 import { LATE_FEE_RULE, SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
-import { canBeSigned, hasPendingPrice, isLive, needsNewSignature, neverPickedUp, owesFirstPayment, termsToSign, trailerIsOut } from "@shared/rental-rules";
+import { AWAITING_PICKUP_LABEL, awaitingPickup, beforePickup, canBeSigned, hasPendingPrice, isLive, needsNewSignature, owesFirstPayment, reserveState, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
 import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
@@ -608,7 +610,6 @@ function PaymentOverdue({ rental }: { rental: DashboardRental }) {
 function EndRental({ rental }: { rental: DashboardRental }) {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const early = neverPickedUp(rental);
   const notice = useMutation({
     mutationFn: () => apiRequest("POST", `/api/rentals/${rental.id}/cancel-subscription`),
     onSuccess: () => {
@@ -621,29 +622,70 @@ function EndRental({ rental }: { rental: DashboardRental }) {
   if (rental.noticeGivenAt) {
     return (
       <Notice tone="info" className="mt-3">
-        {early
-          ? "We received your notice to end this rental. We will cancel it and confirm by email."
-          : `We received your notice to end this rental. The ${CANCELLATION_NOTICE_DAYS} days end on ${formatEndDate(noticeEndsAt(rental.noticeGivenAt).toISOString())}; return the trailer by then. Your rental stays open until the yard confirms the return.`}
+        {`We received your notice to end this rental. The ${CANCELLATION_NOTICE_DAYS} days end on ${formatEndDate(noticeEndsAt(rental.noticeGivenAt).toISOString())}; return the trailer by then. Your rental stays open until the yard confirms the return.`}
       </Notice>
     );
   }
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <button className={textButton} disabled={notice.isPending}>{notice.isPending ? "Sending…" : early ? "Cancel this rental" : "Give notice to end this rental"}</button>
+        <button className={textButton} disabled={notice.isPending}>{notice.isPending ? "Sending…" : "Give notice to end this rental"}</button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{early ? "Cancel this rental?" : "End this rental?"}</AlertDialogTitle>
+          <AlertDialogTitle>End this rental?</AlertDialogTitle>
           <AlertDialogDescription>
-            {early
-              ? `You have not picked up the trailer. We will cancel the rental${!rental.depositPaid ? "" : rental.reserveFeeAmount ? ` and refund your first payment, except the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : " and refund your first payment in full"}, and confirm it by email.`
-              : `Your agreement asks for ${CANCELLATION_NOTICE_DAYS} days' notice, which starts now. Return the trailer by the end of it. Rent for those days is still owed, and your rental stays open until the yard confirms the trailer is back.`}
+            {`Your agreement asks for ${CANCELLATION_NOTICE_DAYS} days' notice, which starts now. Return the trailer by the end of it. Rent for those days is still owed, and your rental stays open until the yard confirms the trailer is back.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep my rental</AlertDialogCancel>
-          <AlertDialogAction onClick={() => notice.mutate()}>{early ? "Cancel rental" : "Give notice"}</AlertDialogAction>
+          <AlertDialogAction onClick={() => notice.mutate()}>Give notice</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+// Before the pickup the renter asks and an admin cancels, which also sends the
+// money back. The rental stays as it is until then.
+function CancelBeforePickup({ rental }: { rental: DashboardRental }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [note, setNote] = useState("");
+  const fee = rental.reserveFeeAmount ? formatCents(rental.reserveFeeAmount) : null;
+  const ask = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/rentals/${rental.id}/cancel-request`, { note: note.trim() || undefined }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["/api/dashboard"] });
+      toast({ title: "Request sent", description: "We will cancel the rental and confirm by email." });
+    },
+    onError: (err) => toast({ title: "Request not sent", description: serverMessage(err, "Please try again or contact us."), variant: "destructive" }),
+  });
+  const refund = rental.depositPaid
+    ? `Everything you paid is refunded${fee ? ` except the ${fee} reserve fee` : ""}.`
+    : fee ? `The ${fee} reserve fee is not refunded.` : "You have not paid anything yet, so there is nothing to refund.";
+
+  if (rental.cancelRequestedAt) {
+    return <Notice tone="info" className="mt-3" title="Cancellation requested">You asked us on {yardClock(rental.cancelRequestedAt)} to cancel this rental. We will cancel it and confirm by email. {refund}</Notice>;
+  }
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <button className={textButton} disabled={ask.isPending}>{ask.isPending ? "Sending…" : "Ask to cancel before pickup"}</button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Ask us to cancel this rental?</AlertDialogTitle>
+          <AlertDialogDescription>You have not picked up the trailer. We will cancel the rental and confirm by email. {refund}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <div>
+          <Label htmlFor={`cancel-note-${rental.id}`}>Anything we should know? (optional)</Label>
+          <Textarea id={`cancel-note-${rental.id}`} rows={2} maxLength={500} className="mt-1.5" value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep my rental</AlertDialogCancel>
+          <AlertDialogAction onClick={() => ask.mutate()}>Send request</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -681,7 +723,7 @@ export default function Dashboard() {
             toast(success && reserved
               ? { title: "Trailer reserved", description: "We received your reserve fee. Your rental below shows how long it is held." }
               : success
-              ? { title: "Payment received", description: "We received your first payment. Your rental is now active." }
+              ? { title: "Payment received", description: "We received your first payment. The next step is to pick up your trailer." }
               : { title: "Payment received, rental not active", description: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund.", variant: "destructive" });
           } catch (err) {
             toast({ title: "Payment not confirmed yet", description: serverMessage(err, "Please check back shortly. Do not pay again until this page updates.") });
@@ -906,7 +948,7 @@ export default function Dashboard() {
             ) : (
               <div className="space-y-4">
                 {rentals.map((rental) => {
-                  const statusInfo = RENTAL_STATUS_LABELS[rental.status] ?? { label: rental.status, variant: "secondary" as const };
+                  const statusInfo = awaitingPickup(rental) ? { label: AWAITING_PICKUP_LABEL, variant: "info" as const } : RENTAL_STATUS_LABELS[rental.status] ?? { label: rental.status, variant: "secondary" as const };
                   return (
                     <Panel key={rental.id} id={rentalAnchor(rental.id)} className="scroll-mt-24">
                       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -924,12 +966,10 @@ export default function Dashboard() {
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                       </div>
                       {rental.paymentOverdueSince && <PaymentOverdue rental={rental} />}
-                      {rental.status === "pending_payment" && rental.reservedUntil && (
-                        <Notice tone={new Date(rental.reservedUntil) > new Date() ? "info" : "warning"} className="mb-4" title={new Date(rental.reservedUntil) > new Date() ? "Trailer reserved" : "Reservation ended"}>
-                          {rentalStage(rental).text}{" "}
-                          {formatCents(firstPaymentDueCents(rental))} is left to pay. Your reserve fee of {formatCents(rental.reserveFeeAmount ?? 0)} has been taken off.
-                        </Notice>
+                      {rental.status === "pending_payment" && reserveState(rental) === "held" && (
+                        <HoldNotice rental={rental} until={rental.reservedUntil!} className="mb-4" />
                       )}
+                      {rental.reserveLapsedAt && <Notice tone="warning" className="mb-4" title="Reservation ended">{rentalStage(rental).text}</Notice>}
                       {rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental)) && (
                         <Notice tone="info" className="mb-4">
                           You reported the trailer back on {new Date(rental.returnReportedAt).toLocaleDateString()}. Your rental stays open until the yard confirms it.
@@ -962,10 +1002,12 @@ export default function Dashboard() {
                           ? <MonthlyBillingEnded rental={rental} />
                           : <MonthlyBillingSetup rental={rental} />
                       )}
-                      {rental.stripeSubscriptionId && rental.status !== "completed" && rental.status !== "cancelled" && (
+                      {rental.stripeSubscriptionId && !beforePickup(rental) && rental.status !== "completed" && rental.status !== "cancelled" && (
                         <MonthlyBillingStatus rental={rental} />
                       )}
-                      {isLive(rental) && !rental.stripeSubscriptionId && !rental.subscriptionCancelRequestedAt && <EndRental rental={rental} />}
+                      {beforePickup(rental)
+                        ? <CancelBeforePickup rental={rental} />
+                        : isLive(rental) && !rental.stripeSubscriptionId && !rental.subscriptionCancelRequestedAt && <EndRental rental={rental} />}
                       <SignedAgreement rental={rental} earlier={rental.earlierAgreements} />
                       {/* Message thread for each rental */}
                       <RentalMessageThread rentalId={rental.id} currentUserId={user.id} />

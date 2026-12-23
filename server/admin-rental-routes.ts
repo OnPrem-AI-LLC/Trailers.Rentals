@@ -5,7 +5,7 @@ import { randomBytes } from "crypto";
 import { z } from "zod";
 import type { Rental, User } from "@shared/schema";
 import { firstPaymentDueCents, formatCents } from "@shared/pricing";
-import { NO_PENDING_PRICE, STATUS_MOVES, trailerIsOut } from "@shared/rental-rules";
+import { NO_PENDING_PRICE, neverPickedUp, statusMoves, trailerIsOut } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { requireAdmin } from "./auth";
 import { buildAdminQueue } from "./admin-queue";
@@ -13,9 +13,9 @@ import { sendInviteEmail } from "./email-service";
 import { presentDocument, presentRental, presentTrailer } from "./private-files";
 import { flagDepositRefund, type Actor } from "./rental-closeout";
 import {
-  RefusedError, approveDocuments, cancelRental, cancelRentalAtPeriodEnd, clearReturnReport, confirmReturn, createRentalForAdmin,
-  deleteApplication, deleteRental, editRental, isDeletable, moveStatus, pickupChange, sendAgreement, sendPaymentLink,
-  setApplicationArchived, setRentalArchived, settleBeforeClose, settleDeposit, startBillingAtPickup,
+  RefusedError, approveDocuments, cancelRental, cancelRentalAtPeriodEnd, clearCancelRequest, clearReturnReport, confirmReturn, createRentalForAdmin,
+  deleteApplication, deleteRental, editRental, extendHold, isDeletable, lapseIfDue, moveStatus, pickupChange, retryCancelRefund, sendAgreement, sendPaymentLink,
+  setApplicationArchived, setRentalArchived, settleBeforeClose, settleDeposit, startBillingAtPickup, undoPickup,
 } from "./rental-service";
 import { logAuditEvent } from "./audit-service";
 import { storage, type UpdateRental } from "./storage";
@@ -89,7 +89,7 @@ export function registerAdminRentalRoutes(app: Express): void {
   }));
 
   app.get("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {
-    const rental = await requireRental(req.params.id);
+    const rental = await lapseIfDue(await requireRental(req.params.id));
     const [company, trailer, docs, logs, deletable, renter, adjustments] = await Promise.all([
       storage.getCompany(rental.companyId).catch(() => null),
       storage.getTrailer(rental.trailerId).catch(() => null),
@@ -165,7 +165,8 @@ export function registerAdminRentalRoutes(app: Express): void {
     const { status, activationReason } = statusSchema.parse(req.body);
     const actor = actorOf(req);
     const before = await requireRental(req.params.id);
-    if (!STATUS_MOVES[before.status]?.includes(status)) {
+    if (!statusMoves(before).includes(status)) {
+      if (status === "completed" && neverPickedUp(before)) throw new RefusedError(409, "The trailer was never picked up. Cancel the rental instead: everything paid is refunded.");
       throw new RefusedError(400, `A rental that is ${before.status.replace(/_/g, " ")} cannot be set to ${status.replace(/_/g, " ")}.`);
     }
 
@@ -191,10 +192,8 @@ export function registerAdminRentalRoutes(app: Express): void {
       // The pickup time is how the site knows who has the trailer, so moving a
       // rental in or out of "in use" by hand sets or clears it.
       ...(status === "active_in_use" ? pickupChange(before, new Date()) : {}),
-      // Not picked up after all: the 30 days have not started either, unless Stripe already counts them.
-      ...(status === "active" && before.status === "active_in_use"
-        ? { pickupConfirmedAt: null, ...(!before.stripeSubscriptionId && !before.trailerSwappedAt ? { startDate: null } : {}) }
-        : {}),
+      // Not picked up after all.
+      ...(status === "active" && before.status === "active_in_use" ? await undoPickup(before, actor) : {}),
       ...(status === "completed" ? { agreementResignRequestedAt: null, cancelWhenBillingEnds: false, ...NO_PENDING_PRICE } : {}),
     };
     const rental = await moveStatus(before, change,
@@ -215,7 +214,7 @@ export function registerAdminRentalRoutes(app: Express): void {
     const pick = (r: Rental) => Object.fromEntries(fields.map((f) => [f, r[f] ?? null]));
     await logAuditEvent({
       req, userId: actor.userId, actionType: "rental_updated_by_admin", entityType: "rental", entityId: rental.id,
-      description: `Admin changed the status from ${before.status} to ${status}`,
+      description: `Admin changed the status from ${before.status} to ${status}${status === "active_in_use" && !before.depositPaid ? ". The first payment had not been received" : ""}`,
       metadata: { fields, before: pick(before), after: pick(rental) },
       isAdminEntry: true,
     });
@@ -237,15 +236,33 @@ export function registerAdminRentalRoutes(app: Express): void {
   // ── Cancel, delete, archive ───────────────────────────────────────────────
 
   app.post("/api/admin/rentals/:id/cancel", requireAdmin, handle(async (req, res) => {
-    const { when, archive, ...opts } = z.object({
+    const { when, archive, refundReserveFee, ...opts } = z.object({
       when: z.enum(["now", "period_end"]),
       reason,
       archive: z.boolean().optional(), // only with "now"
+      refundReserveFee: z.boolean().optional(), // the same
     }).parse(req.body);
     const { rental, ...result } = when === "now"
-      ? await cancelRental(req.params.id, { ...opts, archive }, actorOf(req))
+      ? await cancelRental(req.params.id, { ...opts, archive, refundReserveFee }, actorOf(req))
       : await cancelRentalAtPeriodEnd(req.params.id, opts, actorOf(req));
     res.json({ rental: presentRental(rental), ...result });
+  }));
+
+  // After the refund of a cancellation before pickup failed.
+  app.post("/api/admin/rentals/:id/retry-refund", requireAdmin, handle(async (req, res) => {
+    const { rental, refund } = await retryCancelRefund(req.params.id, actorOf(req));
+    if (refund.state !== "sent") throw new RefusedError(502, "Stripe did not make the refund. Refund it in the Stripe dashboard, or the way it was paid, and mark it settled here.");
+    res.json({ rental: presentRental(rental), refund });
+  }));
+
+  app.post("/api/admin/rentals/:id/clear-cancel-request", requireAdmin, handle(async (req, res) => {
+    res.json(presentRental(await clearCancelRequest(req.params.id, actorOf(req))));
+  }));
+
+  app.post("/api/admin/rentals/:id/extend-hold", requireAdmin, handle(async (req, res) => {
+    const input = z.object({ hours: z.number().int().min(1).max(168), reason }).parse(req.body);
+    const { rental, emailSent } = await extendHold(req.params.id, input, actorOf(req));
+    res.json({ rental: presentRental(rental), emailSent });
   }));
 
   app.delete("/api/admin/rentals/:id", requireAdmin, handle(async (req, res) => {

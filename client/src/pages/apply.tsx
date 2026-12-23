@@ -27,7 +27,7 @@ import { REFUND_RULE, RESERVE_RULE, SERVICE_PLAN, formatCents, monthlyTotalCents
 import { DOC_ACCEPT, DOC_MAX_BYTES, docLabel, docList, missingDocs, type RequiredDoc } from "@shared/documents";
 import { engineHoursIncluded, formatTrailerAlt, isRepresentativePhoto } from "@shared/trailer-format";
 import { COMPANY } from "@shared/constants";
-import { FIRST_PERIOD_DAYS } from "@shared/renewal";
+import { FIRST_PERIOD_RULE } from "@shared/renewal";
 import FirstPaymentLines from "@/components/first-payment-lines";
 
 // Form type: body lettering at a size that reads like a printed form.
@@ -125,8 +125,11 @@ function FirstPaymentNote({ trailer, servicePlan }: { trailer: PublicTrailer; se
         <PinstripeRule className="my-3" />
         <FirstPaymentLines rental={priced} totalLabel="Total due before pickup" />
         <p className="mt-3 text-[0.9375rem]">
-          {REFUND_RULE} {RESERVE_RULE} Monthly billing of {formatCents(monthlyTotalCents(priced))} starts{" "}
-          {FIRST_PERIOD_DAYS} days after pickup. No mileage fees.
+          {FIRST_PERIOD_RULE} It is {formatCents(monthlyTotalCents(priced))} a month. No mileage fees.
+        </p>
+        <p className="mt-3 text-[0.9375rem]">{RESERVE_RULE}</p>
+        <p className="mt-3 text-[0.9375rem]">
+          {REFUND_RULE}
         </p>
       </div>
     </div>

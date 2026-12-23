@@ -1,7 +1,8 @@
 /**
- * Refunds and disputes made in Stripe, written to the rental they belong to.
- * Refunds stay manual: an admin makes them in the Stripe dashboard, and this is
- * how the site learns of them. Each function reads the charge or dispute from
+ * Refunds and disputes in Stripe, written to the rental they belong to. The site
+ * makes one refund itself: everything paid, when an admin cancels before the
+ * pickup (refundCancelled). All others an admin makes in the Stripe dashboard,
+ * and this is how the site learns of them. Each record function reads the charge or dispute from
  * Stripe as it is now, so a late or repeated event changes nothing.
  */
 
@@ -12,10 +13,12 @@ import { formatCents } from "@shared/pricing";
 import { REFUND_PART_LABELS, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, returnedCents, unpaidByRefund, type RefundPart } from "@shared/refund-rules";
 import { isClosed, neverPickedUp } from "@shared/rental-rules";
 import { raiseActionRequired } from "./action-required";
+import { findIntent } from "./first-payment";
 import { db } from "./db";
-import { settleIfReturned, stopBilling } from "./rental-closeout";
+import { flagDepositRefund, settleIfReturned, stopBilling, type Actor } from "./rental-closeout";
 import { storage } from "./storage";
 import { idOf, invoiceSubscriptionId } from "./stripe-invoice";
+import { getUncachableStripeClient } from "./stripeClient";
 
 /** The rental a charge paid for. Null for a charge that has nothing to do with one. */
 async function rentalForCharge(charge: Stripe.Charge): Promise<Rental | null> {
@@ -111,7 +114,7 @@ export async function recordRefunds(stripe: Stripe, chargeId: string): Promise<v
 async function announceRefund(rental: Rental, charge: Stripe.Charge, row: RentalAdjustment): Promise<void> {
   const failed = row.status === "failed" || row.status === "canceled";
   const what = `${formatCents(row.amount)} of a ${formatCents(charge.amount)} payment (${(REFUND_PART_LABELS[row.part] ?? row.part).toLowerCase()})`;
-  await raiseActionRequired({
+  const news = await raiseActionRequired({
     rentalId: rental.id,
     actionType: failed ? "stripe_refund_failed" : "stripe_refund_recorded",
     title: failed ? "a refund did not go through" : `${formatCents(row.amount)} refunded in Stripe`,
@@ -122,6 +125,8 @@ async function announceRefund(rental: Rental, charge: Stripe.Charge, row: Rental
     forInformation: !failed,
     metadata: { refundId: row.stripeId, chargeId: charge.id, amount: row.amount, part: row.part, status: row.status },
   });
+  // It was settled by this refund, and the money is owed again.
+  if (failed && news && isClosed(rental) && rental.depositSettledAt && isFirstPayment(rental, charge)) await storage.updateRental(rental.id, { depositSettledAt: null });
 }
 
 /**
@@ -136,6 +141,8 @@ async function setUnpaid(rental: Rental, charge: Stripe.Charge, back: number): P
     const [row] = await tx.update(rentals).set({
       status: "pending_payment", depositPaid: false, depositAmount: null, firstPaymentAmount: null, firstPaymentAt: null,
       startDate: null, renewalConsentAt: null, renewalTermsVersion: null,
+      // A reserve fee stays counted, but its hold is long over and must not cancel the rental now.
+      reservedUntil: null,
     }).where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), eq(rentals.depositPaid, true), eq(rentals.stripeDepositIntentId, rental.stripeDepositIntentId!))).returning();
     // The open rental still holds it, so it is not listed.
     if (row) await tx.update(trailers).set({ status: "available" }).where(and(eq(trailers.id, rental.trailerId), eq(trailers.status, "rented")));
@@ -159,7 +166,7 @@ async function setUnpaid(rental: Rental, charge: Stripe.Charge, back: number): P
 
 /** The reserve fee went back before the first payment, so nothing comes off that any more. Later it changes nothing. */
 async function setUnreserved(rental: Rental): Promise<void> {
-  const [row] = await db.update(rentals).set({ reserveFeeAmount: null, reservePaidAt: null, reservedUntil: null })
+  const [row] = await db.update(rentals).set({ reserveFeeAmount: null, reservedUntil: null })
     .where(and(eq(rentals.id, rental.id), eq(rentals.depositPaid, false), eq(rentals.status, rental.status), isNotNull(rentals.reserveFeeAmount))).returning();
   if (!row || isClosed(rental)) return;
   await storage.createAuditLog({
@@ -167,6 +174,88 @@ async function setUnreserved(rental: Rental): Promise<void> {
     description: "The reserve fee was refunded in full. The trailer is no longer reserved by it and the whole first payment is due again",
     metadata: JSON.stringify({ before: { reserveFeeAmount: rental.reserveFeeAmount, reservedUntil: rental.reservedUntil } }), isAdminEntry: false, ipAddress: null,
   });
+}
+
+// ── Cancelled before pickup: everything goes back ───────────────────────────
+
+/** "sent": it went back in Stripe. "by_hand": there is no card payment to refund, or Stripe refused; an admin was told. */
+export interface RefundResult {
+  state: "sent" | "by_hand";
+  /** Cents. Null when nobody recorded what was paid. */
+  amount: number | null;
+}
+
+/** All that is left of one card payment. Throws when Stripe refuses. Null: there is no such payment. */
+async function refundRest(rental: Rental, intentId: string | null, part: RefundPart): Promise<number | null> {
+  const stripe = await getUncachableStripeClient();
+  const intent = await findIntent(stripe, intentId);
+  const charge = intent?.latest_charge;
+  if (!intent || intent.status !== "succeeded" || !charge || typeof charge === "string") return null;
+  const left = intent.amount_received - charge.amount_refunded;
+  if (left <= 0) return 0;
+  // Two clicks are one refund. A try after a failed one is a new request: Stripe would only repeat its first answer.
+  const failures = (await storage.getAuditLogs("rental", rental.id)).filter((l) => l.actionType === "cancel_refund_failed" || l.actionType === "stripe_refund_failed").length;
+  const refund = await stripe.refunds.create(
+    { payment_intent: intent.id, amount: left, reason: "requested_by_customer", metadata: { rentalId: rental.id, type: "cancelled_before_pickup" } },
+    { idempotencyKey: `cancel_refund_${intent.id}_${left}_${failures}` },
+  );
+  if (refund.status === "failed" || refund.status === "canceled") throw new Error(`Stripe refund ${refund.id} ${refund.status}`);
+  // The refund's own event writes the same row again, and tells the admin.
+  await storage.saveRentalAdjustment({
+    rentalId: rental.id, kind: "refund", stripeId: refund.id, chargeId: charge.id, paymentIntentId: intent.id,
+    amount: refund.amount, part, status: refund.status ?? "pending", reason: refund.reason ?? null, createdAt: new Date(refund.created * 1000),
+  });
+  return left;
+}
+
+/**
+ * Refund a rental that was just cancelled before its pickup: the first payment,
+ * and the reserve fee only when asked (we are the ones cancelling). Called again
+ * by the admin after a failure; what already went back is not sent twice.
+ */
+export async function refundCancelled(rental: Rental, opts: { reserveFee?: boolean }, actor: Actor): Promise<{ firstPayment: RefundResult | null; reserveFee: RefundResult | null }> {
+  if (rental.status !== "cancelled" || !neverPickedUp(rental)) return { firstPayment: null, reserveFee: null };
+  const send = async (intentId: string | null, part: RefundPart, owed: number | null): Promise<RefundResult> => {
+    const what = REFUND_PART_LABELS[part].toLowerCase();
+    try {
+      const amount = await refundRest(rental, intentId, part);
+      if (amount == null) return { state: "by_hand", amount: owed };
+      await storage.createAuditLog({
+        userId: actor.userId ?? null, actionType: "rental_refunded", entityType: "rental", entityId: rental.id,
+        description: amount > 0
+          ? `Cancelled before pickup: ${formatCents(amount)} (${what}) refunded in Stripe, payment ${intentId}`
+          : `Cancelled before pickup: the ${what} had already gone back in full, payment ${intentId}`,
+        metadata: JSON.stringify({ paymentIntentId: intentId, amount, part }), isAdminEntry: !!actor.isAdminEntry, ipAddress: actor.ipAddress ?? null,
+      });
+      return { state: "sent", amount: amount || owed };
+    } catch (err) {
+      console.error(`[refunds] ${rental.id}: could not refund ${intentId}:`, err);
+      await raiseActionRequired({
+        rentalId: rental.id, actionType: "cancel_refund_failed", title: "a refund did not go through",
+        message: `The rental was cancelled before pickup, but Stripe did not refund the ${what}${owed != null ? ` of ${formatCents(owed)}` : ""} (payment ${intentId}). Try again from the rental page, or refund it in the Stripe dashboard.`,
+        dedupeKey: `${intentId}_${Date.now()}`, metadata: { paymentIntentId: intentId, part }, userId: actor.userId, ipAddress: actor.ipAddress,
+      });
+      return { state: "by_hand", amount: owed };
+    }
+  };
+
+  let firstPayment: RefundResult | null = null;
+  if (rental.depositPaid && !rental.depositSettledAt) {
+    const { reserveFeeAmount, firstPaymentAmount } = rental;
+    firstPayment = await send(rental.stripeDepositIntentId, "first_payment", firstPaymentAmount == null ? null : firstPaymentAmount - (reserveFeeAmount ?? 0));
+    if (firstPayment.state === "sent") await storage.updateRentalIfCurrent(rental, { depositSettledAt: new Date() });
+    else await flagDepositRefund(rental, actor);
+    // Only on a rental from before billing waited for the pickup.
+    if (await storage.hasAuditLog({ entityType: "rental", entityId: rental.id, actionTypes: ["recurring_payment_received"] })) {
+      await raiseActionRequired({
+        rentalId: rental.id, actionType: "monthly_refund_needed", title: "monthly payments to refund",
+        message: "The renter also made monthly payments for this rental and never picked up the trailer. Refund those in the Stripe dashboard.",
+        dedupeKey: "before_pickup", userId: actor.userId, ipAddress: actor.ipAddress,
+      });
+    }
+  }
+  const reserveFee = opts.reserveFee && rental.reserveFeeAmount != null ? await send(rental.reserveIntentId, "reserve_fee", rental.reserveFeeAmount) : null;
+  return { firstPayment, reserveFee };
 }
 
 // ── Disputes ────────────────────────────────────────────────────────────────

@@ -311,6 +311,7 @@ async function sendFirstPaymentEmails(rental: Rental, opts: FinalizeDepositOptio
       ...trailerFields(trailer),
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
+      reserveFeeAmount: rental.reserveFeeAmount,
     };
     const results = await Promise.allSettled([
       sendDepositReceivedAdminEmail({ ...common, paymentIntentId: opts.paymentIntentId, offlineMethod: opts.offline?.method }),

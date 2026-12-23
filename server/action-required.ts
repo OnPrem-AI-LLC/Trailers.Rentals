@@ -2,7 +2,8 @@
  * Something about a rental's money that only a person can put right: a refund
  * to make, a payment that arrived for a cancelled rental, a subscription
  * Stripe would not cancel. Written to the audit log and emailed to the admin,
- * once per `dedupeKey`, so a replayed webhook does not repeat it.
+ * once per `dedupeKey`, so a replayed webhook does not repeat it. Returns whether
+ * this call was the one that did.
  */
 
 import { storage } from "./storage";
@@ -20,14 +21,14 @@ export async function raiseActionRequired(opts: {
   metadata?: Record<string, unknown>;
   userId?: string | null;
   ipAddress?: string | null;
-}): Promise<void> {
+}): Promise<boolean> {
   const seen = await storage.hasAuditLog({
     entityType: "rental",
     entityId: opts.rentalId,
     actionTypes: [opts.actionType],
     metadata: { key: "dedupeKey", value: opts.dedupeKey },
   });
-  if (seen) return;
+  if (seen) return false;
 
   // Deliberately not caught: a caller such as the webhook must retry rather
   // than lose the only record that money needs attention.
@@ -46,4 +47,5 @@ export async function raiseActionRequired(opts: {
   } catch (err) {
     console.error(`[action-required] email failed for rental ${opts.rentalId} (${opts.actionType}):`, err);
   }
+  return true;
 }

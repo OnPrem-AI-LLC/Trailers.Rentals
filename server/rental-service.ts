@@ -8,28 +8,30 @@
  * paying at that moment.
  */
 
-import { and, eq, isNotNull, isNull, inArray, ne, notInArray } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, inArray, lte, ne, notInArray } from "drizzle-orm";
 import {
   adminNotes, checkinPhotos, documents, engineHourEntries, rentalApplications, rentals, trailers,
   type InsertDocument, type Rental, type RentalApplication, type Trailer,
 } from "@shared/schema";
-import { SERVICE_PLAN, firstPaymentDueCents, formatCents } from "@shared/pricing";
+import { RESERVE_REMINDER_HOURS, SERVICE_PLAN, firstPaymentDueCents, formatCents, reservedUntilFrom } from "@shared/pricing";
 import {
-  CLOSED_STATUSES, DELETABLE_APPLICATION_STATUSES, NO_PENDING_PRICE, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp,
-  noticeAt, raisesPrice, rateNeedsReason, returnScan, termsEffect, termsToSign, trailerIsOut,
+  CLOSED_STATUSES, DELETABLE_APPLICATION_STATUSES, NO_PENDING_PRICE, beforePickup, canBeSigned, hasPendingPrice, holdHasLapsed, isClosed, isLive, needsNewSignature, neverPickedUp,
+  noticeAt, raisesPrice, rateNeedsReason, reserveReminderDue, reserveState, returnScan, termsEffect, termsToSign, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
 import { refundDue } from "@shared/refund-rules";
-import { noticeEndsAt, subscriptionTrialEnd } from "@shared/renewal";
+import { firstRenewalAt, noticeEndsAt, subscriptionTrialEnd } from "@shared/renewal";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { raiseActionRequired } from "./action-required";
 import { deleteFromCloudinary } from "./cloudinary";
 import { db } from "./db";
+import { finalizeDepositPayment } from "./deposit-service";
 import {
-  sendAgreementChangeEmail, sendAgreementRequestEmail, sendNoticeReceivedEmails, sendPaymentLinkEmail, sendRentalCancelledEmail,
-  sendRentalEndingEmail, sendReturnConfirmedEmails, sendReturnReportedEmails, trailerFields,
+  sendAgreementChangeEmail, sendAgreementRequestEmail, sendCancelRequestEmails, sendHoldExtendedEmail, sendHoldLapsedEmails, sendHoldReminderEmail,
+  sendNoticeReceivedEmails, sendPaymentLinkEmail, sendRentalCancelledEmail, sendRentalEndingEmail, sendReturnConfirmedEmails, sendReturnReportedEmails, trailerFields,
 } from "./email-service";
-import { closeOpenFirstPayments, listFirstPayments } from "./first-payment";
+import { closeOpenFirstPayments, listFirstPayments, paymentFromIntent } from "./first-payment";
+import { refundCancelled, type RefundResult } from "./refunds";
 import { flagDepositRefund, stopBilling, stopBillingOnClose, type Actor } from "./rental-closeout";
 import { closeReservePage } from "./reservation";
 import { isCurrent, storage, type UpdateRental } from "./storage";
@@ -103,6 +105,8 @@ async function holdTrailer(tx: Tx, trailerId: string, forRentalId?: string): Pro
 async function requireFreeTrailer(id: string): Promise<Trailer> {
   const trailer = await storage.getTrailer(id);
   if (!trailer) throw new RefusedError(404, "Trailer not found");
+  const holder = await storage.getOpenRentalForTrailer(id);
+  if (holder) await lapseIfDue(holder);
   if (trailer.status !== "available") throw new RefusedError(409, `This trailer is not available (status: ${trailer.status}). Choose another one.`);
   // Its status stays "available" until the first payment; the open rental is what holds it.
   if (await storage.getOpenRentalForTrailer(id)) throw new RefusedError(409, DOUBLE_BOOKED);
@@ -277,6 +281,8 @@ export async function recordSignature(rental: Rental, signed: {
   const newPrice = amendment && hasPendingPrice(rental);
   // An open payment page asks for the old amount.
   if (newPrice && !rental.depositPaid && (rental.stripeCustomerId || rental.stripeDepositIntentId)) await requireNoPayment(rental);
+  // Our change of terms kept the renter from paying, so a reserved trailer is held for the full time again.
+  const holdUntil = !amendment && reserveState(rental) !== "none" && rental.reservedUntil ? reservedUntilFrom(signed.signedAt) : null;
   let billing: Awaited<ReturnType<typeof changeBilling>>;
   const signedRow = await db.transaction(async (tx) => {
     const [row] = await tx.update(rentals).set({
@@ -289,7 +295,7 @@ export async function recordSignature(rental: Rental, signed: {
             agreementResignRequestedAt: null,
             ...(newPrice ? { monthlyRate: termsToSign(rental).monthlyRate, servicePlanMonthly: termsToSign(rental).servicePlanMonthly, ...NO_PENDING_PRICE } : {}),
           }
-        : { status: "pending_payment", pickupDate: signed.pickupDate }),
+        : { status: "pending_payment", pickupDate: signed.pickupDate, ...(holdUntil && holdUntil > rental.reservedUntil! ? { reservedUntil: holdUntil, reserveReminderSentAt: null } : {}) }),
     }).where(and(isCurrent(rental), amendment ? isNotNull(rentals.agreementResignRequestedAt) : undefined)).returning();
     if (!row) return undefined;
     const earlier = amendment ? signedCopies(rental, null) : [];
@@ -298,6 +304,10 @@ export async function recordSignature(rental: Rental, signed: {
     if (newPrice) billing = await changeBilling(row, false);
     return row;
   });
+  if (signedRow && signedRow.reservedUntil?.getTime() !== rental.reservedUntil?.getTime()) {
+    await log(rental, actor, "reserve_extended", `The renter signed the changed agreement, so the trailer is held for them until ${signedRow.reservedUntil!.toISOString()}`,
+      { before: { reservedUntil: rental.reservedUntil }, after: { reservedUntil: signedRow.reservedUntil } });
+  }
   if (signedRow && newPrice) {
     await log(rental, actor, "pending_rate_applied",
       `The renter signed the new price: ${priceText(rental)} to ${priceText(signedRow)}`
@@ -395,6 +405,9 @@ export async function editRental(id: string, edit: RentalEdit, actor: Actor & { 
   const end = change.endDate !== undefined ? change.endDate : rental.endDate;
   if (edit.prorate && priceWaits) {
     throw new RefusedError(400, "A higher price starts with the first bill after the renter signs, so it cannot be prorated for the current month.");
+  }
+  if (change.startDate && neverPickedUp(rental)) {
+    throw new RefusedError(409, "The start date is set by the pickup: the 30 days the first payment covers, and monthly billing after them, count from it.");
   }
   if (change.startDate === null && trailerIsOut(rental)) {
     throw new RefusedError(400, "The start date cannot be removed: the first payment covers 30 days from it, and monthly billing starts after them.");
@@ -591,7 +604,20 @@ export async function settleBeforeClose(rental: Rental, how: string, actor: Acto
   }
 }
 
-export async function cancelRental(id: string, opts: { reason: string; archive?: boolean }, actor: Actor): Promise<{ rental: Rental; emailSent: boolean | null }> {
+export interface CancelOptions {
+  reason: string;
+  archive?: boolean;
+  /** We are the ones cancelling, so the reserve fee goes back as well. */
+  refundReserveFee?: boolean;
+  /** The hold ran out: only while it still has, since an admin can extend it at this moment. */
+  holdLapsed?: Date;
+}
+
+/**
+ * Before the pickup this is also the refund: when an admin cancels, everything
+ * the renter paid goes back at once (refundCancelled), except a reserve fee.
+ */
+export async function cancelRental(id: string, opts: CancelOptions, actor: Actor): Promise<{ rental: Rental; emailSent: boolean | null; refund: RefundResult | null; reserveFeeRefund: RefundResult | null }> {
   const rental = await requireRental(id);
   if (isClosed(rental)) throw new RefusedError(409, `This rental is already ${rental.status}.`);
 
@@ -609,8 +635,14 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
       ...NO_PENDING_PRICE,
       ...(opts.archive ? { archivedAt: now } : {}),
       // An older rental set to "in use" by hand has no pickup time, and the return page needs to know it is out.
-      ...(out && !rental.pickupConfirmedAt ? { pickupConfirmedAt: rental.pickupDate ?? now } : {}),
-    }).where(and(eq(rentals.id, id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId))).returning();
+      ...(out && !rental.pickupConfirmedAt ? { pickupConfirmedAt: rental.pickupDate ?? now, pickedUpAt: rental.pickedUpAt ?? rental.pickupDate ?? now } : {}),
+      ...(opts.holdLapsed ? { reserveLapsedAt: opts.holdLapsed } : {}),
+    }).where(and(
+      eq(rentals.id, id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId),
+      // Whether it was paid or picked up decides what is refunded, so neither may have changed since.
+      eq(rentals.depositPaid, rental.depositPaid), rental.pickedUpAt ? undefined : isNull(rentals.pickedUpAt),
+      opts.holdLapsed ? lte(rentals.reservedUntil, opts.holdLapsed) : undefined,
+    )).returning();
     // A trailer is marked rented once a rental is active; before that only the
     // open rental holds it, and closing that is enough. One the renter still has stays "rented" until its return is confirmed.
     if (row && isLive(rental) && !out) {
@@ -622,7 +654,7 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
     throw new RefusedError(409, `This rental changed while it was being cancelled, so it is not cancelled yet.${stopped ? " Its monthly billing has already been stopped." : ""} Reload the page and try again.`);
   }
 
-  await log(rental, actor, "rental_cancelled",
+  await log(rental, actor, opts.holdLapsed ? "reserve_lapsed" : "rental_cancelled",
     `Rental cancelled (it was ${rental.status.replace(/_/g, " ")}). Reason: ${opts.reason}.`
       + (stopped ? " Monthly billing stopped." : "")
       + (out ? " The renter still has the trailer; it stays rented until the return is confirmed." : isLive(rental) ? " The trailer is available again." : ""),
@@ -644,27 +676,137 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
       });
     });
   }
-  await flagDepositRefund(cancelled, actor);
+  // Money leaves only when a person cancels. A cancellation that was scheduled is flagged.
+  const refunds = actor.isAdminEntry ? await refundCancelled(cancelled, { reserveFee: opts.refundReserveFee }, actor) : null;
+  const refund = refunds?.firstPayment ?? null, reserveFeeRefund = refunds?.reserveFee ?? null;
+  if (!refund) await flagDepositRefund(cancelled, actor);
 
   // A renter who was never sent the agreement has not heard of this rental.
-  if (rental.status === "pending_agreement" && !rental.agreementSentAt) return { rental: cancelled, emailSent: null };
+  if (rental.status === "pending_agreement" && !rental.agreementSentAt) return { rental: cancelled, emailSent: null, refund, reserveFeeRefund };
   const emailSent = await emailed(async () => {
-    const { letter } = await recipientOf(rental);
+    const { company, letter } = await recipientOf(rental);
+    if (opts.holdLapsed) {
+      await sendHoldLapsedEmails({ ...letter, companyName: company.name, reserveFeeAmount: cancelled.reserveFeeAmount ?? 0, reservedUntil: cancelled.reservedUntil! });
+      return;
+    }
     await sendRentalCancelledEmail({
       ...letter,
       billingStopped: stopped || (isLive(rental) && !!rental.subscriptionEndsAt),
       trailerOut: out,
       deposit: rental.depositPaid ? { amount: rental.depositAmount } : null,
-      fullRefund: rental.depositPaid && neverPickedUp(rental) ? { amount: refundDue(rental) } : null,
-      reserveFee: cancelled.reserveFeeAmount,
+      fullRefund: refund ?? (rental.depositPaid && neverPickedUp(cancelled) ? { state: "by_hand", amount: refundDue(rental) } : null),
+      reserveFee: cancelled.reserveFeeAmount != null && neverPickedUp(cancelled) ? { amount: cancelled.reserveFeeAmount, refund: reserveFeeRefund } : null,
     });
   });
-  return { rental: cancelled, emailSent };
+  return { rental: (await storage.getRental(id)) ?? cancelled, emailSent, refund, reserveFeeRefund };
+}
+
+/** The refund of a cancellation before pickup did not go through; try it again. */
+export async function retryCancelRefund(id: string, actor: Actor): Promise<{ rental: Rental; refund: RefundResult }> {
+  const rental = await requireRental(id);
+  const { firstPayment } = await refundCancelled(rental, {}, actor);
+  if (!firstPayment) throw new RefusedError(409, "There is nothing to refund on this rental.");
+  return { rental: (await storage.getRental(id)) ?? rental, refund: firstPayment };
+}
+
+// ── The renter asks to cancel before the pickup ─────────────────────────────
+
+/** Recorded, and the yard is told. Nothing else changes until an admin cancels. Safe to repeat. */
+export async function requestCancellation(rental: Rental, note: string | null, renter: { username: string }, actor: Actor): Promise<{ requestedAt: Date; repeated: boolean }> {
+  if (!beforePickup(rental)) {
+    throw new RefusedError(409, isClosed(rental) ? `This rental is already ${rental.status}.` : "You have picked up the trailer, so the rental ends with 30 days' notice. Give notice from your dashboard.");
+  }
+  if (rental.cancelRequestedAt) return { requestedAt: rental.cancelRequestedAt, repeated: true };
+  const now = new Date();
+  const [row] = await db.update(rentals).set({ cancelRequestedAt: now, cancelRequestNote: note })
+    .where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), isNull(rentals.pickedUpAt), isNull(rentals.cancelRequestedAt))).returning();
+  if (!row) {
+    const again = await storage.getRental(rental.id);
+    if (again?.cancelRequestedAt && beforePickup(again)) return { requestedAt: again.cancelRequestedAt, repeated: true };
+    throw new RefusedError(409, "This rental was just changed. Reload the page and try again.");
+  }
+  await log(rental, actor, "cancel_requested_by_renter", "Renter asked to cancel the rental before pickup. It stays as it is until an admin cancels it", { status: rental.status, note });
+  await emailed(async () => {
+    const { company, letter } = await recipientOf(rental);
+    await sendCancelRequestEmails({ ...letter, companyName: company.name, alsoTo: renter.username, note, paid: rental.depositPaid, reserveFeeAmount: rental.reserveFeeAmount });
+  });
+  return { requestedAt: now, repeated: false };
+}
+
+/** The renter keeps the rental after all. */
+export async function clearCancelRequest(id: string, actor: Actor): Promise<Rental> {
+  const rental = await requireRental(id);
+  if (!rental.cancelRequestedAt || isClosed(rental)) throw new RefusedError(409, "There is no request to cancel waiting on this rental.");
+  const updated = await storage.updateRentalIfCurrent(rental, { cancelRequestedAt: null, cancelRequestNote: null });
+  if (!updated) throw new RefusedError(409, CHANGED_MEANWHILE);
+  await log(rental, actor, "cancel_request_cleared", "Admin cleared the renter's request to cancel. The rental goes on",
+    { cancelRequestedAt: rental.cancelRequestedAt, note: rental.cancelRequestNote });
+  return updated;
+}
+
+// ── A reserved trailer ──────────────────────────────────────────────────────
+// The hold ends by itself: enforceHolds runs every few minutes (server/index.ts),
+// and whoever is about to act on a reserved rental asks lapseIfDue first, so a
+// late run changes nothing for them. Every step is a compare-and-set.
+
+/**
+ * The rental as it stands now. When its hold has run out it is cancelled, the
+ * trailer is free and the fee is kept. A payment Stripe already has comes first:
+ * it is recorded, and one still processing is waited for. When Stripe cannot be
+ * asked nothing changes, and the next run tries again.
+ */
+export async function lapseIfDue(rental: Rental, now = new Date()): Promise<Rental> {
+  if (!holdHasLapsed(rental, now)) return rental;
+  try {
+    const settled = await closeOpenFirstPayments(await getUncachableStripeClient(), rental);
+    if (settled?.status === "succeeded") await finalizeDepositPayment({ rentalId: rental.id, ...paymentFromIntent(settled), triggeredBy: "webhook" });
+    if (!settled) await cancelRental(rental.id, { reason: "The reserve hold ran out before the first payment was completed", holdLapsed: now }, {});
+  } catch (err) {
+    console.error(`[reserve] ${rental.id}: the hold is over but could not be ended:`, err instanceof RefusedError ? err.message : err);
+  }
+  return (await storage.getRental(rental.id)) ?? rental;
+}
+
+/** End the holds that ran out, and remind the renters whose hold is about to. */
+export async function enforceHolds(now = new Date()): Promise<void> {
+  const reserved = await db.select().from(rentals).where(and(eq(rentals.status, "pending_payment"), isNotNull(rentals.reservedUntil)));
+  for (const rental of reserved) {
+    if (!reserveReminderDue(rental, now)) {
+      await lapseIfDue(rental, now);
+      continue;
+    }
+    const [mine] = await db.update(rentals).set({ reserveReminderSentAt: now })
+      .where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), isNull(rentals.reserveReminderSentAt))).returning();
+    if (!mine) continue;
+    const sent = await emailed(async () => sendHoldReminderEmail({ ...(await recipientOf(mine)).letter, ...holdLetter(mine) }));
+    await log(mine, {}, "reserve_reminder_sent", `${sent ? "Reminded the renter" : "The reminder to the renter could not be sent"}: the trailer is held until ${mine.reservedUntil!.toISOString()}`);
+  }
+}
+
+const holdLetter = (r: Rental) => ({ monthlyRate: r.monthlyRate, servicePlanMonthly: r.servicePlanMonthly, reserveFeeAmount: r.reserveFeeAmount, reservedUntil: r.reservedUntil! });
+
+/** More time for a renter who reserved, counted from the deadline, or from now when that has passed. */
+export async function extendHold(id: string, opts: { hours: number; reason: string }, actor: Actor): Promise<{ rental: Rental; emailSent: boolean }> {
+  const rental = await requireRental(id);
+  const state = reserveState(rental);
+  if (state !== "held" && state !== "ended") throw new RefusedError(409, "This rental has no reservation to extend.");
+  const now = new Date();
+  const from = rental.reservedUntil!;
+  const until = new Date(Math.max(from.getTime(), now.getTime()) + opts.hours * 60 * 60 * 1000);
+  const remindAgain = until.getTime() - now.getTime() > RESERVE_REMINDER_HOURS * 60 * 60 * 1000;
+  const [updated] = await db.update(rentals).set({ reservedUntil: until, reserveReminderSentAt: remindAgain ? null : now })
+    .where(and(isCurrent(rental), eq(rentals.depositPaid, false), eq(rentals.reservedUntil, from))).returning();
+  if (!updated) throw new RefusedError(409, CHANGED_MEANWHILE);
+  await log(rental, actor, "reserve_extended", `Reservation extended by ${opts.hours} hours, to ${until.toISOString()}. Reason: ${opts.reason}`,
+    { before: { reservedUntil: from }, after: { reservedUntil: until }, hours: opts.hours, reason: opts.reason });
+  const emailSent = await emailed(async () => sendHoldExtendedEmail({ ...(await recipientOf(updated)).letter, ...holdLetter(updated) }));
+  return { rental: updated, emailSent };
 }
 
 /** Let the paid period run out, bill no further month, and cancel then (finishScheduledCancellation). */
 export async function cancelRentalAtPeriodEnd(id: string, opts: { reason: string }, actor: Actor): Promise<{ rental: Rental; endsAt: Date; emailSent: boolean }> {
   const rental = await requireRental(id);
+  if (beforePickup(rental)) throw new RefusedError(409, "The trailer was not picked up, so there is no paid period to run out. Cancel the rental now: everything paid is refunded.");
   if (!isLive(rental)) throw new RefusedError(409, "Only an active rental can be cancelled at the end of its billing period. Cancel it now instead.");
   if (!rental.stripeSubscriptionId) throw new RefusedError(409, "This rental has no monthly billing, so there is no billing period to wait for. Cancel it now instead.");
 
@@ -756,7 +898,38 @@ export async function finishScheduledCancellation(id: string): Promise<void> {
  * entered by hand, or one from before 2026-12-23, when they ran from the payment.
  */
 export function pickupChange(rental: Rental, now: Date): UpdateRental {
-  return { status: "active_in_use", pickupConfirmedAt: rental.pickupConfirmedAt ?? now, ...(rental.startDate ? {} : { startDate: now }) };
+  const at = rental.pickupConfirmedAt ?? now;
+  return {
+    status: "active_in_use", pickupConfirmedAt: at, pickedUpAt: rental.pickedUpAt ?? at, ...(rental.startDate ? {} : { startDate: at }),
+    // They took the trailer after all.
+    cancelRequestedAt: null, cancelRequestNote: null,
+  };
+}
+
+/**
+ * An admin set the rental to "in use" by mistake. The 30 days have not started,
+ * so monthly billing that counts from that pickup is stopped; the next pickup
+ * starts it again under the same consent. An earlier trailer's pickup stands.
+ */
+export async function undoPickup(rental: Rental, actor: Actor): Promise<UpdateRental> {
+  const { pickedUpAt, pickupConfirmedAt, startDate } = rental;
+  if (pickedUpAt && pickupConfirmedAt && pickedUpAt < pickupConfirmedAt) return { pickupConfirmedAt: null };
+  if (startDate && firstRenewalAt(startDate) <= new Date()) {
+    throw new RefusedError(409, "The first 30 days of this rental are over, so its pickup cannot be taken back. Confirm the return of the trailer, or cancel the rental.");
+  }
+  const undone: UpdateRental = { pickupConfirmedAt: null, pickedUpAt: null };
+  // Dates and billing from before 2026-12-23 count from the payment, whatever the pickup.
+  if (rental.stripeSubscriptionId && startDate?.getTime() !== pickupConfirmedAt?.getTime()) return undone;
+  try {
+    await stopBilling(rental, "pickup taken back by an admin", actor);
+  } catch (err) {
+    console.error(`[rental] could not stop billing for ${rental.id}:`, err);
+    throw new RefusedError(502, "Stripe did not confirm that monthly billing has stopped, so the rental was not changed. Try again.");
+  }
+  return {
+    ...undone, startDate: null, renewalConsentAt: rental.renewalConsentAt, renewalTermsVersion: rental.renewalTermsVersion,
+    ...(rental.stripeSubscriptionId ? { subscriptionEndsAt: null, subscriptionCancelRequestedAt: null } : {}),
+  };
 }
 
 /**
@@ -810,7 +983,7 @@ export async function recordNotice(rental: Rental, renter: { id: string; usernam
     { noticeGivenAt: now, endsAt });
   await emailed(async () => {
     const { company, letter } = await recipientOf(rental);
-    await sendNoticeReceivedEmails({ ...letter, companyName: company.name, alsoTo: renter.username, endsAt, pickedUp: !neverPickedUp(rental), paid: rental.depositPaid });
+    await sendNoticeReceivedEmails({ ...letter, companyName: company.name, alsoTo: renter.username, endsAt });
   });
   return { endsAt, repeated: false };
 }
@@ -855,15 +1028,20 @@ export async function confirmReturn(rental: Rental, actor: Actor & { userId: str
   if (!actor.isAdminEntry) throw new RefusedError(403, "Only the yard can confirm a return.");
   const scan = returnScan(true, rental);
   if (scan === "already_confirmed") return rental;
-  if (scan === "refused") throw new RefusedError(400, `Cannot confirm the return of a rental that is ${rental.status.replace(/_/g, " ")}.`);
+  if (scan === "refused") {
+    throw new RefusedError(400, isLive(rental)
+      ? "No pickup is recorded for this rental. If the renter had the trailer, set the status to In Use first. If not, cancel the rental: everything paid is refunded."
+      : `Cannot confirm the return of a rental that is ${rental.status.replace(/_/g, " ")}.`);
+  }
 
   const wasCancelled = rental.status === "cancelled";
   const now = new Date();
   const returned = await db.transaction(async (tx) => {
     const [row] = await tx.update(rentals).set({
       returnConfirmedAt: now,
-      // It is back, so it was out, even if nobody confirmed the pickup: the refund depends on it.
+      // An older rental set to "in use" by hand has no pickup time, and the refund depends on it.
       ...(rental.pickupConfirmedAt ? {} : { pickupConfirmedAt: rental.startDate ?? rental.returnReportedAt ?? now }),
+      ...(rental.pickedUpAt ? {} : { pickedUpAt: rental.pickupConfirmedAt ?? rental.startDate ?? rental.returnReportedAt ?? now }),
       ...(wasCancelled ? {} : { status: "completed", agreementResignRequestedAt: null, cancelWhenBillingEnds: false, ...NO_PENDING_PRICE }),
     }).where(and(eq(rentals.id, rental.id), eq(rentals.status, rental.status), eq(rentals.trailerId, rental.trailerId), isNull(rentals.returnConfirmedAt))).returning();
     // To the shop first; an admin publishes it again. Not if it is retired, or was put to another use after a cancellation.
@@ -907,6 +1085,7 @@ export async function isDeletable(rental: Rental): Promise<boolean> {
   return ["pending_agreement", "cancelled"].includes(rental.status)
     && !rental.agreementSignedAt
     && !rental.depositPaid
+    && !rental.reservePaidAt
     && !rental.stripeSubscriptionId
     && !(await storage.hasAuditLog({ entityType: "rental", entityId: rental.id, actionTypes: ["agreement_signed"] }));
 }

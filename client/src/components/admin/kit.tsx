@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { COMPANY } from "@shared/constants";
+import { AWAITING_PICKUP_LABEL, awaitingPickup } from "@shared/rental-rules";
+import type { Rental } from "@shared/schema";
 import { BackLink, PageTitle, UnitTag } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
@@ -117,10 +119,12 @@ const RENTAL_STATUS_VARIANT: Record<string, StatusVariant> = {
   cancelled: "destructive",
 };
 
-export function RentalStatusBadge({ status, suffix = "", large }: { status: string; suffix?: string; large?: boolean }) {
+export function RentalStatusBadge({ rental, suffix = "", large }: { rental: Pick<Rental, "status" | "depositPaid" | "pickedUpAt" | "pickupConfirmedAt">; suffix?: string; large?: boolean }) {
+  const { status } = rental;
+  const waiting = awaitingPickup(rental);
   return (
-    <Badge variant={RENTAL_STATUS_VARIANT[status] ?? "secondary"} className={cn("shrink-0", large && "text-lg")}>
-      {RENTAL_STATUS_STYLES[status]?.label ?? status}{suffix}
+    <Badge variant={waiting ? "warning" : RENTAL_STATUS_VARIANT[status] ?? "secondary"} className={cn("shrink-0", large && "text-lg")}>
+      {waiting ? AWAITING_PICKUP_LABEL : RENTAL_STATUS_STYLES[status]?.label ?? status}{suffix}
     </Badge>
   );
 }

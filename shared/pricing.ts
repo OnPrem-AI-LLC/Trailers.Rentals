@@ -10,6 +10,8 @@
 // Keep the two in step: reprice via a data fix, not only in the admin form.
 // The Service Plan is priced here only.
 
+import { FIRST_PERIOD_DAYS } from "./renewal";
+
 export const LIST_PRICE_CENTS = {
   reefer: 179000, // $1,790/month, reefer engine hours included (Nov 2026)
   dry_van: 139000, // $1,390/month (Nov 2026)
@@ -169,10 +171,15 @@ export function firstPaymentCents(r: PricedRental): number {
 // ── The reserve fee ────────────────────────────────────────────────────────
 // Instead of the whole first payment, a renter who has signed can pay this to
 // hold the trailer for a short time. It is part of the first payment, paid
-// early, and it is what the yard keeps when the renter then cancels.
+// early. It is what the yard keeps when the renter then cancels, or does not
+// pay the rest in time: then the hold lapses and the rental is cancelled.
 
 export const RESERVE_FEE_CENTS = 10000;
-export const RESERVE_HOLD_DAYS = 2;
+/** From the moment the fee is paid. */
+export const RESERVE_HOLD_HOURS = 48;
+/** The renter is reminded this long before the hold ends. */
+export const RESERVE_REMINDER_HOURS = 12;
+export const RESERVE_HOLD_DAYS = RESERVE_HOLD_HOURS / 24;
 
 /** What a reserve fee takes off the first payment. */
 export function reserveCreditCents(r: PricedRental): number {
@@ -184,9 +191,9 @@ export function firstPaymentDueCents(r: PricedRental): number {
   return firstPaymentCents(r) - reserveCreditCents(r);
 }
 
-export const RESERVE_CREDIT_LABEL = "Reserve fee already paid";
+export const RESERVE_CREDIT_LABEL = "Less reserve fee paid";
 
-export const reservedUntilFrom = (paidAt: Date) => new Date(paidAt.getTime() + RESERVE_HOLD_DAYS * 24 * 60 * 60 * 1000);
+export const reservedUntilFrom = (paidAt: Date) => new Date(paidAt.getTime() + RESERVE_HOLD_HOURS * 60 * 60 * 1000);
 
 export interface FirstPaymentLine {
   key: "rent" | "deposit" | "plan";
@@ -211,24 +218,30 @@ export function firstPaymentLines(r: PricedRental): FirstPaymentLine[] {
 export function firstPaymentDescription(r: PricedRental, trailerName: string): string {
   const parts = firstPaymentLines(r).map((l) => `${l.label} ${formatCents(l.cents)}`);
   const credit = reserveCreditCents(r);
-  return `First payment, ${trailerName}: ${parts.join(" + ")}${credit > 0 ? ` - ${RESERVE_CREDIT_LABEL} ${formatCents(credit)}` : ""} = ${formatCents(firstPaymentDueCents(r))}`;
+  return `First payment, ${trailerName}: ${parts.join(" + ")}${credit > 0 ? `, ${RESERVE_CREDIT_LABEL.toLowerCase()} -${formatCents(credit)}` : ""} = ${formatCents(firstPaymentDueCents(r))}`;
 }
 
 /** What comes back, and when. For pages and emails. */
+const AFTER_PICKUP = "After pickup, only the security deposit is refundable, on return of the trailer in satisfactory condition.";
 export const REFUND_RULE =
-  "Cancel before pickup and your first payment is refunded in full. After pickup, only the security deposit is refundable, on return of the trailer in satisfactory condition.";
+  `Cancel before pickup and everything you paid is refunded: first month's rent, deposit and any ${SERVICE_PLAN.name}. ${AFTER_PICKUP}`;
 
-/** The other way to start, for pages and emails before the first payment. */
+/** The same for this rental: a reserve fee it was started with stays with the yard. */
+export function refundRule(r: Pick<PricedRental, "reserveFeeAmount">): string {
+  return r.reserveFeeAmount
+    ? `Cancel before pickup and everything you paid is refunded except the ${formatCents(r.reserveFeeAmount)} reserve fee. ${AFTER_PICKUP}`
+    : REFUND_RULE;
+}
+
+/** The two ways to start, for pages and emails before the first payment. */
 export const RESERVE_RULE =
-  `Not ready to pay in full? Reserve the trailer for ${RESERVE_HOLD_DAYS} days with a ${formatCents(RESERVE_FEE_CENTS)} reserve fee. It is taken off your first payment. It is not refunded if you cancel.`;
+  `After signing you either pay in full or reserve the trailer for ${RESERVE_HOLD_DAYS} days for ${formatCents(RESERVE_FEE_CENTS)}. The ${formatCents(RESERVE_FEE_CENTS)} is taken off your first payment when you pay the rest within ${RESERVE_HOLD_HOURS} hours. If you do not, the rental is cancelled and the trailer is released. The reserve fee is not refunded.`;
 
-/** The same in the agreement's words. */
-const RESERVE_CLAUSE =
-  `Lessee may instead reserve the equipment for ${RESERVE_HOLD_DAYS} days by paying a reserve fee of ${formatCents(RESERVE_FEE_CENTS)}, which is applied to the first payment and is not refunded if Lessee cancels.`;
-
-/** The same in the agreement's words. */
-const REFUND_CLAUSE =
-  "If Lessee cancels before pickup, the first payment is refunded in full. After pickup, only the security deposit is refundable, on return of the equipment in satisfactory condition.";
+/** The same two rules in the agreement's words (shared/agreement.ts). */
+export const RESERVE_CLAUSE =
+  `Instead of the whole first payment, Lessee may pay a reserve fee of ${formatCents(RESERVE_FEE_CENTS)}, which holds the equipment for ${RESERVE_HOLD_HOURS} hours from the moment it is paid and is applied to the first payment. If the rest of the first payment is not paid within that time, the hold ends, this rental is cancelled and the equipment may be rented to others. The reserve fee is the charge for holding the equipment and is not refundable.`;
+export const REFUND_CLAUSE =
+  `If Lessee cancels before pickup, Lessor refunds everything Lessee has paid (first month's rent, security deposit and any ${SERVICE_PLAN.name} fee), except a reserve fee. After pickup, only the security deposit is refundable, on return of the equipment in satisfactory condition.`;
 
 /** The payment clause of the rental agreement, for the signing page and the signed copy. */
 export function firstPaymentTerms(r: PricedRental): string {
@@ -237,8 +250,7 @@ export function firstPaymentTerms(r: PricedRental): string {
   const plan = b.planCents > 0 ? ` and the first month of the ${SERVICE_PLAN.name}, ${formatCents(b.planCents)}` : "";
   return (
     `Due before pickup: ${rentAndDeposit}${plan}, for a total of ${formatCents(b.totalCents)}. ` +
-    `Monthly billing of ${formatCents(monthlyTotalCents(r))} starts 30 days after pickup and repeats on the same day each month. ` +
-    `${REFUND_CLAUSE} ${RESERVE_CLAUSE}`
+    `Monthly billing of ${formatCents(monthlyTotalCents(r))} starts ${FIRST_PERIOD_DAYS} days after pickup and repeats on the same day each month.`
   );
 }
 
@@ -272,7 +284,6 @@ export function agreementPaymentTerms(r: AgreementPricing): string {
   return (
     `The first payment has been received and nothing is due on signing. ${deposit} ` +
     `Monthly billing of ${formatCents(monthlyTotalCents(r))} applies from the next monthly billing date and renews automatically on the same day each month until cancelled. ` +
-    `${REFUND_CLAUSE} ` +
     `This agreement replaces the earlier one for this rental.`
   );
 }

@@ -887,7 +887,7 @@ export default function AdminRequestDetail() {
                             )}
                           </p>
                         </div>
-                        <RentalStatusBadge status={rental.status} suffix={rental.archivedAt ? ", archived" : ""} />
+                        <RentalStatusBadge rental={rental} suffix={rental.archivedAt ? ", archived" : ""} />
                       </div>
 
                       {/* Signature info */}

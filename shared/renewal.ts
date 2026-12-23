@@ -35,6 +35,9 @@ export const FIRST_PERIOD_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The rule in a sentence, wherever a page, email or answer states it. */
+export const FIRST_PERIOD_RULE = `Your first payment covers the first ${FIRST_PERIOD_DAYS} days, counted from the day you pick up the trailer. Monthly billing starts ${FIRST_PERIOD_DAYS} days after pickup.`;
+
 /** When 30 days' notice runs out. */
 export function noticeEndsAt(givenAt: Date | string): Date {
   return new Date(new Date(givenAt).getTime() + CANCELLATION_NOTICE_DAYS * DAY_MS);
@@ -116,7 +119,7 @@ export function renewalTerms(monthlyRateCents: number, servicePlanCents = 0): st
     ? ` (${formatMonthly(monthlyRateCents)} rent plus ${formatMonthly(servicePlanCents)} Service Plan)`
     : "";
   return (
-    `Your first payment covers the first ${FIRST_PERIOD_DAYS} days from pickup. After that, monthly billing renews ` +
+    `${FIRST_PERIOD_RULE} It renews ` +
     `automatically on the same day each month at ${total}${breakdown} ` +
     `until you cancel. ${CANCELLATION_POLICY}`
   );

@@ -15,9 +15,9 @@ import { FileText, ExternalLink, CheckCircle, CreditCard, Clock, Download, Phone
 import { Textarea } from "@/components/ui/textarea";
 import type { Rental, RentalAdjustment, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
 import { SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents } from "@shared/pricing";
-import { COMPANY } from "@shared/constants";
+import { COMPANY, yardClock } from "@shared/constants";
 import { noticeEndsAt } from "@shared/renewal";
-import { STATUS_MOVES, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, termsToSign, trailerIsOut } from "@shared/rental-rules";
+import { AWAITING_PICKUP_LABEL, awaitingPickup, beforePickup, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, reserveState, statusMoves, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { REFUND_PART_LABELS, adjustmentStatus, disputeNeedsAnswer, refundDue, returnedCents } from "@shared/refund-rules";
 import { formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import FirstPaymentLines from "@/components/first-payment-lines";
@@ -25,6 +25,7 @@ import CancelRentalDialog from "@/components/admin/cancel-rental-dialog";
 import EditRentalDialog from "@/components/admin/edit-rental-dialog";
 import DocumentRow from "@/components/admin/document-row";
 import RentalNotes from "@/components/admin/rental-notes";
+import ReservationPanel from "@/components/admin/reservation-panel";
 import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -379,7 +380,7 @@ export default function AdminRentalDetail() {
       )}
       tag={rental && (
         <>
-          <RentalStatusBadge status={rental.status} large />
+          <RentalStatusBadge rental={rental} large />
           {rental.archivedAt && <Badge variant="outline">Archived</Badge>}
         </>
       )}
@@ -444,10 +445,17 @@ export default function AdminRentalDetail() {
                     {stripeLinks?.overdueInvoice && <> <a href={stripeLinks.overdueInvoice} target="_blank" rel="noreferrer" className="font-bold text-primary underline underline-offset-4">Open the invoice in Stripe</a></>}
                   </Notice>
                 )}
-                {rental.reservedUntil && !rental.depositPaid && !isClosed(rental) && (
-                  <Notice tone={new Date(rental.reservedUntil) > new Date() ? "info" : "warning"} className="mt-4" title={`${new Date(rental.reservedUntil) > new Date() ? "Reserved until" : "Reservation ended"} ${new Date(rental.reservedUntil).toLocaleString()}`}>
-                    The renter paid the {formatCents(rental.reserveFeeAmount ?? 0)} reserve fee; {formatCents(firstPaymentDueCents(rental))} is left to pay.
-                    {new Date(rental.reservedUntil) <= new Date() && " They can still pay. Cancel the rental to free the trailer; the fee is kept if the renter backed out."}
+                {["held", "ended"].includes(reserveState(rental)) && <ReservationPanel rental={rental} onCancel={() => setCancelOpen(true)} />}
+                {rental.cancelRequestedAt && beforePickup(rental) && (
+                  <Notice tone="warning" className="mt-4" title="Renter asked to cancel before pickup">
+                    <p>Asked on {yardClock(rental.cancelRequestedAt)}.{rental.cancelRequestNote ? ` Their note: "${rental.cancelRequestNote}"` : ""}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button size="sm" onClick={() => setCancelOpen(true)}>{rental.depositPaid ? "Cancel and Refund" : "Cancel Rental"}</Button>
+                      <Button size="sm" variant="outline" disabled={actionMut.isPending}
+                        onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/clear-cancel-request`, done: "The rental goes on" })}>
+                        Keep the Rental
+                      </Button>
+                    </div>
                   </Notice>
                 )}
                 {adjustments.filter((a) => a.kind === "dispute" && disputeNeedsAnswer(a.status)).map((a) => (
@@ -477,9 +485,7 @@ export default function AdminRentalDetail() {
                 {noticeAt(rental) && !rental.cancelWhenBillingEnds && isLive(rental) && (
                   <Notice tone="warning" className="mt-4">
                     {`The renter gave notice on ${yardDate(noticeAt(rental)!)}. `}
-                    {neverPickedUp(rental)
-                      ? `The trailer was not picked up: cancel the rental and refund the first payment${rental.reserveFeeAmount ? `, except the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : " in full"}.`
-                      : `It ends on ${yardDate(rental.subscriptionEndsAt ?? noticeEndsAt(noticeAt(rental)!))}. The rental stays open until you confirm the trailer is back.`}
+                    {`It ends on ${yardDate(rental.subscriptionEndsAt ?? noticeEndsAt(noticeAt(rental)!))}. The rental stays open until you confirm the trailer is back.`}
                   </Notice>
                 )}
                 {rental.cancelWhenBillingEnds && isLive(rental) && (
@@ -492,7 +498,7 @@ export default function AdminRentalDetail() {
                 )}
                 {rental.status === "cancelled" && (
                   <p className="mt-4 text-[0.9375rem]">
-                    Cancelled{rental.cancelledAt ? ` ${new Date(rental.cancelledAt).toLocaleDateString()}` : ""}.{rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
+                    {rental.reserveLapsedAt ? "Reservation ended unpaid; cancelled" : "Cancelled"}{rental.cancelledAt ? ` ${new Date(rental.cancelledAt).toLocaleDateString()}` : ""}.{rental.cancelReason ? ` Reason: ${rental.cancelReason}` : ""}
                     {trailerIsOut(rental) ? " The trailer has not been returned yet: confirm it under Pickup & Return below." : ""}
                   </p>
                 )}
@@ -528,9 +534,15 @@ export default function AdminRentalDetail() {
                       <div className="font-bold">{new Date(rental.pickupDate).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</div>
                     </div>
                   )}
+                  {rental.firstPaymentAt && rental.depositPaid && (
+                    <div>
+                      <div className={CAPTION}>Paid</div>
+                      <div>{new Date(rental.firstPaymentAt).toLocaleDateString()}</div>
+                    </div>
+                  )}
                   {rental.startDate && (
                     <div>
-                      <div className={CAPTION}>Started</div>
+                      <div className={CAPTION}>30 days started</div>
                       <div>{new Date(rental.startDate).toLocaleDateString()}</div>
                     </div>
                   )}
@@ -592,6 +604,7 @@ export default function AdminRentalDetail() {
                         <dt className="lettering flex items-center gap-2 text-2xl text-success"><CheckCircle className="h-5 w-5" /> First payment paid</dt>
                         {rental.firstPaymentAmount != null && <dd className="ml-auto font-display text-3xl">{formatCents(rental.firstPaymentAmount)}</dd>}
                       </div>
+                      {!!rental.reserveFeeAmount && <RateLine label="Of which reserve fee, paid first">{formatCents(rental.reserveFeeAmount)}</RateLine>}
                       {refunded > 0 && <RateLine label="Gone back in Stripe so far">{formatCents(refunded)}{isClosed(rental) && due != null ? ` of ${formatCents(due)} due` : ""}</RateLine>}
                     </dl>
                   )}
@@ -600,7 +613,7 @@ export default function AdminRentalDetail() {
                 {isClosed(rental) && rental.depositPaid && (
                   <div className="mt-4 pt-4 border-t border-border text-sm">
                     {rental.depositSettledAt ? (
-                      <p className="flex items-center gap-1.5 text-success"><CheckCircle className="w-4 h-4" /> Deposit settled {new Date(rental.depositSettledAt).toLocaleDateString()}</p>
+                      <p className="flex items-center gap-1.5 text-success"><CheckCircle className="w-4 h-4" /> {neverPickedUp(rental) ? "First payment" : "Deposit"} settled {new Date(rental.depositSettledAt).toLocaleDateString()}</p>
                     ) : (
                       <div className="space-y-2">
                         <p className="text-sm">
@@ -608,6 +621,12 @@ export default function AdminRentalDetail() {
                             ? `The trailer was never picked up, so the whole first payment${due != null ? ` of ${formatCents(due)}` : ""} goes back${rental.reserveFeeAmount ? `, without the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : ""}. Refund it in Stripe`
                             : "The deposit is still to be settled. Refund it in Stripe"}{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage. A refund of the full amount is recorded by itself.
                         </p>
+                        {rental.status === "cancelled" && neverPickedUp(rental) && stripeLinks?.payment && (
+                          <Button size="sm" disabled={actionMut.isPending}
+                            onClick={() => actionMut.mutate({ path: `/api/admin/rentals/${rental.id}/retry-refund`, done: "Refunded in Stripe" })}>
+                            <RotateCcw /> Refund{due != null ? ` ${formatCents(due)}` : ""} in Stripe Now
+                          </Button>
+                        )}
                         <div className="flex flex-wrap gap-2">
                           <Input aria-label="How the deposit was settled" placeholder="e.g. Refunded in full in Stripe" maxLength={500} className="min-w-[200px] flex-1" value={settleNote} onChange={(e) => setSettleNote(e.target.value)} />
                           <Button variant="outline" disabled={actionMut.isPending || settleNote.trim().length < 3}
@@ -971,9 +990,9 @@ export default function AdminRentalDetail() {
             <div className="min-w-0 max-lg:contents max-lg:[&>*]:order-2 lg:space-y-5">
 
               {/* Status update: only the moves an admin makes by hand */}
-              {(STATUS_MOVES[rental.status]?.length ?? 0) > 0 && <Panel title="Update Status">
+              {statusMoves(rental).length > 0 && <Panel title="Update Status">
                 <div className="space-y-2">
-                  {[rental.status, ...STATUS_MOVES[rental.status]].map(st => {
+                  {[rental.status, ...statusMoves(rental)].map(st => {
                     const info = RENTAL_STATUS_STYLES[st];
                     const isCurrent = rental.status === st;
                     const isPending = pendingStatus === st;
@@ -998,7 +1017,7 @@ export default function AdminRentalDetail() {
                         }}
                         disabled={updateMut.isPending}
                       >
-                        {info.label}
+                        {isCurrent && awaitingPickup(rental) ? AWAITING_PICKUP_LABEL : info.label}
                         {isPending && !isCurrent && !needsReason && (
                           <span className="ml-2">← Click again to confirm</span>
                         )}

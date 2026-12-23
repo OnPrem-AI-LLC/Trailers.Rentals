@@ -214,6 +214,11 @@ async function runReturnReminders() {
   });
   log("[return-reminder] Scheduler registered (daily 8:00 AM)");
 
+  // Reservations end on the hour they were promised for, give or take these minutes.
+  const holds = () => void import("./rental-service").then((m) => m.enforceHolds()).catch((err) => console.error("[reserve] holds:", err));
+  cron.schedule("*/5 * * * *", holds);
+  holds();
+
   const server = await registerRoutes(app);
 
   // Anything else falls through to the site's pages, which answer 200.

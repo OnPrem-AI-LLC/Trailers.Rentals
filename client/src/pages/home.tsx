@@ -23,7 +23,8 @@ import { formatTypeLabel, formatPrice } from "@/lib/trailer-utils";
 import type { PublicTrailer, Testimonial } from "@shared/schema";
 import { COMPANY, PHONE_HREF, YARD } from "@shared/constants";
 import { FAQ } from "@shared/faq";
-import { FIRST_PAYMENT_RULE, NEVER_BILLED, RATE_INCLUDES, RATE_LABELS, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
+import { FIRST_PAYMENT_RULE, NEVER_BILLED, RATE_INCLUDES, RATE_LABELS, REFUND_RULE, RESERVE_RULE, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, listedRates, renterPays, servicePlanSummary } from "@shared/pricing";
+import { FIRST_PERIOD_RULE } from "@shared/renewal";
 import type { ListedRate, RentableType } from "@shared/pricing";
 import { HOME, LANDINGS, LANDING_LIST, SERVICE_AREA, homeH1, homeTitle } from "@shared/seo";
 import { scrollToHash } from "@/lib/scroll-to-hash";
@@ -392,7 +393,13 @@ export default function Home() {
           </SheetColumn>
         </div>
 
-        <p className="mt-5 border-t border-maroon pt-3.5 text-[1.0625rem] font-bold">{FIRST_PAYMENT_RULE}</p>
+        <p className="mt-5 border-t border-maroon pt-3.5 text-[1.0625rem] font-bold">{FIRST_PAYMENT_RULE} {FIRST_PERIOD_RULE}</p>
+        <p className="mt-2 text-[1.0625rem]">
+          <strong className="font-bold text-primary">Pay in full or reserve:</strong> {RESERVE_RULE}
+        </p>
+        <p className="mt-2 text-[1.0625rem]">
+          <strong className="font-bold text-primary">If you cancel:</strong> {REFUND_RULE}
+        </p>
         <p className="mt-2 text-[1.0625rem]">
           <strong className="font-bold text-primary">What you still pay:</strong> {renterPays()}
         </p>

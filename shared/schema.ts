@@ -123,7 +123,8 @@ export const rentals = pgTable("rentals", {
   signatureUrl: text("signature_url"),
   signedByName: text("signed_by_name"),
   pickupToken: varchar("pickup_token").unique(),
-  pickupConfirmedAt: timestamp("pickup_confirmed_at"),
+  pickupConfirmedAt: timestamp("pickup_confirmed_at"), // of the trailer on the rental now; a swap clears it
+  pickedUpAt: timestamp("picked_up_at"), // the first pickup; a swap keeps it. Until it is set, a cancellation refunds everything
   returnToken: varchar("return_token").unique(),
   returnConfirmedAt: timestamp("return_confirmed_at"), // an admin saw the trailer back at the yard
   // The renter says it is back. Changes nothing else: only an admin's confirmation closes the rental.
@@ -163,13 +164,18 @@ export const rentals = pgTable("rentals", {
   trailerSwappedAt: timestamp("trailer_swapped_at"),
   cancelledAt: timestamp("cancelled_at"),
   cancelReason: text("cancel_reason"), // internal
+  // The renter asked to cancel before the pickup. An admin does it.
+  cancelRequestedAt: timestamp("cancel_requested_at"),
+  cancelRequestNote: text("cancel_request_note"),
   cancelWhenBillingEnds: boolean("cancel_when_billing_ends").notNull().default(false), // an admin chose to cancel at the end of the paid period
   depositSettledAt: timestamp("deposit_settled_at"), // an admin recorded what happened to the deposit after the rental closed
   archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
   // The optional reserve fee (RESERVE_FEE_CENTS in shared/pricing.ts), paid before the first payment and taken off it.
   reserveFeeAmount: integer("reserve_fee_amount"), // cents paid; null until it is
-  reservePaidAt: timestamp("reserve_paid_at"),
-  reservedUntil: timestamp("reserved_until"),
+  reservePaidAt: timestamp("reserve_paid_at"), // stays when the fee is refunded: a rental is reserved once
+  reservedUntil: timestamp("reserved_until"), // the rest is due by then, or the hold lapses (server/rental-service.ts)
+  reserveReminderSentAt: timestamp("reserve_reminder_sent_at"),
+  reserveLapsedAt: timestamp("reserve_lapsed_at"), // the hold ran out unpaid, which cancelled the rental; the fee is kept
   reserveIntentId: text("reserve_intent_id"), // its Stripe payment, open or paid
   // An invoice Stripe could not collect (server/payment-overdue.ts). Cleared when it is paid or voided.
   paymentOverdueSince: timestamp("payment_overdue_since"),

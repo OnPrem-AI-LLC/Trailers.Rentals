@@ -14,7 +14,7 @@ export const REFUND_PART_LABELS: Record<string, string> = {
   other: "Other payment",
 };
 
-type PickupState = Pick<Rental, "status" | "pickupConfirmedAt" | "returnConfirmedAt" | "startDate" | "trailerSwappedAt">;
+type PickupState = Pick<Rental, "status" | "pickedUpAt" | "pickupConfirmedAt" | "returnConfirmedAt">;
 
 /**
  * Which part of the first payment a refund returns. Stripe knows one payment,

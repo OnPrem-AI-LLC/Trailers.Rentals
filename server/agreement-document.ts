@@ -5,7 +5,7 @@
  */
 
 import type { Company, Rental, Trailer } from "@shared/schema";
-import { agreementClauses } from "@shared/agreement";
+import { AGREEMENT_TERMS_VERSION, agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
 import { SERVICE_PLAN, agreementPaymentRows, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
 import { formatTypeLabel } from "@shared/trailer-format";
@@ -63,6 +63,7 @@ export function signedAgreementHtml({ rental, trailer, company, renterEmail, ame
 <table>
   <tr><td>Agreement ID</td><td>${he(rental.id)}</td></tr>
   <tr><td>Version</td><td>${rental.agreementVersion}${amendment ? " (replaces the earlier agreement for this rental)" : ""}</td></tr>
+  <tr><td>Terms</td><td>${AGREEMENT_TERMS_VERSION}</td></tr>
   <tr><td>Date Signed</td><td>${he(signedAtStr)}</td></tr>
   <tr><td>Equipment Type</td><td>${he(trailer ? formatTypeLabel(trailer.type) : "Trailer")}</td></tr>
   ${trailer?.unitNumber ? `<tr><td>Unit Number</td><td>${he(trailer.unitNumber)}</td></tr>` : ""}

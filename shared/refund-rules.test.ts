@@ -6,10 +6,10 @@ import { adjustmentStatus, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, 
 
 const rental = (over: Partial<Rental> = {}) => ({
   status: "active", depositPaid: true, depositAmount: 139000, firstPaymentAmount: 303000,
-  pickupConfirmedAt: null, returnConfirmedAt: null, startDate: null, trailerSwappedAt: null, ...over,
+  pickupConfirmedAt: null, returnConfirmedAt: null, startDate: null, pickedUpAt: null, ...over,
 }) as Rental;
 const day = new Date("2026-12-22T12:00:00Z");
-const pickedUp = { pickupConfirmedAt: day, startDate: day };
+const pickedUp = { pickupConfirmedAt: day, pickedUpAt: day, startDate: day };
 const returned = rental({ ...pickedUp, status: "completed", returnConfirmedAt: day });
 
 test("only a refund within the deposit, after the rental is over, is the deposit", () => {
@@ -26,7 +26,7 @@ test("a full refund before pickup makes the rental unpaid, and nothing else does
   assert.equal(unpaidByRefund(rental(), charge, 303000), true);
   assert.equal(unpaidByRefund(rental(), charge, 302999), false, "partial");
   assert.equal(unpaidByRefund(rental({ ...pickedUp, status: "active_in_use" }), charge, 303000), false, "picked up");
-  assert.equal(unpaidByRefund(rental({ status: "active", startDate: day, trailerSwappedAt: day }), charge, 303000), false, "swapped after a pickup");
+  assert.equal(unpaidByRefund(rental({ status: "active", startDate: day, pickedUpAt: day }), charge, 303000), false, "swapped after a pickup");
   assert.equal(unpaidByRefund(rental({ status: "cancelled" }), charge, 303000), false, "already closed");
   assert.equal(unpaidByRefund(rental({ status: "pending_payment", depositPaid: false }), charge, 303000), false, "done before");
 });
@@ -36,6 +36,7 @@ test("what is due back is everything before pickup and the deposit after", () =>
   assert.equal(refundDue(returned), 139000);
   assert.equal(refundDue(rental({ status: "cancelled", reserveFeeAmount: 10000 })), 293000, "the reserve fee is kept");
   assert.equal(refundDue({ ...returned, reserveFeeAmount: 10000 }), 139000);
+  assert.equal(refundDue(rental({ status: "cancelled", firstPaymentAmount: null })), null, "nobody recorded it; Stripe is asked");
 });
 
 test("failed refunds and open or won disputes did not return money", () => {

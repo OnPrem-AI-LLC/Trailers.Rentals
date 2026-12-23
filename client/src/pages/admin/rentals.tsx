@@ -8,6 +8,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronRight, Archive } from "lucide-react";
+import { yardClock } from "@shared/constants";
+import { reserveState } from "@shared/rental-rules";
 import type { Rental } from "@shared/schema";
 
 interface EnrichedRental extends Rental {
@@ -59,11 +61,11 @@ export default function AdminRentals() {
         <div className="shrink-0 max-sm:basis-[calc(100%-13rem)] sm:text-right">
           <p className="font-bold">${(r.monthlyRate / 100).toLocaleString()}<span className="text-sm font-medium text-muted-foreground">/mo</span></p>
           <p className={`text-[0.8125rem] font-semibold ${r.paymentOverdueSince ? "text-destructive" : r.depositPaid ? "text-success" : "text-muted-foreground"}`}>
-            {r.paymentOverdueSince ? "Payment overdue" : r.depositPaid ? "First payment paid" : "Not paid"}
+            {r.paymentOverdueSince ? "Payment overdue" : r.depositPaid ? "First payment paid" : reserveState(r) === "held" ? `Reserved until ${yardClock(r.reservedUntil!)}` : "Not paid"}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:ml-0 sm:w-48 sm:justify-end">
-          <RentalStatusBadge status={r.status} />
+          <RentalStatusBadge rental={r} />
           <ChevronRight className="h-4 w-4 text-primary" />
         </div>
       </Link>

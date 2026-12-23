@@ -4,7 +4,7 @@
 // and every change is logged with the unit numbers it touched so it can be
 // reversed by hand from the admin inventory page if needed.
 
-import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { adminNotes, auditLogs, rentalApplications, rentals, trailers, trailerPhotos, users } from "@shared/schema";
 import { storage } from "./storage";
@@ -311,6 +311,32 @@ async function agreementsSent() {
   return { marked };
 }
 
+// ── 2026-12-23: the paid 30 days start at the pickup ───────────────────────
+//
+// Rentals from before keep their dates: start_date, the day they paid, is not
+// touched, and neither is their billing. This only writes down when they paid
+// and that the trailer has been picked up, which the refund rule asks. A rental
+// whose trailer was swapped lost its pickup time; it counts as picked up.
+
+async function periodStartsAtPickup() {
+  const paid = await db.update(rentals).set({ firstPaymentAt: rentals.startDate })
+    .where(and(eq(rentals.depositPaid, true), isNull(rentals.firstPaymentAt), isNotNull(rentals.startDate))).returning({ id: rentals.id });
+  const scanned = db.select({ id: auditLogs.entityId }).from(auditLogs).where(and(eq(auditLogs.entityType, "rental"), eq(auditLogs.actionType, "pickup_confirmed")));
+  const pickedUp = await db.update(rentals)
+    .set({ pickedUpAt: sql`coalesce(${rentals.pickupConfirmedAt}, ${rentals.startDate}, ${rentals.pickupDate}, ${rentals.createdAt})` })
+    .where(and(isNull(rentals.pickedUpAt), or(
+      isNotNull(rentals.pickupConfirmedAt),
+      isNotNull(rentals.returnConfirmedAt),
+      inArray(rentals.status, ["active_in_use", "completed"]),
+      and(isNotNull(rentals.trailerSwappedAt), isNotNull(rentals.startDate)),
+      inArray(rentals.id, scanned),
+    ))).returning({ id: rentals.id });
+  // Paid, never picked up: these keep counting from the payment.
+  const waiting = await db.select({ id: rentals.id }).from(rentals)
+    .where(and(eq(rentals.status, "active"), eq(rentals.depositPaid, true), isNull(rentals.pickedUpAt), isNotNull(rentals.startDate)));
+  return { paid: paid.length, pickedUp: pickedUp.length, keepPaymentDate: waiting.map((r) => r.id) };
+}
+
 const FIXES: DataFix[] = [
   { key: "datafix:2026-11-04-reprice-and-unlist", run: repriceAndUnlist },
   { key: "datafix:2026-11-04-listing-copy", run: listingCopy },
@@ -322,6 +348,7 @@ const FIXES: DataFix[] = [
   { key: "datafix:2026-12-22-erase-admin-tokens", run: eraseAdminTokens },
   { key: "datafix:2026-12-22-shared-notes", run: sharedNotes },
   { key: "datafix:2026-12-22-agreements-sent", run: agreementsSent },
+  { key: "datafix:2026-12-23-period-starts-at-pickup", run: periodStartsAtPickup },
 ];
 
 async function applyOnce(fix: DataFix): Promise<void> {

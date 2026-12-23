@@ -2,8 +2,7 @@
  * The reserve fee: a renter who has signed holds the trailer for a short time
  * and pays the rest of the first payment within it. The open rental already
  * keeps the trailer off the site; this records the fee and until when it holds.
- * When the time is up nothing happens by itself: the rental is on the admin's
- * list, and the renter can still pay until an admin cancels it.
+ * What happens when the time is up is in rental-service.ts (lapseIfDue).
  */
 
 import { and, eq, inArray, isNull } from "drizzle-orm";
@@ -29,10 +28,13 @@ export async function recordReserveFee(rentalId: string, intentId: string, by: {
   const intent = await findIntent(stripe, intentId);
   if (!intent || intent.status !== "succeeded" || !isReserveFeeFor(intent, rentalId) || isRefunded(intent)) return null;
 
-  const now = new Date();
+  const charge = intent.latest_charge;
+  let paidAt = charge && typeof charge !== "string" ? new Date(charge.created * 1000) : new Date();
+  // Stripe could not tell us for longer than the hold lasts: it starts now, or it would be over unused.
+  if (reservedUntilFrom(paidAt) <= new Date()) paidAt = new Date();
   const [reserved] = await db.update(rentals).set({
-    reserveFeeAmount: intent.amount_received, reservePaidAt: now, reservedUntil: reservedUntilFrom(now), reserveIntentId: intent.id,
-  }).where(and(eq(rentals.id, rentalId), inArray(rentals.status, OPEN), eq(rentals.depositPaid, false), isNull(rentals.reserveFeeAmount))).returning();
+    reserveFeeAmount: intent.amount_received, reservePaidAt: paidAt, reservedUntil: reservedUntilFrom(paidAt), reserveIntentId: intent.id,
+  }).where(and(eq(rentals.id, rentalId), inArray(rentals.status, OPEN), eq(rentals.depositPaid, false), isNull(rentals.reservePaidAt))).returning();
   if (!reserved) {
     const rental = await storage.getRental(rentalId);
     if (rental?.reserveIntentId === intent.id && rental.reserveFeeAmount != null) return rental;
@@ -40,7 +42,7 @@ export async function recordReserveFee(rentalId: string, intentId: string, by: {
       rentalId,
       actionType: "unexpected_payment_received",
       title: "reserve fee needs a refund",
-      message: `A reserve fee of ${formatCents(intent.amount_received)} was received for a rental that ${!rental ? "no longer exists" : rental.depositPaid ? "is already paid" : rental.reserveFeeAmount != null ? "is already reserved" : `is ${rental.status.replace(/_/g, " ")}`}. The rental was not changed. Refund Stripe payment ${intent.id}, or contact the renter.`,
+      message: `A reserve fee of ${formatCents(intent.amount_received)} was received for a rental that ${!rental ? "no longer exists" : rental.depositPaid ? "is already paid" : rental.reservePaidAt ? "was already reserved" : `is ${rental.status.replace(/_/g, " ")}`}. The rental was not changed. Refund Stripe payment ${intent.id}, or contact the renter.`,
       dedupeKey: intent.id,
       metadata: { paymentIntentId: intent.id },
       ...by,

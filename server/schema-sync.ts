@@ -49,6 +49,12 @@ const STATEMENTS = [
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_paid_at timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserved_until timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_intent_id text",
+  // 2026-12-23: the hold behind it runs out, the first pickup, and a renter's request to cancel before it.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_reminder_sent_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_lapsed_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS picked_up_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS cancel_requested_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS cancel_request_note text",
   // 2026-12-23: an unpaid invoice, refunds and disputes, and Stripe events handled once.
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS payment_overdue_since timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS overdue_invoice_id text",

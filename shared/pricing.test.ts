@@ -1,7 +1,7 @@
 // npx tsx --test shared/pricing.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RESERVE_FEE_CENTS, agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentDueCents, firstPaymentLines, firstPaymentTerms, reservedUntilFrom } from "./pricing";
+import { RESERVE_FEE_CENTS, RESERVE_HOLD_HOURS, RESERVE_RULE, refundRule, agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentDueCents, firstPaymentLines, firstPaymentTerms, reservedUntilFrom } from "./pricing";
 import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, noticeEndsAt, renewalTerms, subscriptionTrialEnd } from "./renewal";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -49,10 +49,9 @@ test("API subscriptions start 30 days after the pickup, or now once that has pas
   assert.equal(subscriptionTrialEnd(null), null);
 });
 
-test("the agreement counts the 30 days from pickup and refunds everything before it", () => {
+test("the agreement counts the 30 days from pickup and says so in every place", () => {
   assert.match(firstPaymentTerms(noPlan), /starts 30 days after pickup/);
-  assert.match(firstPaymentTerms(noPlan), /cancels before pickup, the first payment is refunded in full/);
-  assert.match(renewalTerms(179000), /first 30 days from pickup/);
+  assert.match(renewalTerms(179000), /first 30 days, counted from the day you pick up the trailer\. Monthly billing starts 30 days after pickup\. It renews automatically/);
   assert.equal(noticeEndsAt("2026-12-22T15:00:00Z").toISOString(), "2027-01-21T15:00:00.000Z");
 });
 
@@ -88,8 +87,11 @@ test("the reserve fee is $100, holds two days and comes off the first payment wi
   assert.equal(firstPaymentDueCents(withPlan), 303000);
   assert.equal(firstPaymentDueCents(reserved), 293000);
   assert.deepEqual(firstPaymentBreakdown(reserved), firstPaymentBreakdown(withPlan));
-  assert.match(firstPaymentDescription(reserved, "Unit 1"), /- Reserve fee already paid \$100 = \$2,930$/);
+  assert.match(firstPaymentDescription(reserved, "Unit 1"), /, less reserve fee paid -\$100 = \$2,930$/);
   assert.deepEqual(agreementPaymentRows({ ...reserved, depositPaid: false }).slice(-2).map((r) => r.value), ["-$100", "$2,930"]);
-  assert.match(firstPaymentTerms(withPlan), /reserve the equipment for 2 days by paying a reserve fee of \$100, which is applied to the first payment and is not refunded if Lessee cancels/);
+  assert.equal(RESERVE_HOLD_HOURS, 48);
+  assert.match(RESERVE_RULE, /either pay in full or reserve the trailer for 2 days for \$100.*within 48 hours.*not refunded/);
+  assert.match(refundRule(reserved), /everything you paid is refunded except the \$100 reserve fee/);
+  assert.match(refundRule(withPlan), /everything you paid is refunded: first month's rent, deposit and any Service Plan/);
   assert.equal(reservedUntilFrom(new Date("2026-12-22T15:00:00Z")).toISOString(), "2026-12-24T15:00:00.000Z");
 });

@@ -15,7 +15,8 @@ import { HEAD_ONLY_PAGES, HOME, LANDING_LIST, MARKET, SERVICE_AREA, SERVICES_TIT
 import type { Landing, PageHead } from "@shared/seo";
 import { GUIDE_LIST, guideForPath } from "@shared/guides";
 import type { Guide } from "@shared/guides";
-import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, formatCents, listedRates, ratesPhrase, renterPays, servicePlanSummary, servicePlanWork } from "@shared/pricing";
+import { FIRST_PAYMENT_RULE, REFUND_RULE, RESERVE_RULE, LIST_PRICE_CENTS, SERVICE_PLAN, REEFER_UNIT, REEFER_UNIT_NOTE, RATE_INCLUDES, formatCents, listedRates, ratesPhrase, renterPays, servicePlanSummary, servicePlanWork } from "@shared/pricing";
+import { FIRST_PERIOD_RULE } from "@shared/renewal";
 import {
   formatTrailerAlt,
   formatTrailerName,
@@ -625,7 +626,9 @@ export function buildLlmsTxt(trailers: PublicTrailer[]): string {
 - Monthly rate: ${range}, flat, listed per unit below. The rate includes unlimited miles and, on refrigerated units, reefer engine hours
 - Mileage fees: none
 - Reefer engine hours: included in the monthly rate (an hourly rate would be shown on the unit if one were ever set)
-- ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; monthly billing starts 30 days after pickup
+- ${FIRST_PAYMENT_RULE} It is paid online after you are approved and sign the agreement; due before pickup. ${FIRST_PERIOD_RULE}
+- ${RESERVE_RULE}
+- ${REFUND_RULE}
 - Optional ${SERVICE_PLAN.name}: ${formatCents(SERVICE_PLAN.monthlyCents)}/month, chosen on the application and billed with the rent. ${servicePlanSummary()} ${SERVICE_PLAN.scope}
 - What the renter still pays: ${renterPays()}
 - Term: month to month, 30 days' notice to end. No fleet minimum

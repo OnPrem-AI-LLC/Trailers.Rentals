@@ -4,9 +4,10 @@
  * so they cannot disagree.
  */
 
-import { COMPANY, PHONE_HREF, YARD } from "./constants";
+import { COMPANY, PHONE_HREF, YARD, yardClock } from "./constants";
 import { docList, missingDocs } from "./documents";
-import { isClosed, isLive, needsNewSignature, owesFirstPayment } from "./rental-rules";
+import { awaitingPickup, beforePickup, isClosed, isLive, needsNewSignature, owesFirstPayment } from "./rental-rules";
+import { FIRST_PERIOD_DAYS } from "./renewal";
 import type { Rental } from "./schema";
 
 export const RENTER_STEPS = ["Application", "Documents", "Agreement", "First payment", "Pickup"] as const;
@@ -41,6 +42,10 @@ export type ProgressRental = Pick<Rental, "id" | "applicationId" | "status" | "d
   subscriptionEndsAt?: When | null;
   paymentOverdueSince?: When | null;
   reservedUntil?: When | null;
+  reserveLapsedAt?: When | null;
+  pickedUpAt?: When | null;
+  pickupConfirmedAt?: When | null;
+  cancelRequestedAt?: When | null;
 };
 
 export interface RenterState {
@@ -79,14 +84,14 @@ function pickupAction(): NextAction {
   return PHONE_HREF ? { label: "Call the yard to set pickup", to: PHONE_HREF, or: email } : email;
 }
 
-function reservedText(until: Date, now = new Date()): string {
-  const when = until.toLocaleString("en-US", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: COMPANY.timeZone, timeZoneName: "short" });
-  return until > now
-    ? `Your trailer is reserved until ${when}. Pay the rest of your first payment by then to activate the rental.`
-    : `Your reservation ended on ${when}. Pay the rest of your first payment now if you still want the trailer. We may rent it to somebody else.`;
+function reservedText(until: When): string {
+  return `Your trailer is reserved until ${yardClock(until)}. Pay the rest of your first payment by then, or the rental is cancelled and the reserve fee is not refunded.`;
 }
 
 export function rentalStage(rental: ProgressRental): Stage {
+  if (rental.cancelRequestedAt && beforePickup(rental as Rental)) {
+    return { step: null, text: "You asked us to cancel this rental. We will cancel it and confirm by email.", action: null };
+  }
   if (needsNewSignature(rental as Rental)) {
     return { step: null, text: "The terms of your rental changed. Your rental carries on while you sign the updated agreement.", action: { label: "Sign the updated agreement", to: `/agreement/${rental.id}` } };
   }
@@ -94,16 +99,24 @@ export function rentalStage(rental: ProgressRental): Stage {
     case "pending_agreement":
       return { step: 3, text: "Your rental agreement is ready. Read it, sign it and choose a pickup time.", action: { label: "Sign your agreement", to: `/agreement/${rental.id}` } };
     case "pending_payment":
-      if (rental.reservedUntil) return { step: 4, text: reservedText(new Date(rental.reservedUntil)), action: { label: "Pay the rest", to: `/dashboard/payment/${rental.id}` } };
+      if (rental.reservedUntil) return { step: 4, text: reservedText(rental.reservedUntil), action: { label: "Pay the rest", to: `/dashboard/payment/${rental.id}` } };
       return { step: 4, text: "Your agreement is signed. Your first payment activates the rental and is due before pickup.", action: { label: "Make your first payment", to: `/dashboard/payment/${rental.id}` } };
     case "active":
+      if (awaitingPickup(rental as Rental)) {
+        return { step: 5, text: `Your first payment is in and your trailer is waiting for pickup. Your ${FIRST_PERIOD_DAYS} days start the day you pick it up. Confirm your pickup time with us. Our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`, action: pickupAction() };
+      }
       return { step: 5, text: `Your rental is active. Confirm your pickup time with us. Our yard: ${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`, action: pickupAction() };
     case "active_in_use":
       return { step: null, text: "Your rental is active and you have the trailer.", action: null };
     case "completed":
       return { step: null, text: "This rental is completed.", action: null };
     default:
-      return { step: null, text: "This rental was cancelled.", action: null };
+      return {
+        step: null, action: null,
+        text: rental.reserveLapsedAt && rental.reservedUntil
+          ? `Your reservation ended on ${yardClock(rental.reservedUntil)} before the rest of the first payment was made, so this rental was cancelled and the trailer was released. The reserve fee is not refunded.`
+          : "This rental was cancelled.",
+      };
   }
 }
 
