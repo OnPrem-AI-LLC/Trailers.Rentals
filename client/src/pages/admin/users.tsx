@@ -148,7 +148,7 @@ export default function AdminUsersPage() {
                 <FormField control={form.control} name="email" render={({ field }) => (
                   <FormItem>
                     <FormLabel>Email</FormLabel>
-                    <FormControl><Input {...field} type="email" placeholder="jane@deluxelogistics.com" /></FormControl>
+                    <FormControl><Input {...field} type="email" placeholder="jane@example.com" /></FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />

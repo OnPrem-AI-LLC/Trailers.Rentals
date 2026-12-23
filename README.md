@@ -82,4 +82,5 @@ One-time production data fixes ship as code in `server/data-fixes.ts`. Each runs
 ## Environment
 
 See `.env.example`. Production requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` to seed the first admin;
-there is no default account.
+there is no default account. `EMAIL_FROM` sets the sending address (verify its domain in Resend first),
+`EMAIL_REPLY_TO` where replies go, and `ADMIN_NOTIFY_EMAIL` who receives applications and alerts.

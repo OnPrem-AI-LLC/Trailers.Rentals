@@ -7,8 +7,15 @@ import { CANCELLATION_POLICY, RENEWAL_TERMS_VERSION, formatMonthly, renewalTerms
 import { SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, type PricedRental } from "@shared/pricing";
 import { makeUnsubscribeToken } from "./unsubscribe";
 
-const FROM = "noreply@getonprem.com";
-const ADMIN_EMAIL = process.env.ADMIN_NOTIFY_EMAIL || process.env.ADMIN_EMAIL || "admin@deluxelogistics.com";
+// EMAIL_FROM's domain must be verified in Resend first: Resend refuses to send
+// from any other. "Name <address>" works too.
+const FROM = process.env.EMAIL_FROM?.trim() || "noreply@getonprem.com";
+// Unset: replies go to FROM. Many of these emails ask the renter to reply, so
+// set this to a mailbox somebody reads.
+const REPLY_TO = process.env.EMAIL_REPLY_TO?.trim() || undefined;
+// These alerts carry applicants' phone, DOT and CDL numbers, so the last
+// fallback must be a mailbox the business controls. deluxelogistics.com is not.
+const ADMIN_EMAIL = process.env.ADMIN_NOTIFY_EMAIL?.trim() || process.env.ADMIN_EMAIL?.trim() || COMPANY.email;
 
 function isConfigured(): boolean {
   return !!process.env.RESEND_API_KEY;
@@ -76,6 +83,9 @@ interface MailPayload {
 
 const MAX_EMAIL_RETRIES = 3;
 const RETRY_DELAYS = [1000, 3000, 8000]; // ms: 1s, 3s, 8s
+// Anything else Resend refuses (an unverified domain, a bad address) is
+// refused again on every retry.
+const RETRYABLE_ERRORS = ["rate_limit_exceeded", "application_error", "internal_server_error"];
 
 async function sendTracked(
   msg: MailPayload,
@@ -91,19 +101,26 @@ async function sendTracked(
     return;
   }
 
+  const replyTo = msg.replyTo ?? REPLY_TO;
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_EMAIL_RETRIES; attempt++) {
     try {
       const resend = getResend();
-      await resend.emails.send({
+      // The SDK reports a refused send in `error`; it does not throw.
+      const { error } = await resend.emails.send({
         from: msg.from,
         to: Array.isArray(msg.to) ? msg.to : [msg.to],
         subject: msg.subject,
         html: msg.html,
         ...(msg.text ? { text: msg.text } : {}),
-        ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
+        ...(replyTo ? { replyTo } : {}),
         ...(msg.headers ? { headers: msg.headers } : {}),
       });
+      if (error) {
+        lastErr = new Error(`Resend: ${error.message}`);
+        if (!RETRYABLE_ERRORS.includes(error.name)) break;
+        throw lastErr;
+      }
       logEmail({ recipient: to, sender, subject, template: opts.template, entityType: opts.entityType, entityId: opts.entityId, status: "sent" });
       return; // success
     } catch (err: unknown) {
