@@ -192,7 +192,7 @@ export default function EditRentalDialog({ rental, onClose }: { rental: Rental; 
 
               {!rental.depositPaid && rateValid && (
                 <div className="border border-input bg-background p-3">
-                  <FirstPaymentLines rental={newPrice} totalLabel="First payment" />
+                  <FirstPaymentLines rental={{ ...newPrice, reserveFeeAmount: rental.reserveFeeAmount }} totalLabel="First payment" />
                 </div>
               )}
 

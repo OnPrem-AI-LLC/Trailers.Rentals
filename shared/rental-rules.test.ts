@@ -5,7 +5,7 @@ import type { Rental } from "./schema";
 import { agreementPaymentRows, agreementPaymentTerms, firstPaymentTerms, monthlyTotalCents } from "./pricing";
 import { rentalReasons } from "./rental-queue";
 import {
-  canBeSigned, doubleBookings, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
+  canBeSigned, canReserve, doubleBookings, monthlyRevenueCents, owesFirstPayment, hasPendingPrice, holdReason, isListable, neverPickedUp, raisesPrice, rateNeedsReason, renterMayOpen, returnScan,
   termsEffect, termsToSign, trailerIsOut,
 } from "./rental-rules";
 
@@ -17,7 +17,7 @@ function rental(over: Partial<Rental>): Rental {
     status: "pending_agreement", createdAt: daysFromNow(-3), agreementSentAt: null, agreementSignedAt: null, agreementResignRequestedAt: null,
     startDate: null, endDate: null, pickupConfirmedAt: null, returnConfirmedAt: null, cancelledAt: null,
     returnReportedAt: null, noticeGivenAt: null, subscriptionCancelRequestedAt: null, cancelWhenBillingEnds: false, firstPaymentAt: null,
-    trailerSwappedAt: null, paymentOverdueSince: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
+    trailerSwappedAt: null, paymentOverdueSince: null, reserveFeeAmount: null, reservedUntil: null, pendingMonthlyRate: null, pendingServicePlanMonthly: null,
     depositPaid: false, depositSettledAt: null, stripeSubscriptionId: null, subscriptionEndsAt: null,
     ...over,
   } as Rental;
@@ -181,4 +181,18 @@ test("a rental activated without its first payment can still pay it, is on the l
     { status: "active", depositPaid: false, monthlyRate: 139000, servicePlanMonthly: 0 },
     { status: "completed", depositPaid: true, monthlyRate: 139000, servicePlanMonthly: 0 },
   ]), 164000);
+});
+
+test("a trailer can be reserved once, between signing and paying", () => {
+  assert.equal(canReserve(rental({ status: "pending_payment" })), true);
+  assert.equal(canReserve(rental({ status: "pending_payment", reserveFeeAmount: 10000 })), false);
+  assert.equal(canReserve(rental({ status: "pending_agreement" })), false);
+  assert.equal(canReserve(active({ depositPaid: false })), false);
+});
+
+test("a reserved rental is on the list only once its days have run out", () => {
+  const r = (until: Date) => rental({ status: "pending_payment", reserveFeeAmount: 10000, reservedUntil: until });
+  assert.deepEqual(reasons(r(daysFromNow(1))), []);
+  assert.deepEqual(reasons(r(daysFromNow(-1))), ["reserve_ended"]);
+  assert.deepEqual(reasons(rental({ status: "pending_payment" })), ["unpaid"]);
 });

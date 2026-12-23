@@ -29,7 +29,7 @@ import RenterProgressCard, { NextActionButton } from "@/components/renter-progre
 import type { Rental, Document, Company, AdminNote } from "@shared/schema";
 import { COMPANY, PHONE_HREF } from "@shared/constants";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, checkoutTrial, noticeEndsAt } from "@shared/renewal";
-import { LATE_FEE_RULE, SERVICE_PLAN, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
+import { LATE_FEE_RULE, SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents, servicePlanCents } from "@shared/pricing";
 import { canBeSigned, hasPendingPrice, isLive, needsNewSignature, neverPickedUp, owesFirstPayment, termsToSign, trailerIsOut } from "@shared/rental-rules";
 import { DOC_ACCEPT, DOC_LABELS, DOC_MAX_BYTES, docLabel, docList, missingDocs, REQUIRED_DOCS } from "@shared/documents";
 import { DOCUMENTS_ANCHOR, applicationStage, rentalAnchor, rentalOf, rentalStage, renterProgress, type RenterProgress, type RenterState } from "@shared/renter-progress";
@@ -637,7 +637,7 @@ function EndRental({ rental }: { rental: DashboardRental }) {
           <AlertDialogTitle>{early ? "Cancel this rental?" : "End this rental?"}</AlertDialogTitle>
           <AlertDialogDescription>
             {early
-              ? `You have not picked up the trailer. We will cancel the rental${rental.depositPaid ? " and refund your first payment in full" : ""}, and confirm it by email.`
+              ? `You have not picked up the trailer. We will cancel the rental${!rental.depositPaid ? "" : rental.reserveFeeAmount ? ` and refund your first payment, except the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : " and refund your first payment in full"}, and confirm it by email.`
               : `Your agreement asks for ${CANCELLATION_NOTICE_DAYS} days' notice, which starts now. Return the trailer by the end of it. Rent for those days is still owed, and your rental stays open until the yard confirms the trailer is back.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -677,8 +677,10 @@ export default function Dashboard() {
         (async () => {
           try {
             const res = await apiRequest("POST", "/api/stripe/payment-succeeded", { rentalId, paymentIntentId: intentId });
-            const { success } = (await res.json()) as { success: boolean };
-            toast(success
+            const { success, reserved } = (await res.json()) as { success: boolean; reserved?: boolean };
+            toast(success && reserved
+              ? { title: "Trailer reserved", description: "We received your reserve fee. Your rental below shows how long it is held." }
+              : success
               ? { title: "Payment received", description: "We received your first payment. Your rental is now active." }
               : { title: "Payment received, rental not active", description: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund.", variant: "destructive" });
           } catch (err) {
@@ -922,6 +924,12 @@ export default function Dashboard() {
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                       </div>
                       {rental.paymentOverdueSince && <PaymentOverdue rental={rental} />}
+                      {rental.status === "pending_payment" && rental.reservedUntil && (
+                        <Notice tone={new Date(rental.reservedUntil) > new Date() ? "info" : "warning"} className="mb-4" title={new Date(rental.reservedUntil) > new Date() ? "Trailer reserved" : "Reservation ended"}>
+                          {rentalStage(rental).text}{" "}
+                          {formatCents(firstPaymentDueCents(rental))} is left to pay. Your reserve fee of {formatCents(rental.reserveFeeAmount ?? 0)} has been taken off.
+                        </Notice>
+                      )}
                       {rental.returnReportedAt && !rental.returnConfirmedAt && (isLive(rental) || trailerIsOut(rental)) && (
                         <Notice tone="info" className="mb-4">
                           You reported the trailer back on {new Date(rental.returnReportedAt).toLocaleDateString()}. Your rental stays open until the yard confirms it.
@@ -936,7 +944,7 @@ export default function Dashboard() {
                         )}
                         {owesFirstPayment(rental) && progress.action?.to !== `/dashboard/payment/${rental.id}` && (
                           <Button variant="outline" onClick={() => startDepositPayment(rental.id)}>
-                            Make First Payment
+                            {rental.reservedUntil ? "Pay the Rest" : "Make First Payment"}
                           </Button>
                         )}
                         {rental.hasEngineHours && (rental.status === "active" || rental.status === "active_in_use") && (

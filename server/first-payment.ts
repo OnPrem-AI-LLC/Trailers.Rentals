@@ -5,7 +5,7 @@
 
 import type Stripe from "stripe";
 import type { Rental } from "@shared/schema";
-import { firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, formatCents } from "@shared/pricing";
+import { RESERVE_FEE_CENTS, RESERVE_HOLD_DAYS, firstPaymentBreakdown, firstPaymentDescription, firstPaymentDueCents, formatCents, reserveCreditCents } from "@shared/pricing";
 
 const PAYABLE_STATUSES: Stripe.PaymentIntent.Status[] = ["requires_payment_method", "requires_confirmation", "requires_action"];
 
@@ -27,8 +27,12 @@ export function isFirstPaymentFor(intent: Stripe.PaymentIntent, rentalId: string
   return intent.metadata?.type === "deposit" && intent.metadata?.rentalId === rentalId;
 }
 
+export function isReserveFeeFor(intent: Stripe.PaymentIntent, rentalId: string): boolean {
+  return intent.metadata?.type === "reserve" && intent.metadata?.rentalId === rentalId;
+}
+
 /** The money went back in full, so the payment no longer counts. */
-function isRefunded(intent: Stripe.PaymentIntent): boolean {
+export function isRefunded(intent: Stripe.PaymentIntent): boolean {
   const charge = intent.latest_charge;
   return !!charge && typeof charge !== "string" && charge.refunded;
 }
@@ -41,6 +45,7 @@ function termsMetadata(rental: Rental): Record<string, string> {
     rentCents: String(b.rentCents),
     depositCents: String(b.depositCents),
     planCents: String(b.planCents),
+    creditCents: String(reserveCreditCents(rental)), // a reserve fee paid earlier, not in this payment
   };
 }
 
@@ -61,7 +66,7 @@ export function paymentProblem(rental: Rental, intent: Stripe.PaymentIntent): Pa
   if (charge && typeof charge !== "string" && charge.amount_refunded > 0) {
     return { kind: "partly_refunded", why: `was partly refunded: ${formatCents(charge.amount_refunded)} of ${formatCents(intent.amount_received)}` };
   }
-  const due = firstPaymentCents(rental);
+  const due = firstPaymentDueCents(rental);
   if (intent.amount_received < due) {
     return { kind: "wrong_amount", why: `is ${formatCents(intent.amount_received)}, less than the ${formatCents(due)} due` };
   }
@@ -130,6 +135,7 @@ export async function closeOpenFirstPayments(stripe: Stripe, rental: Rental): Pr
 /** What finalizeDepositPayment needs to know about a payment Stripe confirmed. */
 export function paymentFromIntent(intent: Stripe.PaymentIntent) {
   const deposit = Number(intent.metadata?.depositCents);
+  const credit = Number(intent.metadata?.creditCents) || 0;
   return {
     paymentIntentId: intent.id,
     stripeCustomerId: typeof intent.customer === "string" ? intent.customer : intent.customer?.id,
@@ -137,7 +143,7 @@ export function paymentFromIntent(intent: Stripe.PaymentIntent) {
     // An intent opened before the breakdown existed does not say how much of
     // it is refundable. That stays unknown; the signed agreement decides.
     depositAmount: Number.isInteger(deposit) && deposit > 0 ? deposit : null,
-    firstPaymentAmount: intent.amount_received,
+    firstPaymentAmount: intent.amount_received + credit,
   };
 }
 
@@ -145,32 +151,31 @@ export type OpenFirstPayment =
   | { state: "open"; intent: Stripe.PaymentIntent }
   | { state: "succeeded" | "processing"; intent: Stripe.PaymentIntent };
 
-/**
- * The intent the renter should pay: the rental's open one when it still
- * describes this rental exactly, otherwise a new one after the old one is
- * closed. A payment that already succeeded or is processing is returned as
- * such and never replaced, so a renter cannot be charged twice. One that was
- * refunded in full is replaced.
- */
-export async function openFirstPayment(
-  stripe: Stripe,
-  rental: Rental,
-  opts: { customerId: string; trailerName: string },
-): Promise<OpenFirstPayment> {
-  const amount = firstPaymentCents(rental);
-  const metadata: Record<string, string> = {
-    rentalId: rental.id,
-    type: "deposit", // the webhook recognises the first payment by this
-    companyId: rental.companyId,
-    ...termsMetadata(rental),
-  };
+interface IntentTerms {
+  customerId: string;
+  amount: number;
+  description: string;
+  metadata: Record<string, string>;
+  /** Save the card for the monthly subscription. */
+  saveCard: boolean;
+  /** Two quick requests get the same intent. Must name everything the parameters depend on. */
+  key: (string | number)[];
+}
 
-  const existing = await findIntent(stripe, rental.stripeDepositIntentId);
+/**
+ * The intent the renter should pay: the open one when it still describes this
+ * rental exactly, otherwise a new one after the old one is closed. A payment
+ * that already succeeded or is processing is returned as such and never
+ * replaced, so a renter cannot be charged twice. One that was refunded in full
+ * is replaced.
+ */
+async function openIntent(stripe: Stripe, currentId: string | null, t: IntentTerms): Promise<OpenFirstPayment> {
+  const existing = await findIntent(stripe, currentId);
   if (existing) {
     const current =
       PAYABLE_STATUSES.includes(existing.status) &&
-      existing.amount === amount &&
-      Object.entries(metadata).every(([k, v]) => existing.metadata?.[k] === v);
+      existing.amount === t.amount &&
+      Object.entries(t.metadata).every(([k, v]) => existing.metadata?.[k] === v);
     if (current) return { state: "open", intent: existing };
     const settled = await closeIntent(stripe, existing.id);
     if (settled) return { state: settled.status === "succeeded" ? "succeeded" : "processing", intent: settled };
@@ -178,24 +183,47 @@ export async function openFirstPayment(
 
   const create = (replaces: string) => stripe.paymentIntents.create(
     {
-      amount,
+      amount: t.amount,
       currency: "usd",
-      customer: opts.customerId,
-      description: firstPaymentDescription(rental, opts.trailerName),
-      metadata,
-      // Saved for the monthly subscription, which bills this card.
-      setup_future_usage: "off_session",
+      customer: t.customerId,
+      description: t.description,
+      metadata: t.metadata,
+      ...(t.saveCard ? { setup_future_usage: "off_session" as const } : {}),
       // Cards only, like the subscription: a bank debit can take days to clear.
       payment_method_types: ["card"],
     },
-    // Two quick requests get the same intent. The key names everything the
-    // parameters depend on, the agreement version (terms can change and change
-    // back) and the intent being replaced.
-    { idempotencyKey: ["first_payment", rental.id, `v${rental.agreementVersion}`, rental.trailerId, metadata.rentCents, metadata.planCents, opts.customerId, replaces].join("_") },
+    // The intent being replaced is part of the key: terms can change and change back.
+    { idempotencyKey: [...t.key, t.customerId, replaces].join("_") },
   );
   const intent = await create(existing?.id ?? "none");
   // For a repeated key Stripe replays its first answer, even for an intent
   // that was cancelled since.
   const now = await findIntent(stripe, intent.id);
   return { state: "open", intent: now?.status === "canceled" ? await create(intent.id) : intent };
+}
+
+/** The first payment, less a reserve fee already paid. */
+export function openFirstPayment(stripe: Stripe, rental: Rental, opts: { customerId: string; trailerName: string }): Promise<OpenFirstPayment> {
+  const terms = termsMetadata(rental);
+  return openIntent(stripe, rental.stripeDepositIntentId, {
+    customerId: opts.customerId,
+    amount: firstPaymentDueCents(rental),
+    description: firstPaymentDescription(rental, opts.trailerName),
+    // The webhook recognises the first payment by its type.
+    metadata: { rentalId: rental.id, type: "deposit", companyId: rental.companyId, ...terms },
+    saveCard: true,
+    key: ["first_payment", rental.id, `v${rental.agreementVersion}`, rental.trailerId, terms.rentCents, terms.planCents, terms.creditCents],
+  });
+}
+
+/** The reserve fee. The card is not kept: the renter has not agreed to monthly billing yet. */
+export function openReserveFee(stripe: Stripe, rental: Rental, opts: { customerId: string; trailerName: string }): Promise<OpenFirstPayment> {
+  return openIntent(stripe, rental.reserveIntentId, {
+    customerId: opts.customerId,
+    amount: RESERVE_FEE_CENTS,
+    description: `Reserve fee, ${opts.trailerName}: holds the trailer for ${RESERVE_HOLD_DAYS} days and is applied to the first payment`,
+    metadata: { rentalId: rental.id, type: "reserve", companyId: rental.companyId, trailerId: rental.trailerId },
+    saveCard: false,
+    key: ["reserve_fee", rental.id, rental.trailerId, RESERVE_FEE_CENTS],
+  });
 }

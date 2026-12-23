@@ -44,6 +44,11 @@ const STATEMENTS = [
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_monthly_rate integer",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS pending_service_plan_monthly integer",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS first_payment_at timestamp",
+  // 2026-12-23: the reserve fee.
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_fee_amount integer",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_paid_at timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserved_until timestamp",
+  "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS reserve_intent_id text",
   // 2026-12-23: an unpaid invoice, refunds and disputes, and Stripe events handled once.
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS payment_overdue_since timestamp",
   "ALTER TABLE rentals ADD COLUMN IF NOT EXISTS overdue_invoice_id text",

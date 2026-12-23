@@ -1,6 +1,6 @@
 import { getStripeClient } from './stripeClient';
 import { finalizeDepositPayment } from './deposit-service';
-import { isFirstPaymentFor, paymentFromIntent } from './first-payment';
+import { isFirstPaymentFor, isReserveFeeFor, paymentFromIntent } from './first-payment';
 import { storage } from './storage';
 import { sendMonthlyInvoiceEmail, trailerFields } from './email-service';
 import { attachSubscriptionToRental, consentAtFromMetadata, markSubscriptionEnded, scheduledEnd } from './subscription-service';
@@ -8,6 +8,7 @@ import { finishScheduledCancellation } from './rental-service';
 import { raiseActionRequired } from './action-required';
 import { clearIfSettled, renterOf, reportUnpaidInvoice } from './payment-overdue';
 import { recordDispute, recordRefunds } from './refunds';
+import { recordReserveFee } from './reservation';
 import { idOf, invoiceSubscriptionId, invoiceSubscriptionMetadata } from './stripe-invoice';
 import { COMPANY } from '@shared/constants';
 import { isClosed } from '@shared/rental-rules';
@@ -150,6 +151,10 @@ async function handleEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
     case 'payment_intent.succeeded': {
       const pi = event.data.object;
       const rentalId = pi.metadata?.rentalId;
+      if (rentalId && isReserveFeeFor(pi, rentalId)) {
+        await recordReserveFee(rentalId, pi.id);
+        return;
+      }
       if (!rentalId || !isFirstPaymentFor(pi, rentalId)) return;
       const result = await finalizeDepositPayment({ rentalId, ...paymentFromIntent(pi), triggeredBy: 'webhook' });
       console.log(`[webhook] first payment for rental ${rentalId}:`, result);

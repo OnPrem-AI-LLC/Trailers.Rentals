@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { FileText, ExternalLink, CheckCircle, CreditCard, Clock, Download, Phone, PlusCircle, XCircle, Send, Pencil, Archive, Trash2, QrCode, RotateCcw } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import type { Rental, RentalAdjustment, Trailer, Document, AuditLog, Company, EngineHourEntry, CheckinPhoto, EmailLog } from "@shared/schema";
-import { SERVICE_PLAN, firstPaymentCents, formatCents, monthlyTotalCents } from "@shared/pricing";
+import { SERVICE_PLAN, firstPaymentDueCents, formatCents, monthlyTotalCents } from "@shared/pricing";
 import { COMPANY } from "@shared/constants";
 import { noticeEndsAt } from "@shared/renewal";
 import { STATUS_MOVES, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp, noticeAt, termsToSign, trailerIsOut } from "@shared/rental-rules";
@@ -42,7 +42,7 @@ interface RentalDetailData {
   /** Never signed or paid, as far as the database knows; Stripe is asked on delete. */
   deletable: boolean;
   account: { state: "none" | "invited" | "active" | "deactivated"; inviteExpiresAt: string | null; userId: string | null };
-  stripeLinks: { customer: string | null; subscription: string | null; payment: string | null; overdueInvoice: string | null };
+  stripeLinks: { customer: string | null; subscription: string | null; payment: string | null; reserveFee: string | null; overdueInvoice: string | null };
   /** Refunds and disputes Stripe reported, newest first. */
   adjustments: (RentalAdjustment & { link: string | null })[];
 }
@@ -444,6 +444,12 @@ export default function AdminRentalDetail() {
                     {stripeLinks?.overdueInvoice && <> <a href={stripeLinks.overdueInvoice} target="_blank" rel="noreferrer" className="font-bold text-primary underline underline-offset-4">Open the invoice in Stripe</a></>}
                   </Notice>
                 )}
+                {rental.reservedUntil && !rental.depositPaid && !isClosed(rental) && (
+                  <Notice tone={new Date(rental.reservedUntil) > new Date() ? "info" : "warning"} className="mt-4" title={`${new Date(rental.reservedUntil) > new Date() ? "Reserved until" : "Reservation ended"} ${new Date(rental.reservedUntil).toLocaleString()}`}>
+                    The renter paid the {formatCents(rental.reserveFeeAmount ?? 0)} reserve fee; {formatCents(firstPaymentDueCents(rental))} is left to pay.
+                    {new Date(rental.reservedUntil) <= new Date() && " They can still pay. Cancel the rental to free the trailer; the fee is kept if the renter backed out."}
+                  </Notice>
+                )}
                 {adjustments.filter((a) => a.kind === "dispute" && disputeNeedsAnswer(a.status)).map((a) => (
                   <Notice key={a.id} tone="danger" className="mt-4" title={`The renter's bank disputes a payment of ${formatCents(a.amount)}`}>
                     Answer it in Stripe before its deadline, or it is lost.
@@ -472,7 +478,7 @@ export default function AdminRentalDetail() {
                   <Notice tone="warning" className="mt-4">
                     {`The renter gave notice on ${yardDate(noticeAt(rental)!)}. `}
                     {neverPickedUp(rental)
-                      ? "The trailer was not picked up: cancel the rental and refund the first payment in full."
+                      ? `The trailer was not picked up: cancel the rental and refund the first payment${rental.reserveFeeAmount ? `, except the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : " in full"}.`
                       : `It ends on ${yardDate(rental.subscriptionEndsAt ?? noticeEndsAt(noticeAt(rental)!))}. The rental stays open until you confirm the trailer is back.`}
                   </Notice>
                 )}
@@ -599,7 +605,7 @@ export default function AdminRentalDetail() {
                       <div className="space-y-2">
                         <p className="text-sm">
                           {neverPickedUp(rental)
-                            ? `The trailer was never picked up, so the whole first payment${rental.firstPaymentAmount != null ? ` of ${formatCents(rental.firstPaymentAmount)}` : ""} goes back. Refund it in Stripe`
+                            ? `The trailer was never picked up, so the whole first payment${due != null ? ` of ${formatCents(due)}` : ""} goes back${rental.reserveFeeAmount ? `, without the reserve fee of ${formatCents(rental.reserveFeeAmount)}` : ""}. Refund it in Stripe`
                             : "The deposit is still to be settled. Refund it in Stripe"}{stripeLinks?.payment ? " (link under Payment Controls)" : ""}, then record here what was done, including anything kept for damage. A refund of the full amount is recorded by itself.
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -1003,7 +1009,7 @@ export default function AdminRentalDetail() {
                   {pendingStatus === "active" && rental.status === "pending_payment" && !rental.depositPaid && (
                     <div className="space-y-2 border border-l-8 border-warning bg-warning-soft p-3">
                       <p className="text-sm">
-                        The first payment of {formatCents(firstPaymentCents(rental))} has not been received. If the renter paid by check or wire, use
+                        The first payment of {formatCents(firstPaymentDueCents(rental))} has not been received. If the renter paid by check or wire, use
                         "Record offline payment" below instead. The renter can still pay it from their dashboard; monthly billing starts only once it is recorded.
                       </p>
                       <Textarea
@@ -1064,7 +1070,7 @@ export default function AdminRentalDetail() {
                       ) : (
                         <div className={`space-y-2 ${INSET}`}>
                           <p className="text-sm">
-                            Confirms you received the full {formatCents(firstPaymentCents(rental))} outside Stripe. The renter's card payment page is closed, and they start monthly billing from their dashboard.
+                            Confirms you received the {formatCents(firstPaymentDueCents(rental))} outside Stripe. The renter's card payment page is closed, and they start monthly billing from their dashboard.
                           </p>
                           <Input aria-label="Payment method" placeholder="Method (check, wire, cash)" maxLength={60}
                             value={offline.method} onChange={(e) => setOffline((o) => ({ ...o, method: e.target.value }))} />
@@ -1135,6 +1141,14 @@ export default function AdminRentalDetail() {
                               </a>
                             )}
                           </div>
+                        </div>
+                      )}
+                      {stripeLinks?.reserveFee && (
+                        <div>
+                          <div className={CAPTION}>Reserve Fee</div>
+                          <a href={stripeLinks.reserveFee} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline underline-offset-4 md:min-h-0">
+                            {formatCents(rental.reserveFeeAmount ?? 0)} paid <ExternalLink className="h-4 w-4" />
+                          </a>
                         </div>
                       )}
                       {invoiceData?.nextBillingDate && (

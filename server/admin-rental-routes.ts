@@ -4,7 +4,7 @@ import type { Express, Request, Response } from "express";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import type { Rental, User } from "@shared/schema";
-import { firstPaymentCents, formatCents } from "@shared/pricing";
+import { firstPaymentDueCents, formatCents } from "@shared/pricing";
 import { NO_PENDING_PRICE, STATUS_MOVES, trailerIsOut } from "@shared/rental-rules";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { requireAdmin } from "./auth";
@@ -113,6 +113,7 @@ export function registerAdminRentalRoutes(app: Express): void {
         customer: link("customers", rental.stripeCustomerId),
         subscription: link("subscriptions", rental.stripeSubscriptionId),
         payment: link("payments", rental.stripeDepositIntentId),
+        reserveFee: link("payments", rental.reserveFeeAmount != null ? rental.reserveIntentId : null),
         overdueInvoice: link("invoices", rental.overdueInvoiceId),
       },
     });
@@ -205,8 +206,8 @@ export function registerAdminRentalRoutes(app: Express): void {
     if (unpaid) {
       await logAuditEvent({
         req, userId: actor.userId, actionType: "rental_activated_without_deposit", entityType: "rental", entityId: rental.id,
-        description: `Admin activated the rental before its first payment of ${formatCents(firstPaymentCents(rental))} was received. Reason: ${activationReason}`,
-        metadata: { activationReason, amountOutstanding: firstPaymentCents(rental) },
+        description: `Admin activated the rental before its first payment of ${formatCents(firstPaymentDueCents(rental))} was received. Reason: ${activationReason}`,
+        metadata: { activationReason, amountOutstanding: firstPaymentDueCents(rental) },
         isAdminEntry: true,
       });
     }

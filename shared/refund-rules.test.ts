@@ -34,6 +34,8 @@ test("a full refund before pickup makes the rental unpaid, and nothing else does
 test("what is due back is everything before pickup and the deposit after", () => {
   assert.equal(refundDue(rental({ status: "cancelled" })), 303000);
   assert.equal(refundDue(returned), 139000);
+  assert.equal(refundDue(rental({ status: "cancelled", reserveFeeAmount: 10000 })), 293000, "the reserve fee is kept");
+  assert.equal(refundDue({ ...returned, reserveFeeAmount: 10000 }), 139000);
 });
 
 test("failed refunds and open or won disputes did not return money", () => {

@@ -47,7 +47,7 @@ export function presentRental(rental: Rental): Rental {
  * the return, never close the rental. The cancellation reason is an internal note.
  */
 export function presentRentalToRenter(rental: Rental): Rental {
-  return { ...presentRental(rental), pickupToken: null, returnToken: null, stripeDepositIntentId: null, cancelReason: null, archivedAt: null };
+  return { ...presentRental(rental), pickupToken: null, returnToken: null, stripeDepositIntentId: null, reserveIntentId: null, cancelReason: null, archivedAt: null };
 }
 
 /**

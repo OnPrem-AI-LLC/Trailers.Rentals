@@ -13,12 +13,13 @@ import {
   adminNotes, checkinPhotos, documents, engineHourEntries, rentalApplications, rentals, trailers,
   type InsertDocument, type Rental, type RentalApplication, type Trailer,
 } from "@shared/schema";
-import { SERVICE_PLAN, firstPaymentCents, formatCents } from "@shared/pricing";
+import { SERVICE_PLAN, firstPaymentDueCents, formatCents } from "@shared/pricing";
 import {
   CLOSED_STATUSES, DELETABLE_APPLICATION_STATUSES, NO_PENDING_PRICE, canBeSigned, hasPendingPrice, isClosed, isLive, needsNewSignature, neverPickedUp,
   noticeAt, raisesPrice, rateNeedsReason, returnScan, termsEffect, termsToSign, trailerIsOut,
   type TermsEffect,
 } from "@shared/rental-rules";
+import { refundDue } from "@shared/refund-rules";
 import { noticeEndsAt, subscriptionTrialEnd } from "@shared/renewal";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { raiseActionRequired } from "./action-required";
@@ -30,6 +31,7 @@ import {
 } from "./email-service";
 import { closeOpenFirstPayments, listFirstPayments } from "./first-payment";
 import { flagDepositRefund, stopBilling, stopBillingOnClose, type Actor } from "./rental-closeout";
+import { closeReservePage } from "./reservation";
 import { isCurrent, storage, type UpdateRental } from "./storage";
 import { getUncachableStripeClient } from "./stripeClient";
 import {
@@ -220,6 +222,7 @@ export async function sendAgreement(
       companyName: company.name,
       monthlyRate: rental.monthlyRate,
       servicePlanMonthly: rental.servicePlanMonthly,
+      reserveFeeAmount: rental.reserveFeeAmount,
       updated: opts.updated ?? rental.agreementVersion > 1,
     });
   }
@@ -233,8 +236,8 @@ export async function sendPaymentLink(rental: Rental, actor: Actor): Promise<voi
     throw new RefusedError(409, "This rental is not waiting for its first payment.");
   }
   const { company, letter } = await recipientOf(rental);
-  await sendPaymentLinkEmail({ ...letter, monthlyRate: rental.monthlyRate, servicePlanMonthly: rental.servicePlanMonthly });
-  await log(rental, actor, "payment_link_sent", `Link to the first payment of ${formatCents(firstPaymentCents(rental))} sent to ${company.email}`);
+  await sendPaymentLinkEmail({ ...letter, monthlyRate: rental.monthlyRate, servicePlanMonthly: rental.servicePlanMonthly, reserveFeeAmount: rental.reserveFeeAmount });
+  await log(rental, actor, "payment_link_sent", `Link to the first payment of ${formatCents(firstPaymentDueCents(rental))} sent to ${company.email}`);
 }
 
 /** For an email that follows a change already made: say whether it went out, never fail the change. */
@@ -536,7 +539,10 @@ async function requireNoPayment(rental: Rental): Promise<void> {
     console.error(`[rental] could not close payments for ${rental.id}:`, err);
     throw new RefusedError(502, "Stripe could not close the renter's open payment, so the rental was not changed. Try again.");
   }
-  if (!settled) return;
+  if (!settled) return closeReservePage(rental).catch((err) => {
+    console.error(`[rental] could not close the reserve page of ${rental.id}:`, err);
+    throw new RefusedError(502, "Stripe could not close the renter's open payment, so the rental was not changed. Try again.");
+  });
   throw new RefusedError(409, settled.status === "succeeded"
     ? "The renter has already paid in Stripe. Use \"Check Stripe for payment\" to record it, or refund it in Stripe, and then try again."
     : "The renter's payment is processing in Stripe. Wait for it to finish and try again.");
@@ -649,7 +655,8 @@ export async function cancelRental(id: string, opts: { reason: string; archive?:
       billingStopped: stopped || (isLive(rental) && !!rental.subscriptionEndsAt),
       trailerOut: out,
       deposit: rental.depositPaid ? { amount: rental.depositAmount } : null,
-      fullRefund: rental.depositPaid && neverPickedUp(rental) ? { amount: rental.firstPaymentAmount } : null,
+      fullRefund: rental.depositPaid && neverPickedUp(rental) ? { amount: refundDue(rental) } : null,
+      reserveFee: cancelled.reserveFeeAmount,
     });
   });
   return { rental: cancelled, emailSent };

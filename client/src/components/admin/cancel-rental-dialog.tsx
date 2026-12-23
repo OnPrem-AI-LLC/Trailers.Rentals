@@ -11,6 +11,7 @@ import { apiRequest, serverMessage } from "@/lib/queryClient";
 import type { Rental } from "@shared/schema";
 import { COMPANY } from "@shared/constants";
 import { formatCents } from "@shared/pricing";
+import { refundDue } from "@shared/refund-rules";
 import { isLive, neverPickedUp, trailerIsOut } from "@shared/rental-rules";
 
 type When = "now" | "period_end";
@@ -52,8 +53,9 @@ export default function CancelRentalDialog({ rental, onClose }: { rental: Rental
         ...(rental.status === "pending_payment" ? ["The renter's payment page stops working."] : []),
         ...(rental.stripeSubscriptionId ? ["Monthly billing stops at once. The current month is not refunded."] : []),
         ...(isLive(rental) ? [out ? "The renter still has the trailer. It stays marked as rented until its return is confirmed." : "The trailer becomes available again."] : []),
-        ...(rental.depositPaid && neverPickedUp(rental) ? [`The trailer was not picked up, so the whole first payment${rental.firstPaymentAmount != null ? ` of ${formatCents(rental.firstPaymentAmount)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`]
+        ...(rental.depositPaid && neverPickedUp(rental) ? [`The trailer was not picked up, so the whole first payment${refundDue(rental) != null ? ` of ${formatCents(refundDue(rental)!)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`]
           : rental.depositPaid ? [`The security deposit${rental.depositAmount != null ? ` of ${formatCents(rental.depositAmount)}` : ""} is flagged for you to refund in Stripe. Nothing is refunded automatically.`] : []),
+        ...(rental.reserveFeeAmount && neverPickedUp(rental) ? [`The reserve fee of ${formatCents(rental.reserveFeeAmount)} is kept when the renter cancels. If you are the one cancelling, refund it in Stripe as well.`] : []),
         unheard ? "The renter was never sent this agreement, so they get no email." : "The renter is emailed.",
       ]
     : [

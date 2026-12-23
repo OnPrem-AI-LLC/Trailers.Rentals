@@ -166,6 +166,11 @@ export const rentals = pgTable("rentals", {
   cancelWhenBillingEnds: boolean("cancel_when_billing_ends").notNull().default(false), // an admin chose to cancel at the end of the paid period
   depositSettledAt: timestamp("deposit_settled_at"), // an admin recorded what happened to the deposit after the rental closed
   archivedAt: timestamp("archived_at"), // hidden from the admin list; nothing is removed
+  // The optional reserve fee (RESERVE_FEE_CENTS in shared/pricing.ts), paid before the first payment and taken off it.
+  reserveFeeAmount: integer("reserve_fee_amount"), // cents paid; null until it is
+  reservePaidAt: timestamp("reserve_paid_at"),
+  reservedUntil: timestamp("reserved_until"),
+  reserveIntentId: text("reserve_intent_id"), // its Stripe payment, open or paid
   // An invoice Stripe could not collect (server/payment-overdue.ts). Cleared when it is paid or voided.
   paymentOverdueSince: timestamp("payment_overdue_since"),
   overdueInvoiceId: text("overdue_invoice_id"),

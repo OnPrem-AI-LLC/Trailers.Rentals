@@ -5,7 +5,7 @@ import { emailLogs, users, marketingSuppressions, type Trailer } from "@shared/s
 import { COMPANY, YARD } from "@shared/constants";
 import { docLabel, docList, missingDocs } from "@shared/documents";
 import { CANCELLATION_NOTICE_DAYS, CANCELLATION_POLICY, FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION, renewalSummary, renewalTerms } from "@shared/renewal";
-import { LATE_FEE_RULE, REFUND_RULE, SERVICE_PLAN, firstPaymentCents, firstPaymentLines, formatCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
+import { LATE_FEE_RULE, REFUND_RULE, RESERVE_CREDIT_LABEL, RESERVE_RULE, SERVICE_PLAN, firstPaymentDueCents, firstPaymentLines, formatCents, reserveCreditCents, servicePlanSummary, type PricedRental } from "@shared/pricing";
 import { formatUnitLabel } from "@shared/trailer-format";
 import { renderLetter, type Block, type Letter, type Row } from "./email-letter";
 import { makeUnsubscribeToken } from "./unsubscribe";
@@ -233,8 +233,12 @@ function rentRows(r: PricedRental & Pick<TrailerFields, "trailerType">): (Row | 
 
 const firstPaymentRows = (r: PricedRental, totalLabel: string): Row[] => [
   ...firstPaymentLines(r).map((l): Row => [l.label, formatCents(l.cents)]),
-  [totalLabel, formatCents(firstPaymentCents(r))],
+  ...(reserveCreditCents(r) > 0 ? [[RESERVE_CREDIT_LABEL, `-${formatCents(reserveCreditCents(r))}`] as Row] : []),
+  [totalLabel, formatCents(firstPaymentDueCents(r))],
 ];
+
+/** What comes back, and the reserve option while it is still open. */
+const beforePaying = (r: PricedRental): Block[] => [{ small: REFUND_RULE }, ...(r.reserveFeeAmount == null ? [{ small: RESERVE_RULE }] : [])];
 
 const DEPOSIT_HANDLED = "Your security deposit is handled as described in your rental agreement.";
 const YARD_LINE = `${YARD.fullAddress}, ${YARD.landmark}. Yard hours: ${COMPANY.hours}.`;
@@ -496,7 +500,7 @@ export async function sendAgreementRequestEmail(data: AgreementRequestData): Pro
       { rows: [["Company", data.companyName], ...trailerRows(data), ...rentRows(data), ["Mileage", "Unlimited, no mileage fees"]] },
       "After signing, your first payment activates the rental:",
       { rows: firstPaymentRows(data, "Total due before pickup") },
-      { small: REFUND_RULE },
+      ...beforePaying(data),
       { heading: "What to have ready:", list: ["Your full legal name for the signature", `Your preferred pickup date and time at our yard: ${YARD_LINE}`] },
     ],
     button: { label: "Review and Sign Agreement", url: signUrl(data.rentalId) },
@@ -525,7 +529,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
     [amendment ? "Pickup" : "Requested pickup", data.pickupDate && yardTime(data.pickupDate)],
   ] };
 
-  const total = formatCents(firstPaymentCents(data));
+  const total = formatCents(firstPaymentDueCents(data));
   await Promise.allSettled([
     sendToRenter(recipients(data.renterEmail, data.alsoTo), "Your Deluxe Logistics rental agreement is signed", {
       title: "Rental Agreement Signed",
@@ -538,7 +542,7 @@ export async function sendAgreementSignedEmails(data: AgreementData): Promise<vo
           : [
               { strong: "Next step: make your first payment online to activate your rental." },
               { rows: firstPaymentRows(data, "Total due before pickup") },
-              { small: REFUND_RULE },
+              ...beforePaying(data),
             ]),
       ],
       button: amendment
@@ -596,10 +600,38 @@ export async function sendPaymentLinkEmail(data: RentalEmail & TrailerFields & P
     blocks: [
       `Your agreement for the ${data.trailerName} is signed. Your first payment activates the rental and is due before pickup.`,
       { rows: firstPaymentRows(data, "Total due before pickup") },
-      { small: REFUND_RULE },
+      ...beforePaying(data),
     ],
     button: { label: "Make Your First Payment", url: paymentUrl(data.rentalId) },
   }, rentalMeta("payment_link", data));
+}
+
+/** The reserve fee is in. */
+export async function sendReservedEmails(data: RentalEmail & TrailerFields & PricedRental & { companyName: string; reservedUntil: Date }): Promise<void> {
+  const fee = formatCents(data.reserveFeeAmount ?? 0);
+  const until = yardTime(data.reservedUntil);
+  await Promise.allSettled([
+    sendToRenter(data.renterEmail, `Your trailer is reserved until ${until}`, {
+      title: "Your Trailer Is Reserved",
+      accent: "#22c55e",
+      name: data.renterName,
+      blocks: [
+        `We received your reserve fee of ${fee}. The ${data.trailerName} is held for you until ${until}.`,
+        { strong: "Pay the rest of your first payment by then to activate the rental." },
+        { rows: firstPaymentRows(data, "Left to pay") },
+        { small: `The ${fee} is part of your first payment. It is not refunded if you cancel. ${REFUND_RULE.replace("your first payment is refunded in full", "the rest of your first payment is refunded in full")}` },
+      ],
+      button: { label: "Pay the Rest", url: paymentUrl(data.rentalId) },
+    }, rentalMeta("trailer_reserved", data)),
+    sendLetter(ADMIN_EMAIL, `[Reserved] ${data.companyName}: ${data.trailerName} until ${until}`, {
+      title: "Trailer Reserved",
+      blocks: [
+        `The renter paid the ${fee} reserve fee. If the rest is not paid by ${until}, the rental appears under "Waiting on you", and cancelling it frees the trailer.`,
+        { rows: [["Company", data.companyName], ...trailerRows(data), ...firstPaymentRows(data, "Left to pay")] },
+      ],
+      button: { label: "View Rental", url: adminRentalUrl(data.rentalId) },
+    }, rentalMeta("admin_trailer_reserved", data)),
+  ]);
 }
 
 export async function sendDepositReceivedAdminEmail(data: TrailerFields & PricedRental & {
@@ -867,6 +899,8 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
   deposit: { amount: number | null } | null;
   /** Set when the trailer was never picked up: everything paid goes back. */
   fullRefund: { amount: number | null } | null;
+  /** Cents of a reserve fee the renter paid. */
+  reserveFee: number | null;
 }): Promise<void> {
   const deposit = data.deposit && (data.deposit.amount != null ? `your security deposit of ${formatCents(data.deposit.amount)}` : "your security deposit");
   await sendToRenter(data.renterEmail, "Your Deluxe Logistics rental has been cancelled", {
@@ -877,8 +911,10 @@ export async function sendRentalCancelledEmail(data: RentalEmail & TrailerFields
       data.billingStopped && "Monthly billing has stopped. You will not be charged again for this rental's monthly rent.",
       data.trailerOut && `Please return the trailer to our yard: ${YARD_LINE}`,
       data.fullRefund
-        ? `You had not picked up the trailer, so we will refund your first payment${data.fullRefund.amount != null ? ` of ${formatCents(data.fullRefund.amount)}` : ""} in full.`
+        ? `You had not picked up the trailer, so we will refund ${data.reserveFee ? "the rest of your first payment, " : "your first payment"}${data.fullRefund.amount != null ? `${data.reserveFee ? "" : " of "}${formatCents(data.fullRefund.amount)}` : ""}${data.reserveFee ? "" : " in full"}.`
         : deposit && `We will handle ${deposit} as described in your rental agreement${data.trailerOut ? ", once the trailer is back and inspected" : ""}. Rent already paid is not refundable.`,
+      // Which of the two it was, the site cannot know.
+      !!data.reserveFee && !data.trailerOut && (!data.deposit || !!data.fullRefund) && `The reserve fee of ${formatCents(data.reserveFee)} is not refunded when a renter cancels. If we cancelled the rental, we will refund it too.`,
     ],
   }, rentalMeta("rental_cancelled", data));
 }

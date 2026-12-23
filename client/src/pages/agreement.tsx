@@ -14,7 +14,7 @@ import { CheckCircle, FileText, Loader2, AlertTriangle, PenLine, Type, Trash2, A
 import type { Rental, Company } from "@shared/schema";
 import { agreementClauses } from "@shared/agreement";
 import { COMPANY, YARD } from "@shared/constants";
-import { REFUND_RULE, SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
+import { REFUND_RULE, RESERVE_RULE, SERVICE_PLAN, firstPaymentBreakdown, formatCents, monthlyTotalCents, servicePlanCents, servicePlanSummary } from "@shared/pricing";
 import { formatTypeLabel, formatUnitLabel } from "@shared/trailer-format";
 import { canBeSigned, hasPendingPrice, isClosed, needsNewSignature, termsToSign } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
@@ -357,7 +357,7 @@ export default function AgreementPage() {
         </p>
         {awaitingPayment && (
           <div className="mx-auto mt-6 max-w-md border-t border-brass pt-5 text-left">
-            <p className="mb-3">Your first payment activates the rental. {REFUND_RULE}</p>
+            <p className="mb-3">Your first payment activates the rental. {REFUND_RULE}{rental.reserveFeeAmount == null ? ` ${RESERVE_RULE}` : ""}</p>
             <FirstPaymentLines rental={rental} totalLabel="Total due before pickup" />
           </div>
         )}

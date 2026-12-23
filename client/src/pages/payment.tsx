@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useParams, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, serverMessage } from "@/lib/queryClient";
 import { ShieldCheck, Lock, CheckCircle, AlertTriangle } from "lucide-react";
@@ -16,24 +17,26 @@ import {
   useElements,
 } from "@stripe/react-stripe-js";
 import { FIRST_PERIOD_DAYS, RENEWAL_TERMS_VERSION } from "@shared/renewal";
-import { REFUND_RULE, firstPaymentCents, formatCents, type PricedRental } from "@shared/pricing";
-import { owesFirstPayment } from "@shared/rental-rules";
+import { REFUND_RULE, RESERVE_FEE_CENTS, RESERVE_HOLD_DAYS, firstPaymentDueCents, formatCents, type PricedRental } from "@shared/pricing";
+import { canReserve, owesFirstPayment } from "@shared/rental-rules";
 import FirstPaymentLines from "@/components/first-payment-lines";
 import RenewalTerms from "@/components/renewal-terms";
 import UnitHeading from "@/components/unit-heading";
-import { BackLink, Notice, PageTitle, Panel } from "@/components/brand";
+import { BackLink, Notice, PageTitle, Panel, RateLine } from "@/components/brand";
 import { PageShell } from "@/components/brand/page-shell";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-// What the server says the renter is paying. monthlyRate and
-// servicePlanMonthly are the figures `amount` was computed from.
+// What the server says the renter is paying. For the first payment, `priced`
+// holds the figures `amount` was computed from.
 interface IntentData {
   clientSecret: string;
   amount: number;
-  monthlyRate: number;
-  servicePlanMonthly: number;
+  priced: PricedRental | null;
 }
+
+/** The two ways to start: everything now, or the reserve fee and the rest within its days. */
+type Way = "full" | "reserve";
 
 // GET /api/rentals/:id/payment-status
 interface PaymentStatus {
@@ -43,6 +46,7 @@ interface PaymentStatus {
   depositPaid: boolean;
   monthlyRate: number;
   servicePlanMonthly: number;
+  reserveFeeAmount: number | null;
 }
 
 // The payment went through on an earlier visit; nothing is left to pay.
@@ -53,7 +57,7 @@ interface AlreadyPaid {
 
 const ACCEPTED_OUTCOMES = ["activated", "recorded", "already_paid"];
 
-type PaymentResult = "active" | "activating" | "processing" | "refund";
+type PaymentResult = "active" | "reserved" | "activating" | "processing" | "refund";
 
 // Stripe draws its fields in its own frame, which cannot read the site's CSS
 // variables or fonts, so the paper colours from index.css are repeated here.
@@ -86,35 +90,28 @@ const STRIPE_APPEARANCE: Appearance = {
 // (the server starts the subscription at pickup), so the
 // renewal terms and the consent checkbox come before the card fields and the
 // Pay button, at normal size and colour, and the button stays disabled until ticked.
-function RenewalConsentBox({
-  monthlyRate,
-  servicePlanMonthly = 0,
-  agreed,
-  onAgreedChange,
-}: {
-  monthlyRate: number;
-  servicePlanMonthly?: number;
-  agreed: boolean;
-  onAgreedChange: (agreed: boolean) => void;
-}) {
-  const checkboxId = "deposit-renewal-consent";
+function RenewalConsentBox({ rental, ...consent }: { rental: PricedRental } & ConsentProps) {
   return (
     <Panel title="Monthly billing" className="[&>*+*]:mt-3">
-      <RenewalTerms monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly}>
+      <RenewalTerms monthlyRate={rental.monthlyRate} servicePlanMonthly={rental.servicePlanMonthly ?? 0}>
         Today you pay the first payment above. Monthly billing starts {FIRST_PERIOD_DAYS} days after pickup.
       </RenewalTerms>
-      <div className="flex items-start gap-3">
-        <Checkbox
-          id={checkboxId}
-          checked={agreed}
-          onCheckedChange={v => onAgreedChange(v === true)}
-          className="mt-3"
-        />
-        <label htmlFor={checkboxId} className="flex min-h-11 cursor-pointer items-center font-bold leading-snug">
-          I agree to these automatic renewal terms
-        </label>
-      </div>
+      <ConsentTick id="deposit-renewal-consent" label="I agree to these automatic renewal terms" {...consent} />
     </Panel>
+  );
+}
+
+interface ConsentProps {
+  agreed: boolean;
+  onAgreedChange: (agreed: boolean) => void;
+}
+
+function ConsentTick({ id, label, agreed, onAgreedChange }: ConsentProps & { id: string; label: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <Checkbox id={id} checked={agreed} onCheckedChange={v => onAgreedChange(v === true)} className="mt-3" />
+      <label htmlFor={id} className="flex min-h-11 cursor-pointer items-center font-bold leading-snug">{label}</label>
+    </div>
   );
 }
 
@@ -123,9 +120,44 @@ function PaymentSummary({ rental, hoursIncluded }: { rental: PricedRental; hours
     <Panel title="First payment">
       <FirstPaymentLines rental={rental} totalLabel="Total due today" />
       <p className="mt-3 text-[0.9375rem] text-muted-foreground">
-        {REFUND_RULE} No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
+        {REFUND_RULE}{rental.reserveFeeAmount ? " The reserve fee you paid is not refunded if you cancel." : ""} No mileage fees.{hoursIncluded ? " Reefer engine hours are included." : ""}
       </p>
     </Panel>
+  );
+}
+
+function ReserveSummary({ rental, ...consent }: { rental: PricedRental } & ConsentProps) {
+  return (
+    <Panel title={`Reserve for ${RESERVE_HOLD_DAYS} days`} className="[&>*+*]:mt-3">
+      <dl className="text-base">
+        <RateLine label="Reserve fee, due today">{formatCents(RESERVE_FEE_CENTS)}</RateLine>
+        <RateLine label={`Rest of your first payment, due within ${RESERVE_HOLD_DAYS} days`}>{formatCents(firstPaymentDueCents({ ...rental, reserveFeeAmount: RESERVE_FEE_CENTS }))}</RateLine>
+      </dl>
+      <p>
+        We hold the trailer for you for {RESERVE_HOLD_DAYS} days from now. The fee is taken off your first payment. After the {RESERVE_HOLD_DAYS} days we may rent the trailer to somebody else.
+      </p>
+      <ConsentTick id="reserve-fee-consent" label={`I understand that the ${formatCents(RESERVE_FEE_CENTS)} is not refunded if I cancel`} {...consent} />
+    </Panel>
+  );
+}
+
+function ChooseWay({ rental, way, onChange, disabled }: { rental: PricedRental; way: Way; onChange: (way: Way) => void; disabled: boolean }) {
+  const options: { value: Way; title: string; text: string }[] = [
+    { value: "full", title: `Pay in full: ${formatCents(firstPaymentDueCents(rental))}`, text: "Your rental is active right away. Refunded in full if you cancel before pickup." },
+    { value: "reserve", title: `Reserve for ${RESERVE_HOLD_DAYS} days: ${formatCents(RESERVE_FEE_CENTS)}`, text: "Taken off your first payment. Not refunded if you cancel." },
+  ];
+  return (
+    <RadioGroup aria-label="How you want to start" value={way} onValueChange={v => onChange(v as Way)} disabled={disabled} className="mb-6 grid gap-3 sm:grid-cols-2">
+      {options.map(o => (
+        <label key={o.value} htmlFor={`way-${o.value}`} className={`flex cursor-pointer items-start gap-3 border-2 bg-card p-4 ${way === o.value ? "border-maroon" : "border-input"}`}>
+          <RadioGroupItem value={o.value} id={`way-${o.value}`} className="mt-1" />
+          <span>
+            <span className="lettering block text-2xl leading-tight text-heading">{o.title}</span>
+            <span className="text-[0.9375rem]">{o.text}</span>
+          </span>
+        </label>
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -158,43 +190,25 @@ function TrustLine() {
 
 // ── Pre-consent layout ──────────────────────────────────────────────────────
 
-// The PaymentIntent cannot be created until the renter has agreed to the
-// renewal terms, and Stripe's PaymentElement cannot mount without one, so
-// until then the same layout is shown with the card slot explained and the
-// Pay button disabled.
-function PreConsentForm({
-  hoursIncluded,
-  monthlyRate,
-  servicePlanMonthly,
-  agreed,
-  onAgreedChange,
-  preparing,
-}: {
-  hoursIncluded: boolean;
-  monthlyRate: number;
-  servicePlanMonthly: number;
-  agreed: boolean;
-  onAgreedChange: (agreed: boolean) => void;
-  preparing: boolean;
-}) {
-  const priced = { monthlyRate, servicePlanMonthly };
+// The PaymentIntent cannot be created until the renter has agreed to the terms
+// in `terms`, and Stripe's PaymentElement cannot mount without one, so until
+// then the same layout is shown with the card slot explained and the Pay button
+// disabled.
+function PreConsentForm({ terms, total, preparing }: { terms: ReactNode; total: number; preparing: boolean }) {
   return (
     <form onSubmit={e => e.preventDefault()} className="space-y-6">
-      <PaymentSummary rental={priced} hoursIncluded={hoursIncluded} />
-
-      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
-
+      {terms}
       <Panel title="Card details">
         {preparing ? (
           <Skeleton className="h-24" />
         ) : (
           <p className="text-[0.9375rem]">
-            Card details load after you agree to the automatic renewal terms above.
+            Card details load after you tick the box above.
           </p>
         )}
       </Panel>
 
-      <PayButton total={firstPaymentCents(priced)} disabled />
+      <PayButton total={total} disabled />
       <TrustLine />
     </form>
   );
@@ -202,19 +216,11 @@ function PreConsentForm({
 
 // ── Stripe checkout form ────────────────────────────────────────────────────
 
-function CheckoutForm({
-  rentalId,
-  hoursIncluded,
-  intentData,
-  agreed,
-  onAgreedChange,
-  onDone,
-}: {
+function CheckoutForm({ rentalId, terms, amount, agreed, onDone }: {
   rentalId: string;
-  hoursIncluded: boolean;
-  intentData: IntentData;
+  terms: ReactNode;
+  amount: number;
   agreed: boolean;
-  onAgreedChange: (agreed: boolean) => void;
   onDone: (result: PaymentResult) => void;
 }) {
   const stripe = useStripe();
@@ -248,8 +254,8 @@ function CheckoutForm({
           rentalId,
           paymentIntentId: paymentIntent.id,
         });
-        const { success } = await res.json() as { success: boolean };
-        onDone(success ? "active" : "refund");
+        const { success, reserved } = await res.json() as { success: boolean; reserved?: boolean };
+        onDone(!success ? "refund" : reserved ? "reserved" : "active");
       } catch {
         // Paid in Stripe, but our server could not be told; its webhook will be
         onDone("activating");
@@ -262,13 +268,9 @@ function CheckoutForm({
     }
   };
 
-  const { monthlyRate, servicePlanMonthly } = intentData;
-
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <PaymentSummary rental={intentData} hoursIncluded={hoursIncluded} />
-
-      <RenewalConsentBox monthlyRate={monthlyRate} servicePlanMonthly={servicePlanMonthly} agreed={agreed} onAgreedChange={onAgreedChange} />
+      {terms}
 
       {/* Stripe card element */}
       <Panel title="Card details">
@@ -284,7 +286,7 @@ function CheckoutForm({
       )}
 
       <PayButton
-        total={intentData.amount}
+        total={amount}
         disabled={isProcessing || !stripe || !elements || !agreed}
         processing={isProcessing}
       />
@@ -307,6 +309,7 @@ export default function PaymentPage() {
   // Consent to the automatic renewal terms. Lives here because it gates the
   // PaymentIntent request and is also the Pay button's enable condition.
   const [agreed, setAgreed] = useState(false);
+  const [way, setWay] = useState<Way>("full");
   // One create-deposit-intent request at a time: tick / untick / tick before
   // the first response would otherwise create a second PaymentIntent.
   const creatingIntent = useRef(false);
@@ -378,14 +381,12 @@ export default function PaymentPage() {
     creatingIntent.current = true;
     (async () => {
       try {
-        const res = await apiRequest("POST", "/api/stripe/create-deposit-intent", {
-          rentalId,
-          renewalConsent: true,
-          renewalTermsVersion: RENEWAL_TERMS_VERSION,
-        });
-        const data = await res.json() as IntentData | AlreadyPaid;
-        if ("alreadyPaid" in data) handleDone(ACCEPTED_OUTCOMES.includes(data.outcome) ? "active" : "refund");
-        else setIntentData(data);
+        const res = way === "reserve"
+          ? await apiRequest("POST", "/api/stripe/create-reserve-intent", { rentalId, feeConsent: true })
+          : await apiRequest("POST", "/api/stripe/create-deposit-intent", { rentalId, renewalConsent: true, renewalTermsVersion: RENEWAL_TERMS_VERSION });
+        const data = await res.json() as ({ clientSecret: string; amount: number } & Partial<PricedRental>) | AlreadyPaid;
+        if ("alreadyPaid" in data) handleDone(data.outcome === "reserved" ? "reserved" : ACCEPTED_OUTCOMES.includes(data.outcome) ? "active" : "refund");
+        else setIntentData({ clientSecret: data.clientSecret, amount: data.amount, priced: data.monthlyRate ? { ...data, monthlyRate: data.monthlyRate } : null });
       } catch (err) {
         // apiRequest throws on every non-2xx; the server's own message
         // ("Renewal terms changed; reload and review them", "Deposit already
@@ -395,7 +396,7 @@ export default function PaymentPage() {
         creatingIntent.current = false;
       }
     })();
-  }, [stripePromise, rentalId, user, rental, intentData, agreed]);
+  }, [stripePromise, rentalId, user, rental, intentData, agreed, way]);
 
   function handleDone(outcome: PaymentResult) {
     setResult(outcome);
@@ -407,7 +408,8 @@ export default function PaymentPage() {
 
   const RESULT_COPY: Record<PaymentResult, { title: string; body: string }> = {
     active: { title: "Payment received", body: "We received your first payment and your rental is now active. A confirmation email is on its way." },
-    activating: { title: "Payment received", body: "We received your first payment. Your rental will show as active shortly. Please do not pay again; contact us if it has not changed within an hour." },
+    reserved: { title: "Trailer reserved", body: `We received your reserve fee and hold the trailer for you for ${RESERVE_HOLD_DAYS} days. Pay the rest of your first payment from your dashboard by then. A confirmation email is on its way.` },
+    activating: { title: "Payment received", body: "We received your payment. Your rental will be updated shortly. Please do not pay again; contact us if it has not changed within an hour." },
     processing: { title: "Payment processing", body: "Your bank is still processing this payment. We will email you when it clears. Please do not pay again." },
     refund: { title: "Payment received, rental not active", body: "This rental can no longer take a payment. Our team has been alerted and will contact you about a refund." },
   };
@@ -420,8 +422,21 @@ export default function PaymentPage() {
     );
   }
 
-  const monthlyRate = rental?.monthlyRate ?? 0;
-  const servicePlanMonthly = rental?.servicePlanMonthly ?? 0;
+  const consent = { agreed, onAgreedChange: setAgreed };
+  const terms = rental && (way === "reserve"
+    ? <ReserveSummary rental={rental} {...consent} />
+    : (
+      <>
+        <PaymentSummary rental={intentData?.priced ?? rental} hoursIncluded={rental.engineHoursIncluded} />
+        <RenewalConsentBox rental={intentData?.priced ?? rental} {...consent} />
+      </>
+    ));
+  // Each way has its own terms to agree to and its own payment; the server closes the other one's page.
+  const choose = (next: Way) => {
+    setWay(next);
+    setAgreed(false);
+    setIntentData(null);
+  };
 
   return (
     <PageShell width="narrow">
@@ -477,32 +492,24 @@ export default function PaymentPage() {
               <Skeleton className="h-32" />
               <Skeleton className="h-12" />
             </div>
-          ) : !intentData ? (
-            <PreConsentForm
-              hoursIncluded={rental.engineHoursIncluded}
-              monthlyRate={monthlyRate}
-              servicePlanMonthly={servicePlanMonthly}
-              agreed={agreed}
-              onAgreedChange={setAgreed}
-              preparing={agreed}
-            />
           ) : (
-            <Elements
-              stripe={stripePromise}
-              options={{
-                clientSecret: intentData.clientSecret,
-                appearance: STRIPE_APPEARANCE,
-              }}
-            >
-              <CheckoutForm
-                rentalId={rentalId!}
-                hoursIncluded={rental.engineHoursIncluded}
-                intentData={intentData}
-                agreed={agreed}
-                onAgreedChange={setAgreed}
-                onDone={handleDone}
-              />
-            </Elements>
+            <>
+              {canReserve(rental) && <ChooseWay rental={rental} way={way} onChange={choose} disabled={agreed && !intentData} />}
+              {!intentData ? (
+                <PreConsentForm terms={terms} total={way === "reserve" ? RESERVE_FEE_CENTS : firstPaymentDueCents(rental)} preparing={agreed} />
+              ) : (
+                <Elements
+                  key={intentData.clientSecret}
+                  stripe={stripePromise}
+                  options={{
+                    clientSecret: intentData.clientSecret,
+                    appearance: STRIPE_APPEARANCE,
+                  }}
+                >
+                  <CheckoutForm rentalId={rentalId!} terms={terms} amount={intentData.amount} agreed={agreed} onDone={handleDone} />
+                </Elements>
+              )}
+            </>
           )}
         </>
       )}

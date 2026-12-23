@@ -5,7 +5,7 @@ import { noticeEndsAt } from "./renewal";
 import { isClosed, isLive, needsNewSignature, noticeAt, trailerIsOut } from "./rental-rules";
 
 export type RentalReason =
-  | "payment_overdue" | "active_unpaid" | "return_reported" | "notice" | "agreement_not_sent" | "unpaid" | "pickup" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
+  | "payment_overdue" | "active_unpaid" | "return_reported" | "notice" | "agreement_not_sent" | "unpaid" | "reserve_ended" | "pickup" | "ending" | "no_billing" | "resign" | "not_returned" | "deposit";
 
 export const ENDING_SOON_DAYS = 14;
 
@@ -27,7 +27,11 @@ export function rentalReasons(rental: Rental, now: Date): { reason: RentalReason
     return found;
   }
   if (rental.status === "pending_agreement" && !rental.agreementSentAt) found.push({ reason: "agreement_not_sent", date: rental.createdAt });
-  if (rental.status === "pending_payment" && !rental.depositPaid) found.push({ reason: "unpaid", date: rental.agreementSignedAt });
+  // Reserved: nothing to do until the reserved days have run out. Then it is paid, or an admin cancels it.
+  if (rental.status === "pending_payment" && !rental.depositPaid) {
+    if (!rental.reservedUntil) found.push({ reason: "unpaid", date: rental.agreementSignedAt });
+    else if (rental.reservedUntil <= now) found.push({ reason: "reserve_ended", date: rental.reservedUntil });
+  }
   if (!isLive(rental)) return found;
   if (!rental.depositPaid) found.push({ reason: "active_unpaid", date: rental.agreementSignedAt ?? rental.createdAt });
 

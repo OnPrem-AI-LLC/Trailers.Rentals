@@ -30,6 +30,10 @@ export function trailerIsOut(r: Pick<Rental, "status" | "pickupConfirmedAt" | "r
 /** The first payment can be made: due after signing, or still open on a rental an admin activated without it. */
 export const owesFirstPayment = (r: Pick<Rental, "status" | "depositPaid">) => !r.depositPaid && (r.status === "pending_payment" || isLive(r));
 
+/** The renter can hold the trailer with the reserve fee instead of paying in full: once, after signing. */
+export const canReserve = (r: Pick<Rental, "status" | "depositPaid" | "reserveFeeAmount">) =>
+  r.status === "pending_payment" && !r.depositPaid && r.reserveFeeAmount == null;
+
 /** What active rentals bring in each month. The deposit is never revenue, and a rental whose first payment is outstanding pays nothing yet. */
 export function monthlyRevenueCents(rentals: Pick<Rental, "status" | "depositPaid" | "monthlyRate" | "servicePlanMonthly">[]): number {
   return rentals.reduce((sum, r) => sum + (isLive(r) && r.depositPaid ? monthlyTotalCents(r) : 0), 0);

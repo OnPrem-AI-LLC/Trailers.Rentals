@@ -1,7 +1,7 @@
 // npx tsx --test shared/pricing.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentLines, firstPaymentTerms } from "./pricing";
+import { RESERVE_FEE_CENTS, agreementPaymentRows, firstPaymentBreakdown, firstPaymentCents, firstPaymentDescription, firstPaymentDueCents, firstPaymentLines, firstPaymentTerms, reservedUntilFrom } from "./pricing";
 import { checkoutTrial, firstRenewalAt, lastBilledMonthEnd, noticeEndsAt, renewalTerms, subscriptionTrialEnd } from "./renewal";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -80,4 +80,16 @@ test("a renewal inside the 30-day notice is billed to the end of its month, on S
   // Two renewals can fall within 30 days in February.
   assert.equal(end("2027-02-01T15:00:00.000Z", "2027-03-02T10:00:00.000Z", 1), "2027-04-01T15:00:00.000Z");
   assert.equal(end("2026-12-15T15:00:00.000Z", "2026-12-20T10:00:00.000Z"), "2027-01-15T15:00:00.000Z");
+});
+
+test("the reserve fee is $100, holds two days and comes off the first payment without changing its parts", () => {
+  const reserved = { ...withPlan, reserveFeeAmount: RESERVE_FEE_CENTS };
+  assert.equal(RESERVE_FEE_CENTS, 10000);
+  assert.equal(firstPaymentDueCents(withPlan), 303000);
+  assert.equal(firstPaymentDueCents(reserved), 293000);
+  assert.deepEqual(firstPaymentBreakdown(reserved), firstPaymentBreakdown(withPlan));
+  assert.match(firstPaymentDescription(reserved, "Unit 1"), /- Reserve fee already paid \$100 = \$2,930$/);
+  assert.deepEqual(agreementPaymentRows({ ...reserved, depositPaid: false }).slice(-2).map((r) => r.value), ["-$100", "$2,930"]);
+  assert.match(firstPaymentTerms(withPlan), /reserve the equipment for 2 days by paying a reserve fee of \$100, which is applied to the first payment and is not refunded if Lessee cancels/);
+  assert.equal(reservedUntilFrom(new Date("2026-12-22T15:00:00Z")).toISOString(), "2026-12-24T15:00:00.000Z");
 });

@@ -34,6 +34,7 @@ const RENTAL_GROUPS: { key: RentalReason; title: string }[] = [
   { key: "notice", title: "Renter gave notice" },
   { key: "agreement_not_sent", title: "Agreement not sent yet" },
   { key: "unpaid", title: "Signed, first payment not made" },
+  { key: "reserve_ended", title: "Reservation ended, first payment not made" },
   { key: "active_unpaid", title: "Active, first payment not made" },
   { key: "pickup", title: "Active, pickup not confirmed" },
   { key: "ending", title: "Rentals ending soon" },

@@ -4,7 +4,7 @@
 // ("how much does it cost to rent a reefer trailer"), because that is the
 // query a page has to match.
 import { YARD } from "./constants";
-import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, REFUND_RULE, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, renterPays, servicePlanWork } from "./pricing";
+import { FIRST_PAYMENT_RULE, LIST_PRICE_CENTS, REFUND_RULE, RESERVE_RULE, REEFER_UNIT, REEFER_UNIT_NOTE, SERVICE_PLAN, formatCents, renterPays, servicePlanWork } from "./pricing";
 import { BRAND, MARKET } from "./seo";
 
 export interface FaqEntry {
@@ -73,7 +73,7 @@ const ALL_FAQ: FaqEntry[] = [
   {
     id: "upfront",
     q: "What does a rental cost up front?",
-    a: `${FIRST_PAYMENT_RULE} You pay it online after you are approved and sign the agreement, and monthly billing starts 30 days after pickup. If you add the ${SERVICE_PLAN.name}, its first month is due at the same time. ${REFUND_RULE} Applying is free.`,
+    a: `${FIRST_PAYMENT_RULE} You pay it online after you are approved and sign the agreement, and monthly billing starts 30 days after pickup. If you add the ${SERVICE_PLAN.name}, its first month is due at the same time. ${REFUND_RULE} ${RESERVE_RULE} Applying is free.`,
   },
   {
     id: "apply",

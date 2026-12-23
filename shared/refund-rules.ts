@@ -4,12 +4,13 @@
 import type { Rental, RentalAdjustment } from "./schema";
 import { isLive, neverPickedUp, trailerIsOut } from "./rental-rules";
 
-export type RefundPart = "deposit" | "first_payment" | "monthly" | "other";
+export type RefundPart = "deposit" | "first_payment" | "monthly" | "reserve_fee" | "other";
 
 export const REFUND_PART_LABELS: Record<string, string> = {
   deposit: "Security deposit",
   first_payment: "First payment",
   monthly: "Monthly payment",
+  reserve_fee: "Reserve fee",
   other: "Other payment",
 };
 
@@ -31,9 +32,10 @@ export function unpaidByRefund(r: PickupState & Pick<Rental, "depositPaid">, cha
   return r.depositPaid && isLive(r) && neverPickedUp(r) && !trailerIsOut(r) && refunded >= charge.amount;
 }
 
-/** What has to go back when a paid rental closes: all of it before pickup, the deposit after. Null when it was not recorded. */
-export function refundDue(r: PickupState & Pick<Rental, "depositAmount" | "firstPaymentAmount">): number | null {
-  return neverPickedUp(r) ? r.firstPaymentAmount : r.depositAmount;
+/** What has to go back when a paid rental closes: all of it before pickup (less a reserve fee, which is kept), the deposit after. Null when it was not recorded. */
+export function refundDue(r: PickupState & Pick<Rental, "depositAmount" | "firstPaymentAmount" | "reserveFeeAmount">): number | null {
+  if (!neverPickedUp(r)) return r.depositAmount;
+  return r.firstPaymentAmount == null ? null : r.firstPaymentAmount - (r.reserveFeeAmount ?? 0);
 }
 
 const NOT_RETURNED = ["failed", "canceled"];

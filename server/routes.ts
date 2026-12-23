@@ -71,12 +71,13 @@ import {
 import { engineHoursIncluded, formatTypeLabel, formatUnitLabel, hasEngineHours } from "@shared/trailer-format";
 import { monthlyPriceItems } from "./billing";
 import { finalizeDepositPayment } from "./deposit-service";
-import { closeIntent, findIntent, isFirstPaymentFor, openFirstPayment, paymentFromIntent, paymentProblem } from "./first-payment";
+import { closeIntent, closeOpenFirstPayments, findIntent, isFirstPaymentFor, isReserveFeeFor, openFirstPayment, openReserveFee, paymentFromIntent, paymentProblem } from "./first-payment";
 import { accountState, registerAdminRentalRoutes } from "./admin-rental-routes";
 import { RefusedError, confirmReturn, pickupChange, recordNotice, recordSignature, reportReturn, startBillingAtPickup } from "./rental-service";
 import { clearIfSettled } from "./payment-overdue";
+import { closeReservePage, recordReserveFee } from "./reservation";
 import { signedAgreementHtml } from "./agreement-document";
-import { canBeSigned, isListable, isLive, monthlyRevenueCents, needsNewSignature, owesFirstPayment, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
+import { canBeSigned, canReserve, isListable, isLive, monthlyRevenueCents, needsNewSignature, owesFirstPayment, renterMayOpen, returnScan, termsToSign } from "@shared/rental-rules";
 import bcrypt from "bcrypt";
 import { randomBytes } from "crypto";
 import { z } from "zod";
@@ -90,6 +91,19 @@ const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 function getBaseUrl(req: Request): string {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
   return `${req.protocol}://${req.get("host")}`;
+}
+
+/** The Stripe customer that pays for this rental, made on its first card payment. */
+async function stripeCustomerOf(stripe: Stripe, rental: Rental, user: User): Promise<string> {
+  if (rental.stripeCustomerId) return rental.stripeCustomerId;
+  const company = await storage.getCompany(rental.companyId);
+  const customer = await stripe.customers.create({
+    email: user.username,
+    name: company?.name ?? `${user.firstName} ${user.lastName}`,
+    metadata: { rentalId: rental.id, companyId: rental.companyId, userId: user.id },
+  }, { idempotencyKey: `customer_rental_${rental.id}_${user.id}` });
+  await storage.updateRental(rental.id, { stripeCustomerId: customer.id });
+  return customer.id;
 }
 
 /** The notes a renter may see, without the fields that are only for admins. */
@@ -2196,6 +2210,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...trailerFields(trailer),
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: rental.servicePlanMonthly,
+        reserveFeeAmount: rental.reserveFeeAmount,
         signedAt,
         signedByName,
         pickupDate: pickupDate ?? undefined,
@@ -2528,7 +2543,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (renewalTermsVersion !== RENEWAL_TERMS_VERSION) {
         return res.status(400).json({ message: "Renewal terms changed; reload and review them" });
       }
-      const rental = await storage.getRental(rentalId);
+      let rental = await storage.getRental(rentalId);
       if (!rental) return res.status(404).json({ message: "Rental not found" });
 
       const user = await storage.getUser(req.session.userId!);
@@ -2558,20 +2573,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       if (!consented) return res.status(409).json({ message: CHANGED });
 
-      const company = await storage.getCompany(rental.companyId);
       const stripe = await getUncachableStripeClient();
-
-      let customerId = rental.stripeCustomerId;
-      if (!customerId) {
-        const customer = await stripe.customers.create({
-          email: user.username,
-          name: company?.name ?? `${user.firstName} ${user.lastName}`,
-          metadata: { rentalId, companyId: rental.companyId, userId: user.id },
-        }, { idempotencyKey: `customer_rental_${rentalId}_${user.id}` });
-        customerId = customer.id;
-        await storage.updateRental(rentalId, { stripeCustomerId: customerId });
-      }
-
+      // A reserve fee page open in another tab is closed; one just paid is counted.
+      await closeReservePage(rental);
+      rental = (await storage.getRental(rentalId)) ?? rental;
+      const customerId = await stripeCustomerOf(stripe, rental, user);
       const trailer = await storage.getTrailer(rental.trailerId);
       const trailerLabel = formatUnitLabel(trailer);
       const payment = await openFirstPayment(stripe, rental, { customerId, trailerName: trailerLabel });
@@ -2601,12 +2607,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
         amount: payment.intent.amount,
         monthlyRate: rental.monthlyRate,
         servicePlanMonthly: servicePlanCents(rental),
+        reserveFeeAmount: rental.reserveFeeAmount,
       });
     } catch (err: unknown) {
       // Surface the consent message itself so the payment page can show it
       if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });
       console.error("PaymentIntent error:", err);
       // Stripe's own text can name the key or the account; it stays in the log.
+      return res.status(500).json({ message: `The payment page could not be opened. Please try again, or write to ${COMPANY.email}.` });
+    }
+  });
+
+  // Open the reserve fee: holds the trailer for a short time instead of the
+  // whole first payment. No renewal consent: nothing recurring follows from it.
+  app.post("/api/stripe/create-reserve-intent", requireRenter, async (req: Request, res: Response) => {
+    try {
+      const { rentalId } = z.object({
+        rentalId: z.string(),
+        feeConsent: z.literal(true, { errorMap: () => ({ message: "Please agree to the reserve fee terms" }) }),
+      }).parse(req.body);
+      const rental = await storage.getRental(rentalId);
+      if (!rental) return res.status(404).json({ message: "Rental not found" });
+      const user = await storage.getUser(req.session.userId!);
+      if (!user || user.companyId !== rental.companyId) return res.status(403).json({ message: "Access denied" });
+      if (!canReserve(rental)) return res.status(409).json({ message: "This trailer cannot be reserved now. Your dashboard shows the next step." });
+
+      const stripe = await getUncachableStripeClient();
+      // One of the two is paid, not both.
+      if (await closeOpenFirstPayments(stripe, rental)) return res.status(409).json({ message: "Your first payment has already been made or is processing. Please do not pay again." });
+      const customerId = await stripeCustomerOf(stripe, rental, user);
+      const trailer = await storage.getTrailer(rental.trailerId);
+      const payment = await openReserveFee(stripe, rental, { customerId, trailerName: formatUnitLabel(trailer) });
+      if (payment.state === "processing") return res.status(409).json({ message: "Your payment is processing. We will email you when it clears. Please do not pay again." });
+      if (payment.state === "succeeded") {
+        const reserved = await recordReserveFee(rentalId, payment.intent.id, { userId: user.id, ipAddress: req.ip });
+        return res.json({ alreadyPaid: true, outcome: reserved ? "reserved" : "refund", reservedUntil: reserved?.reservedUntil ?? null });
+      }
+      if (!(await storage.updateRentalIfCurrent(rental, { reserveIntentId: payment.intent.id }))) {
+        await closeIntent(stripe, payment.intent.id);
+        return res.status(409).json({ message: "This rental was just changed. Go back to your dashboard to see the next step." });
+      }
+      return res.json({ clientSecret: payment.intent.client_secret, amount: payment.intent.amount });
+    } catch (err: unknown) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0]?.message ?? "Invalid input" });
+      console.error("Reserve fee error:", err);
       return res.status(500).json({ message: `The payment page could not be opened. Please try again, or write to ${COMPANY.email}.` });
     }
   });
@@ -2632,6 +2676,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
       if (intent.status !== "succeeded") {
         return res.status(400).json({ message: `Payment not yet completed (status: ${intent.status})` });
+      }
+      if (isReserveFeeFor(intent, rentalId)) {
+        const reserved = await recordReserveFee(rentalId, intent.id, { userId: user.id, ipAddress: req.ip });
+        return res.json({ success: !!reserved, reserved: true, reservedUntil: reserved?.reservedUntil ?? null });
       }
       if (!isFirstPaymentFor(intent, rentalId)) {
         return res.status(400).json({ message: "Payment intent does not match this rental" });
@@ -2894,6 +2942,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (offline) {
         // Null once the open card payment is closed, or if there was none.
+        await closeReservePage(rental);
         intent = rental.stripeDepositIntentId
           ? await closeIntent(await getUncachableStripeClient(), rental.stripeDepositIntentId)
           : null;
@@ -2961,6 +3010,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rentalId: rental.id,
         status: rental.status,
         depositPaid: rental.depositPaid,
+        reserveFeeAmount: rental.reserveFeeAmount,
+        reservedUntil: rental.reservedUntil,
         stripeCustomerId: rental.stripeCustomerId,
         stripeSubscriptionId: rental.stripeSubscriptionId,
         monthlyRate: rental.monthlyRate,

@@ -6,7 +6,7 @@
  */
 
 import type Stripe from "stripe";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { rentals, trailers, type Rental, type RentalAdjustment } from "@shared/schema";
 import { formatCents } from "@shared/pricing";
 import { REFUND_PART_LABELS, disputeIsOver, disputeNeedsAnswer, firstPaymentPart, returnedCents, unpaidByRefund, type RefundPart } from "@shared/refund-rules";
@@ -36,6 +36,7 @@ const isFirstPayment = (rental: Rental, charge: Stripe.Charge) => !!rental.strip
 async function partOf(stripe: Stripe, charge: Stripe.Charge): Promise<RefundPart> {
   const intentId = idOf(charge.payment_intent);
   if (!intentId || charge.metadata?.type === "deposit") return "other"; // a second first payment, sent back
+  if (charge.metadata?.type === "reserve") return "reserve_fee";
   try {
     const { data } = await stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent: intentId }, limit: 1, expand: ["data.invoice"] });
     const inv = data[0]?.invoice;
@@ -91,6 +92,7 @@ export async function recordRefunds(stripe: Stripe, chargeId: string): Promise<v
   const unpaid = first && unpaidByRefund(rental, charge, back);
   for (const row of rows) await announceRefund(rental, charge, row);
   if (unpaid) await setUnpaid(rental, charge, back);
+  else if (rental.reserveIntentId === idOf(charge.payment_intent) && back >= charge.amount) await setUnreserved(rental);
   else if (first) {
     if (!neverPickedUp(rental) && rental.depositAmount != null && back > rental.depositAmount) {
       await raiseActionRequired({
@@ -152,6 +154,18 @@ async function setUnpaid(rental: Rental, charge: Stripe.Charge, back: number): P
       after: { status: "pending_payment", depositPaid: false },
       chargeId: charge.id,
     },
+  });
+}
+
+/** The reserve fee went back before the first payment, so nothing comes off that any more. Later it changes nothing. */
+async function setUnreserved(rental: Rental): Promise<void> {
+  const [row] = await db.update(rentals).set({ reserveFeeAmount: null, reservePaidAt: null, reservedUntil: null })
+    .where(and(eq(rentals.id, rental.id), eq(rentals.depositPaid, false), eq(rentals.status, rental.status), isNotNull(rentals.reserveFeeAmount))).returning();
+  if (!row || isClosed(rental)) return;
+  await storage.createAuditLog({
+    userId: null, actionType: "reservation_ended", entityType: "rental", entityId: rental.id,
+    description: "The reserve fee was refunded in full. The trailer is no longer reserved by it and the whole first payment is due again",
+    metadata: JSON.stringify({ before: { reserveFeeAmount: rental.reserveFeeAmount, reservedUntil: rental.reservedUntil } }), isAdminEntry: false, ipAddress: null,
   });
 }
 

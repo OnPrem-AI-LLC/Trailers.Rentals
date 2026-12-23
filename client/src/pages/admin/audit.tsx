@@ -99,6 +99,8 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
   payment_link_sent: "Payment Link Sent",
   invite_resent: "Invite Resent",
   billing_ended_trailer_out: "Billing Ended, Trailer Out",
+  trailer_reserved: "Trailer Reserved",
+  reservation_ended: "Reservation Ended",
   recurring_payment_received: "Monthly Payment Received",
   recurring_payment_failed: "Payment Failed",
   payment_overdue_cleared: "Overdue Payment Cleared",
