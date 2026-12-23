@@ -10,7 +10,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVICE_PLAN, formatCents } from "@shared/pricing";
-import { formatTrailerName } from "@shared/trailer-format";
+import { DELETABLE_APPLICATION_STATUSES, canBeSigned, isClosed } from "@shared/rental-rules";
+import { formatTrailerName, formatTypeLabel } from "@shared/trailer-format";
+import { RENTAL_STATUS_STYLES } from "@/lib/admin-rental-status";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -50,6 +56,8 @@ import {
   UserCheck,
   Send,
   ClipboardSignature,
+  Archive,
+  Trash2,
 } from "lucide-react";
 import type { Rental, RentalApplication, AdminNote, AuditLog, Company, Document } from "@shared/schema";
 
@@ -263,7 +271,8 @@ export default function AdminRequestDetail() {
   const [noteBody, setNoteBody] = useState("");
   const [noteShared, setNoteShared] = useState(false);
   const [editCompanyOpen, setEditCompanyOpen] = useState(false);
-  const [createRentalOpen, setCreateRentalOpen] = useState(false);
+  // "approve" also marks the documents reviewed and sends the agreement
+  const [rentalDialog, setRentalDialog] = useState<"create" | "approve" | null>(null);
   const [rentalForm, setRentalForm] = useState(EMPTY_RENTAL_FORM);
   const [companyForm, setCompanyForm] = useState<{
     name: string; ownerName: string; authorizedUser: string; email: string;
@@ -282,6 +291,7 @@ export default function AdminRequestDetail() {
       return res.json() as Promise<RentalApplication>;
     },
     enabled: !!id && !!user && user.role === "admin",
+    refetchOnMount: "always",
   });
 
   const { data: notes } = useQuery<AdminNote[]>({
@@ -354,6 +364,7 @@ export default function AdminRequestDetail() {
   // Company profile (only after approval when companyId is available)
   const { data: companyProfile, isLoading: companyLoading } = useQuery<{
     company: Company; documents: Document[];
+    account: { state: "none" | "invited" | "active" | "deactivated"; inviteExpiresAt: string | null };
   }>({
     queryKey: ["/api/admin/companies", app?.companyId],
     queryFn: async () => {
@@ -362,6 +373,7 @@ export default function AdminRequestDetail() {
       return res.json();
     },
     enabled: !!app?.companyId && !!user && user.role === "admin",
+    refetchOnMount: "always", // the renter may have submitted documents since
   });
 
   const updateCompanyMut = useMutation({
@@ -402,11 +414,12 @@ export default function AdminRequestDetail() {
   const { data: linkedRentals, refetch: refetchRentals } = useQuery<EnrichedRental[]>({
     queryKey: ["/api/admin/rentals", "company", app?.companyId],
     queryFn: async (): Promise<EnrichedRental[]> => {
-      const res = await fetch(`/api/admin/rentals?companyId=${app!.companyId}`, { credentials: "include" });
+      const res = await fetch(`/api/admin/rentals?companyId=${app!.companyId}&archived=all`, { credentials: "include" });
       if (!res.ok) return [];
       return res.json() as Promise<EnrichedRental[]>;
     },
     enabled: !!app?.companyId && app?.status === "approved" && !!user && user.role === "admin",
+    refetchOnMount: "always",
   });
 
   const sendAgreementMut = useMutation({
@@ -416,7 +429,7 @@ export default function AdminRequestDetail() {
       toast({ title: "Agreement sent", description: "The renter has been emailed a link to sign their agreement." });
       refetchRentals();
     },
-    onError: () => toast({ title: "Failed to send agreement", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "Failed to send agreement", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
 
   // Available trailers for "Create Rental" picker
@@ -428,7 +441,7 @@ export default function AdminRequestDetail() {
       if (!res.ok) return [];
       return res.json();
     },
-    enabled: createRentalOpen && !!user && user.role === "admin",
+    enabled: rentalDialog !== null && !!user && user.role === "admin",
   });
 
   // The dialog starts from the application: its trailer, at list price.
@@ -441,43 +454,88 @@ export default function AdminRequestDetail() {
   const rateValid = Number.isFinite(rate) && rate > 0;
   const rateDiffers = rateValid && listPrice !== null && rate !== listPrice;
 
-  const createRentalMut = useMutation({
+  const openRentalDialog = (mode: "create" | "approve") => {
+    setRentalForm({ ...EMPTY_RENTAL_FORM, servicePlan: !!app?.servicePlan });
+    setRentalDialog(mode);
+  };
+
+  const rentalTerms = () => {
+    if (!selectedTrailer) throw new Error("Select a trailer");
+    return {
+      trailerId: selectedTrailer.id,
+      monthlyRate: rate,
+      ...(rateDiffers ? { rateReason: rentalForm.rateReason.trim() } : {}),
+      servicePlanMonthly: rentalForm.servicePlan ? SERVICE_PLAN.monthlyCents : 0,
+    };
+  };
+
+  // This application's own rental, if it has one that is still open. Approving
+  // the documents uses it instead of creating a second one.
+  const openRental = linkedRentals?.find((r) => r.applicationId === id && !isClosed(r));
+
+  const approveDocsMut = useMutation({
     mutationFn: async () => {
-      if (!selectedTrailer) throw new Error("Select a trailer");
-      return apiRequest("POST", "/api/admin/rentals", {
-        applicationId: app?.id,
-        trailerId: selectedTrailer.id,
-        companyId: app?.companyId,
-        monthlyRate: rate,
-        ...(rateDiffers ? { rateReason: rentalForm.rateReason.trim() } : {}),
-        servicePlanMonthly: rentalForm.servicePlan ? SERVICE_PLAN.monthlyCents : 0,
+      const res = await apiRequest("POST", `/api/admin/applications/${id}/approve-documents`, {
+        docsSubmittedAt: companyProfile?.company.docsSubmittedAt,
+        ...(openRental ? {} : rentalTerms()),
       });
+      return res.json() as Promise<{ emailSent: boolean | null }>;
     },
+    onSuccess: ({ emailSent }) => {
+      setRentalDialog(null);
+      if (emailSent === false) {
+        toast({ title: "Documents approved, but the email was not sent", description: "The rental is ready. Send the agreement again from Linked Rentals.", variant: "destructive" });
+      } else {
+        toast({ title: "Documents approved", description: emailSent ? "The renter was emailed the agreement to sign." : undefined });
+      }
+    },
+    onError: (err: Error) => toast({ title: "Not approved", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["/api/admin/companies", app?.companyId] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/audit/company", app?.companyId] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/rentals"] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/trailers"] });
+    },
+  });
+
+  const resendInviteMut = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/admin/companies/${app?.companyId}/resend-invite`, {}),
+    onSuccess: () => {
+      toast({ title: "Invite sent", description: "The new link works for 48 hours. Earlier links no longer work." });
+      qc.invalidateQueries({ queryKey: ["/api/admin/companies", app?.companyId] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/audit/company", app?.companyId] });
+    },
+    onError: (err: Error) => toast({ title: "Invite not sent", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+  });
+
+  const archiveMut = useMutation({
+    mutationFn: (archive: boolean) => apiRequest("POST", `/api/admin/applications/${id}/${archive ? "archive" : "unarchive"}`, {}),
+    onSuccess: (_res, archive) => { toast({ title: archive ? "Application archived" : "Application is back in the main list" }); invalidate(); },
+    onError: (err: Error) => toast({ title: "Not changed", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () => apiRequest("DELETE", `/api/admin/applications/${id}`),
+    onSuccess: () => {
+      toast({ title: "Application deleted" });
+      navigate("/admin/requests");
+      qc.removeQueries({ queryKey: ["/api/admin/applications", id] });
+      qc.invalidateQueries({ queryKey: ["/api/admin/applications"] });
+    },
+    onError: (err: Error) => toast({ title: "Not deleted", description: serverMessage(err, "Please try again."), variant: "destructive" }),
+  });
+
+  const createRentalMut = useMutation({
+    mutationFn: async () => apiRequest("POST", "/api/admin/rentals", { applicationId: app?.id, companyId: app?.companyId, ...rentalTerms() }),
     onSuccess: () => {
       toast({ title: "Rental created", description: "You can now send the rental agreement." });
-      setCreateRentalOpen(false);
+      setRentalDialog(null);
       setRentalForm(EMPTY_RENTAL_FORM);
       qc.invalidateQueries({ queryKey: ["/api/admin/trailers"] });
       refetchRentals();
     },
     onError: (err: Error) => toast({ title: "Failed to create rental", description: serverMessage(err, "Please try again."), variant: "destructive" }),
   });
-
-  const RENTAL_STATUS_LABELS: Record<string, string> = {
-    pending_agreement: "Awaiting Signature",
-    pending_payment: "Awaiting Payment",
-    active: "Active",
-    ended: "Ended",
-    cancelled: "Cancelled",
-  };
-
-  const RENTAL_STATUS_COLORS: Record<string, string> = {
-    pending_agreement: "bg-yellow-950 text-yellow-400 border-yellow-800",
-    pending_payment: "bg-blue-950 text-blue-400 border-blue-800",
-    active: "bg-green-950 text-green-400 border-green-800",
-    ended: "bg-zinc-800 text-zinc-400 border-zinc-600",
-    cancelled: "bg-red-950 text-red-400 border-red-800",
-  };
 
   const DOC_TYPE_LABELS: Record<string, string> = {
     coi: "Certificate of Insurance",
@@ -594,6 +652,35 @@ export default function AdminRequestDetail() {
               <XCircle className="w-3.5 h-3.5 mr-1.5" /> Rejected
             </Badge>
           )}
+          <div className="flex items-center gap-2">
+            {!isPending && (
+              <Button size="sm" variant="outline" className="gap-2" disabled={archiveMut.isPending} onClick={() => archiveMut.mutate(!app.archivedAt)}>
+                <Archive className="w-3.5 h-3.5" /> {app.archivedAt ? "Unarchive" : "Archive"}
+              </Button>
+            )}
+            {DELETABLE_APPLICATION_STATUSES.includes(app.status) && (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button size="sm" variant="outline" className="gap-2 text-red-400" disabled={deleteMut.isPending}>
+                    <Trash2 className="w-3.5 h-3.5" /> {deleteMut.isPending ? "Deleting..." : "Delete"}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Delete this application for good?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      The application from {app.companyName} and its notes are removed and cannot be brought back; the audit log keeps a record of the deletion. It also disappears from the applicant's dashboard, and they get no email.
+                      {app.companyId ? " Their company profile and account are not deleted." : ""}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Keep Application</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => deleteMut.mutate()}>Delete Application</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
+          </div>
         </div>
       </div>
 
@@ -796,6 +883,18 @@ export default function AdminRequestDetail() {
                     );
                   })()}
 
+                  {companyProfile.account.state === "invited" && (
+                    <div className="mb-5 flex items-center justify-between gap-3 flex-wrap bg-muted/40 rounded-lg px-3 py-2">
+                      <p className="text-xs text-muted-foreground">
+                        The renter has not created their account yet.
+                        {companyProfile.account.inviteExpiresAt ? ` Their invite ${new Date(companyProfile.account.inviteExpiresAt) < new Date() ? "expired" : "expires"} ${formatDate(companyProfile.account.inviteExpiresAt)}.` : ""}
+                      </p>
+                      <Button size="sm" variant="outline" className="h-7 text-xs gap-1.5" disabled={resendInviteMut.isPending} onClick={() => resendInviteMut.mutate()}>
+                        <Send className="w-3 h-3" /> {resendInviteMut.isPending ? "Sending..." : "Resend Invite"}
+                      </Button>
+                    </div>
+                  )}
+
                   {/* Documents */}
                   <div className="mb-5">
                     <div className="flex items-center justify-between gap-2 mb-2">
@@ -809,16 +908,23 @@ export default function AdminRequestDetail() {
                         )}
                       </div>
                       {companyProfile.company.docsStatus === "submitted" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          disabled={reviewDocsMut.isPending}
-                          onClick={() => reviewDocsMut.mutate()}
-                          data-testid="button-mark-docs-reviewed"
-                        >
-                          {reviewDocsMut.isPending ? "Marking..." : "Mark Reviewed"}
-                        </Button>
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs text-muted-foreground"
+                            disabled={reviewDocsMut.isPending}
+                            onClick={() => reviewDocsMut.mutate()}
+                            data-testid="button-mark-docs-reviewed"
+                          >
+                            {reviewDocsMut.isPending ? "Marking..." : "Mark reviewed only"}
+                          </Button>
+                          {app.status === "approved" && linkedRentals && (!openRental || openRental.status === "pending_agreement") && (
+                            <Button size="sm" className="h-7 text-xs gap-1.5" onClick={() => openRentalDialog("approve")}>
+                              <Send className="w-3 h-3" /> Approve and Send Agreement
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
                     {companyProfile.company.docsSubmittedAt && (
@@ -887,7 +993,7 @@ export default function AdminRequestDetail() {
               <div className="flex items-center gap-2 mb-4">
                 <ClipboardSignature className="w-4 h-4 text-primary" />
                 <h3 className="font-bold text-sm uppercase tracking-wider">Linked Rentals</h3>
-                <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-xs" onClick={() => { setRentalForm({ ...EMPTY_RENTAL_FORM, servicePlan: !!app.servicePlan }); setCreateRentalOpen(true); }}>
+                <Button size="sm" variant="outline" className="ml-auto gap-1.5 text-xs" onClick={() => openRentalDialog("create")}>
                   <Truck className="w-3.5 h-3.5" /> Create Rental
                 </Button>
               </div>
@@ -900,8 +1006,9 @@ export default function AdminRequestDetail() {
                       <div className="flex items-start justify-between gap-3 mb-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-semibold text-sm">{rental.trailerType ?? "Trailer"}</span>
+                            <span className="font-semibold text-sm">{rental.trailerType ? formatTypeLabel(rental.trailerType) : "Trailer"}</span>
                             <span className="text-xs text-muted-foreground font-mono">VIN: {rental.trailerVin ?? "—"}</span>
+                            <Link href={`/admin/rentals/${rental.id}`} className="text-xs text-primary hover:underline">Open rental</Link>
                           </div>
                           <p className="text-xs text-muted-foreground mt-0.5">
                             ${((rental.monthlyRate ?? 0) / 100).toLocaleString()}/month
@@ -910,8 +1017,8 @@ export default function AdminRequestDetail() {
                             )}
                           </p>
                         </div>
-                        <Badge className={`text-xs border flex-shrink-0 ${RENTAL_STATUS_COLORS[rental.status] ?? "bg-zinc-800 text-zinc-400 border-zinc-600"}`}>
-                          {RENTAL_STATUS_LABELS[rental.status] ?? rental.status}
+                        <Badge className={`text-xs border flex-shrink-0 ${RENTAL_STATUS_STYLES[rental.status]?.cls ?? ""}`}>
+                          {RENTAL_STATUS_STYLES[rental.status]?.label ?? rental.status}{rental.archivedAt ? ", archived" : ""}
                         </Badge>
                       </div>
 
@@ -924,8 +1031,8 @@ export default function AdminRequestDetail() {
                         </div>
                       )}
 
-                      {/* Send Agreement button — only for pending_agreement rentals */}
-                      {rental.status === "pending_agreement" && (
+                      {/* Only while an agreement waits for a signature */}
+                      {canBeSigned(rental) && (
                         <Button
                           size="sm"
                           className="gap-2 bg-primary hover:bg-primary/90 text-white w-full sm:w-auto"
@@ -937,7 +1044,7 @@ export default function AdminRequestDetail() {
                           ) : (
                             <Send className="w-3.5 h-3.5" />
                           )}
-                          {sendAgreementMut.isPending ? "Sending..." : "Send Agreement to Renter"}
+                          {sendAgreementMut.isPending ? "Sending..." : rental.agreementSentAt ? "Resend Agreement" : "Send Agreement to Renter"}
                         </Button>
                       )}
                     </div>
@@ -1187,12 +1294,19 @@ export default function AdminRequestDetail() {
       </Dialog>
 
       {/* Create Rental Dialog */}
-      <Dialog open={createRentalOpen} onOpenChange={setCreateRentalOpen}>
+      <Dialog open={rentalDialog !== null} onOpenChange={(open) => !open && setRentalDialog(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create Rental</DialogTitle>
+            <DialogTitle>{rentalDialog === "approve" ? "Approve Documents and Send Agreement" : "Create Rental"}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          {rentalDialog === "approve" && (
+            <p className="text-sm text-muted-foreground">
+              {openRental
+                ? `This marks the documents reviewed and emails the renter the agreement for rental #${openRental.id.slice(-8).toUpperCase()}, which already exists for this application (${formatCents(openRental.monthlyRate)}/month${openRental.servicePlanMonthly > 0 ? ` plus ${SERVICE_PLAN.name}` : ""}). Open the rental to change its terms first.`
+                : "This marks the documents reviewed, creates the rental below and emails the renter the agreement to sign."}
+            </p>
+          )}
+          {!(rentalDialog === "approve" && openRental) && <div className="space-y-4 py-2">
             <div>
               <Label htmlFor="rental-trailer">Trailer</Label>
               <select
@@ -1257,14 +1371,19 @@ export default function AdminRequestDetail() {
                 Include the {SERVICE_PLAN.name} ({formatCents(SERVICE_PLAN.monthlyCents)}/month, billed with rent; the application {app?.servicePlan ? "requested it" : "did not request it"})
               </Label>
             </div>
-          </div>
+          </div>}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateRentalOpen(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setRentalDialog(null)}>Cancel</Button>
             <Button
-              onClick={() => createRentalMut.mutate()}
-              disabled={createRentalMut.isPending || !selectedTrailer || !rateValid || (rateDiffers && rentalForm.rateReason.trim().length < 3)}
+              onClick={() => (rentalDialog === "approve" ? approveDocsMut.mutate() : createRentalMut.mutate())}
+              disabled={
+                createRentalMut.isPending || approveDocsMut.isPending ||
+                (!(rentalDialog === "approve" && openRental) && (!selectedTrailer || !rateValid || (rateDiffers && rentalForm.rateReason.trim().length < 3)))
+              }
             >
-              {createRentalMut.isPending ? "Creating..." : "Create Rental"}
+              {rentalDialog === "approve"
+                ? approveDocsMut.isPending ? "Sending..." : "Approve and Send"
+                : createRentalMut.isPending ? "Creating..." : "Create Rental"}
             </Button>
           </DialogFooter>
         </DialogContent>

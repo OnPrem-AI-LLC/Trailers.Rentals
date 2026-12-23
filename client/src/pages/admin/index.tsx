@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { loginPath } from "@/lib/login-path";
 import Header from "@/components/header";
 import Footer from "@/components/footer";
+import WaitingQueue from "@/components/admin/waiting-queue";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -108,6 +109,7 @@ export default function AdminPortal() {
 
   const { data: summary, isLoading } = useQuery<DashboardSummary>({
     queryKey: ["/api/admin/dashboard"],
+    refetchOnMount: "always",
     enabled: !!user && user.role === "admin",
     queryFn: async () => {
       const res = await fetch("/api/admin/dashboard", { credentials: "include" });
@@ -148,6 +150,8 @@ export default function AdminPortal() {
             Sign out
           </Button>
         </div>
+
+        <WaitingQueue />
 
         {/* Stats row */}
         {isLoading ? (

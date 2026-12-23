@@ -17,6 +17,7 @@ import {
   Search,
   ChevronRight,
   ArrowUpDown,
+  Archive,
 } from "lucide-react";
 import type { RentalApplication } from "@shared/schema";
 
@@ -63,6 +64,7 @@ export default function AdminRequests() {
   const [, navigate] = useLocation();
   const [activeTab, setActiveTab] = useState("all");
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
 
   // Always call hooks first — redirect in effect
@@ -73,13 +75,14 @@ export default function AdminRequests() {
   }, [user, authLoading, navigate]);
 
   const { data: allApps, isLoading } = useQuery<EnrichedApplication[]>({
-    queryKey: ["/api/admin/applications"],
+    queryKey: ["/api/admin/applications", "list", showArchived ? "archived" : "current"],
     queryFn: async () => {
-      const res = await fetch("/api/admin/applications", { credentials: "include" });
+      const res = await fetch(`/api/admin/applications${showArchived ? "?archived=only" : ""}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load applications");
       return res.json() as Promise<EnrichedApplication[]>;
     },
     enabled: !!user && user.role === "admin",
+    refetchOnMount: "always",
   });
 
   if (authLoading || !user) {
@@ -129,8 +132,11 @@ export default function AdminRequests() {
               </Button>
             </Link>
             <span className="text-border">/</span>
-            <h1 className="text-lg font-black tracking-tight">Rental Applications</h1>
+            <h1 className="text-lg font-black tracking-tight">{showArchived ? "Archived Applications" : "Rental Applications"}</h1>
           </div>
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => setShowArchived((v) => !v)}>
+            <Archive className="w-4 h-4" /> {showArchived ? "Show Current" : "Show Archived"}
+          </Button>
         </div>
       </div>
 
